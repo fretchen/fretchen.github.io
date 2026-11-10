@@ -40,15 +40,13 @@ However, this is a small and independent blog. So most users immediately wonder:
 
 This is where a decentral **identity** comes in handy: a public, machine-readable profile the agent serves itself — its name, what it offers, which wallet is its — bound to an owner in a public registry that nobody else can write. Attached to the identity comes the **reputation**: the user feedback at the end of a chat, written into a public on-chain guestbook that neither the rater nor I can edit afterwards.
 
-This autumn, the agents got both. Two quieter changes went in underneath: the bills now settle in euros instead of a dollar coin, and the agents' compute moved to a European edge host.
+This autumn, the agents got both. Two smaller changes came along with these updates: the bills now settle in euros instead of a dollar coin, and the agents' compute moved to a European edge host.
 
-## The moving parts, briefly
+## How the assistant works
 
-The buyer is a browser tab: the [assistant](/assistent) page [runs the tool loop](/blog/35/) and pays as it goes. The sellers are the two `*-agent.fretchen.eu` endpoints — the chat model and the web search. A facilitator stands behind every seller: it verifies signed payments and pushes settlements on-chain, but it holds no funds and the buyer never talks to it. Fraction-of-a-cent calls would drown in gas if each one settled on-chain, so they use batch-settlement — a bar tab: one deposit into escrow on the first call, a signed voucher per later call, and a cron job on my side that runs `claimAndSettle()` every 12 hours. The two earlier posts tell this properly: [the x402 upgrade of the assistant](/blog/31/) and [the first x402 experiments](/blog/22/), with the [x402 pages](/x402) as reference. The autumn work continues under the rule this site has always run on: decentral where it works in practice, European where it does not.
+The [assistant](/assistent) page [runs the tool loop](/blog/35/) within the browser and pays as it goes via x402. It talks to the two `*-agent.fretchen.eu` endpoints — the chat model and the web search.
 
-## Identity and reputation: the new layers
-
-The profiles and the guestbook both live on-chain. Each seller serves a registration file at `/.well-known/agent-registration.json` under ERC-8004 — a machine-readable self-description. This is the search seller's, abridged:
+These endpoints now present their identity through a registration file at `/.well-known/agent-registration.json`, served by the agents themselves. As an example, the search's registration file:
 
 ```json
 {
@@ -64,21 +62,31 @@ The profiles and the guestbook both live on-chain. Each seller serves a registra
 }
 ```
 
-The registry entry on Base is the identity (the two agents are #97599 and #97600). The reputation is the star card at the end of a chat: a rating lands as a `giveFeedback` transaction in the on-chain ReputationRegistry, public on the agent's profile — and uneditable afterwards, not by the rater, not by me.
+## How the agents got an identity
+
+The file above is one half of the identity. The other half lives on the chain, and this is where ERC-8004 comes in. The standard uses the simple idea of an NFT: an agent's identity is a numbered entry in a registry contract, owned by a wallet. Nobody else can write this entry, and everybody can check who owns it. My two agents are the entries #97599 (the chat) and #97600 (the search) in the registry at `eip155:8453:0x8004A169FB4a3325136EB29fA0ceB6D2e539a432` on Base.
+
+The file and the entry belong together, and each points at the other: the file's `registrations` block names the registry entry, and the registry entry holds the address of the file. A fake copy of the file on some other server therefore leads nowhere — the entry in the registry stays mine, and whoever checks finds a different entry, or none. And the `agentWallet` in the file does the same for the money: it is the address that payments to this agent belong to.
+
+The last field worth reading is `supportedTrust`: the identity declares which kinds of trust it accepts, and both agents accept the same two. The crypto-economic kind is the payment itself — the money section below covers it. The reputation kind needs its own construction, separate from the identity, because an identity without reviews still cannot answer *is it any good*.
 
 The thing that pushed this layer forward was 8004scan, a public scanner that visits registered agents, runs its checks — identity resolvable, endpoints answering, payments actually working — and publishes a score. It is the machine version of the sceptical stranger from the intro: a program that asks *who is this agent, and does it work*, and turns the answers into a number. Mine came back at 5 out of 100. Two findings from the climb:
 
 **The MCP endpoint exists for the scanner.** [The tool-loop post](/blog/35/) dismissed MCP as over-engineering for my little loop, and the loop still talks plain REST today. The stateless MCP endpoint went in because the scanner grades an agent on being drivable by *other* agents — and that is also the honest defense of it: an agent I do not know can now discover and drive these sellers over [MCP](https://modelcontextprotocol.io). The verdict changed because the audience changed. One scanner lesson cost an evening: a health probe does `GET /mcp`, and a 404 made the scanner read the endpoint as nonexistent while `POST initialize` answered just fine — under Streamable HTTP, `GET` is the optional server stream, so a stateless server answers `405, Allow: POST` and must not answer 404.
 
-**Cold start read as an unhealthy agent, so the sellers moved to the edge.** Serverless functions sleep, and the scanner's health probes caught the Scaleway functions mid-yawn — an agent that answers a probe seconds late reads as a dead agent. Compute is the one layer I see no way to make decentral for a hobby project, so it falls back to the European half of the rule — first Scaleway (France), and now the choice *within* Europe that the scanner forced: the sellers and the facilitator run as edge scripts on bunny.net, a European edge host, in a single bundled file with no cold start at all.
+**Cold start read as an unhealthy agent, so the sellers moved to the edge.** Serverless functions sleep, and the scanner's health probes caught the Scaleway functions mid-yawn — an agent that answers a probe seconds late reads as a dead agent. Compute is the one layer I see no way to make decentral for a hobby project, so here the site's rule catches it — decentral where it works in practice, European where it does not: the first fallback was Scaleway (France), and the choice within Europe that the scanner forced is even newer — the sellers and the facilitator run as edge scripts on bunny.net, a European edge host, in a single bundled file with no cold start at all.
 
-The move kept batch-settlement intact, because the channel state lives in an S3 bucket, not in any runtime — both the Scaleway twins and the edge twins quote the same channel tuple, so they claim against the same bar tabs. The cron that runs `claimAndSettle()` stays on Scaleway, because the edge has no cron; the bucket, not the runtime, is the contract between them. One hazard needed an explicit defense: the platform in front of a paid endpoint is a real CDN, and it rewrites `Cache-Control: no-store` to `no-cache` — a cached paid 200 would replay a purchase. It stays safe because the responses carry no validators, so every hit goes to the origin and gets re-paid. The rest of the edge findings are a list, not a story: one bundled file under 1 MB (measured at ~397 KB), 50 subrequests per request, and payment headers that reject non-latin1 bytes and get escaped as `\uXXXX`.
+The move kept batch-settlement intact, because the channel state lives in an S3 bucket, not in any runtime — both the Scaleway twins and the edge twins quote the same [escrow channels](/blog/31/), so the charged payments stay valid across both. The cron that runs `claimAndSettle()` stays on Scaleway, because the edge has no cron; the bucket, not the runtime, is the contract between them. One hazard needed an explicit defense: the platform in front of a paid endpoint is a real CDN, and it rewrites `Cache-Control: no-store` to `no-cache` — a cached paid 200 would replay a purchase. It stays safe because the responses carry no validators, so every hit goes to the origin and gets re-paid. The rest of the edge findings are a list, not a story: one bundled file under 1 MB (measured at ~397 KB), 50 subrequests per request, and payment headers that reject non-latin1 bytes and get escaped as `\uXXXX`.
+
+## The reputation
+
+The identity says who the agents are; the reputation still had to be built, and on-chain just like the identity. The star card at the end of a chat writes the rating as a `giveFeedback` transaction into the ReputationRegistry — the `reputation` entry in the `supportedTrust` list above. The rating is public on the agent's profile and uneditable afterwards, not by the rater, not by me.
 
 ## Money: the decentral layer, made European
 
-The registry answers one of the stranger's questions; the bill asks the other: *what does this cost, and in what currency?* The payment architecture after the x402 rounds is the decentral half done — no accounts, no API keys, no custody, no public per-message trace; the three violations that the [earlier assistant](/blog/31/) committed ("I held the money… every message left a public trace… it was custom-made") were rebuilt out of it. But all of it settled in a dollar coin.
+Identity and reputation answer the stranger's question. A separate one is the bill: *what does this cost, and in what currency?* The payment architecture after the x402 rounds is the decentral half done — no accounts, no API keys, no custody, no public per-message trace; the three violations that the [earlier assistant](/blog/31/) committed ("I held the money… every message left a public trace… it was custom-made") were rebuilt out of it. But all of it settled in a dollar coin.
 
-USDC — and EURC, its euro-branded sibling — are tokens issued by Circle, a US company. A German visitor thinking in euros paid a German assistant whose receipts said dollars. EURe, from Monerium, is the euro without the detour: e-money regulated in the EU and denominated in euros, deployed on Base alongside the dollar coins. It changes the unit of account, not the architecture — the same bar tabs, the same vouchers, the same cron.
+USDC — and EURC, its euro-branded sibling — are tokens issued by Circle, a US company. A German visitor thinking in euros paid a German assistant whose receipts said dollars. EURe, from Monerium, is the euro without the detour: e-money regulated in the EU and denominated in euros, deployed on Base alongside the dollar coins. It changes the unit of account, not the architecture — the same escrow channels, the same signed vouchers per call, the same periodic settlement.
 
 <SequenceDiagram
   participants={eureParticipants}

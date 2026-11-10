@@ -1,0 +1,116 @@
+---
+title: "Decentral where I can, European where I must"
+publishing_date: "2026-11-06"
+category: "blockchain"
+secondaryCategory: "ai"
+description: "This website is a proof of concept: how decentral, and how European, can a practically working site be? The AI agents are the newest round — euro payments in EURe through a Permit2 detour, on-chain identities and reputations graded by a machine scanner, European models and edge hosting — plus the honest map of where the rule bottoms out."
+---
+
+import { SequenceDiagram } from "../components/blog/SequenceDiagram";
+
+export const eureParticipants = [
+  { id: "browser", labelLines: ["Browser", "(the buyer)"] },
+  { id: "search", labelLines: ["web-agent.fretchen.eu", "(the seller)"] },
+  { id: "facilitator", labelLines: ["Facilitator", "(verifies, holds nothing)"] },
+  { id: "base", labelLines: ["Base", "(EURe escrow)"] },
+];
+
+export const eureSteps = [
+  { kind: "message", from: "browser", to: "search", label: "1. GET /search — no payment" },
+  { kind: "message", from: "search", to: "browser", label: "2. 402 + how to pay, EURe listed first" },
+  { kind: "note", from: "browser", to: "base", label: "First call only — open the channel" },
+  { kind: "message", from: "browser", to: "base", label: "deposit EURe into escrow (via Permit2)" },
+  { kind: "message", from: "browser", to: "search", label: "3. retry + deposit payload" },
+  { kind: "message", from: "search", to: "facilitator", label: "verify" },
+  { kind: "message", from: "facilitator", to: "search", label: "valid", style: "dashed" },
+  { kind: "message", from: "search", to: "browser", label: "results", style: "dashed" },
+  { kind: "note", from: "browser", to: "search", label: "Every later call — a signature, no transaction" },
+  { kind: "message", from: "browser", to: "search", label: "POST + signed voucher" },
+  { kind: "note", from: "search", to: "facilitator", label: "My cron, every 12 hours" },
+  { kind: "message", from: "search", to: "facilitator", label: "claimAndSettle()" },
+  { kind: "message", from: "facilitator", to: "base", label: "escrow pays the channel" },
+  { kind: "message", from: "base", to: "search", label: "Paid", style: "dashed" },
+];
+
+This website has always been a proof of concept with one question behind it: how decentral, and how European, can a practically working website be? The question was asked out loud in the blog's first weeks — *[are decentral websites a thing for me](/blog/3/)?* — and the attempts of that month, ENS domains and IPFS nodes, set the rule that has graded every choice on this site since: go decentral where it works in practice, and where it does not, go European. The main site never got decentral hosting — my IPFS nodes were never reliable at acceptable download speeds — so it runs as static files on an ordinary host, and the rule has been fought for in the layers where money changes hands: the [support button](/blog/7/) lives directly on a contract, the [image generator](/blog/9/) got a backend "hosted in Europe… using open source models".
+
+Every layer on this site is one iteration of that proof of concept, and this post is the newest round: the AI agents. The assistants were already decentral in their money — but their identities did not exist, their reputations did not exist, and their unit of account was still a dollar coin. Those three moved this autumn, and the rule explains what each change was for.
+
+## The moving parts, briefly
+
+The buyer is a browser tab: the [assistant](/assistent) page [runs the tool loop](/blog/35/) and pays as it goes. The sellers are the two `*-agent.fretchen.eu` endpoints — the chat model and the web search. A facilitator stands behind every seller: it verifies signed payments and pushes settlements on-chain, but it holds no funds and the buyer never talks to it. Fraction-of-a-cent calls would drown in gas if each one settled on-chain, so they use batch-settlement — a bar tab: one deposit into escrow on the first call, a signed voucher per later call, and a cron job on my side that runs `claimAndSettle()` every 12 hours. The two earlier posts tell this properly: [the x402 upgrade of the assistant](/blog/31/) and [the first x402 experiments](/blog/22/), with the [x402 pages](/x402) as reference.
+
+## Money: the decentral layer, made European
+
+The payments were the first layer the rule reached, and the architecture is the decentral half done: no accounts, no API keys, no custody, no public per-message trace — the three violations of the rule that [the previous assistant](/blog/31/) committed ("I held the money… every message left a public trace… it was custom-made") were rebuilt out of it a while ago.
+
+What stayed American was the unit. USDC — and EURC, its euro-branded sibling — are tokens issued by Circle, a US company. A German visitor thinking in euros pays a chat assistant whose receipts say dollars. EURe, from Monerium, is the European answer: e-money regulated in the EU and denominated in euros, deployed on Base alongside the dollar coins. It changes the unit of account, not the architecture — the same channels, the same vouchers, the same cron.
+
+The prices are three parallel lists, deliberately never converted between each other — every price is set in each token, in its own atomic units (USDC and EURC have 6 decimals, EURe has 18, so the "same" 0.01 is `10000` for one and `10000000000000000` for the other):
+
+| What              | USDC    | EURC    | EURe      |
+| ----------------- | ------- | ------- | --------- |
+| image              | $0.07   | €0.06   | €0.06     |
+| web search        | $0.01   | €0.01   | €0.01     |
+| single-page fetch | $0.001  | €0.001  | €0.001    |
+
+(Chat follows Mistral's rate card per million tokens.) On Base the sellers' 402 response lists EURe first, then EURC, then USDC — a stock x402 client pays with the first entry its spend controls allow, so a default client keeps paying USDC until it allowlists the euro tokens, and the site's own buyer UI defaults to EURe with EURC and USDC one toggle away, each with its own spend cap.
+
+EURe has no EIP-3009. USDC and EURC settle through `transferWithAuthorization` — a signature moves the money, no `approve()`, no gas — and that scheme simply does not exist on the EURe contract, so its 402 entries declare `assetTransferMethod: "permit2"` and its challenges advertise `eip2612GasSponsoring`: Permit2 moves the token instead, and the buyer needs no `approve()` — not to Permit2, not to the token contract. An EURe wallet works with signatures only.
+
+Two traps came with the token. EURe has 18 decimals where USDC and EURC have 6, so the facilitator's 0.01 fee is `10000000000000000` atomic units and a seller's one-time fee approval is a full `10¹⁸` — a config written with USDC's decimals in mind is wrong by a factor of a trillion, and every amount has to be written in its token's own units. And its EIP-712 domain is the pair `"Monerium EURe"`, version `"1"` — the exact kind of per-token, per-network domain detail that the [multichain notes](/blog/23/) warned about, and there are no two ways to guess it.
+
+The honest limits live in the same sentence as the choice: EURe is still a regulated issuer's token — European is not trustless — and it runs on Base, which is a US company's chain. The rule got the unit, not a sovereign net around it.
+
+## Identity and reputation: the new layers
+
+Identity and reputation did not exist on this stack before. Both are now on-chain, which is what makes them worth having: an identity nobody can forge and a reputation nobody can edit.
+
+Each seller serves a registration file at `/.well-known/agent-registration.json` under ERC-8004 — a machine-readable self-description. This is the search seller's, abridged:
+
+```json
+{
+  "type": "https://eips.ethereum.org/EIPS/eip-8004#registration-v1",
+  "name": "Fretchen Web Access Service",
+  "services": [
+    { "name": "OpenAPI", "endpoint": "https://web-agent.fretchen.eu/openapi.json" },
+    { "name": "MCP", "endpoint": "https://mcp-agent.fretchen.eu/mcp", "mcpTools": ["web_search"] },
+    { "name": "agentWallet", "endpoint": "eip155:8453:0xAAEBc1441323b8ad6Bdf6793A8428166b510239c" }
+  ],
+  "registrations": [{ "agentId": 97600, "agentRegistry": "eip155:8453:0x8004A169FB4a3325136EB29fA0ceB6D2e539a432" }],
+  "supportedTrust": ["reputation", "crypto-economic"]
+}
+```
+
+The registry entry on Base is the identity (the two agents are #97599 and #97600). The reputation is the star ratings in the chat: a rating is a `giveFeedback` transaction against an on-chain ReputationRegistry, public on the agent's profile, and uneditable afterwards — not by the rater, not by me.
+
+The thing that pushed this layer forward was 8004scan, a public scanner that visits registered agents, runs its checks — identity resolvable, endpoints answering, payments actually working — and publishes a score. My agents started at 5 out of 100. Two findings from the climb:
+
+**The MCP endpoint exists for the scanner.** [The tool-loop post](/blog/35/) dismissed MCP as over-engineering for my little loop, and the loop still talks plain REST today. The stateless MCP endpoint went in because the scanner grades an agent on being drivable by *other* agents — and that is also the honest defense of it: an agent I do not know can now discover and drive these sellers over [MCP](https://modelcontextprotocol.io). The verdict changed because the audience changed. One scanner lesson cost an evening: a health probe does `GET /mcp`, and a 404 made the scanner read the endpoint as nonexistent while `POST initialize` answered just fine — under Streamable HTTP, `GET` is the optional server stream, so a stateless server answers `405, Allow: POST` and must not answer 404.
+
+**Cold start read as an unhealthy agent, so the sellers moved to the edge.** Serverless functions sleep, and the scanner's health probes caught the Scaleway functions mid-yawn — an agent that answers a probe seconds late reads as a dead agent. Compute is the one layer I see no way to make decentral for a hobby project, so it falls back to the European half of the rule — first Scaleway (France), and now the choice *within* Europe that the scanner forced: the sellers and the facilitator run as edge scripts on bunny.net, a European edge host, in a single bundled file with no cold start at all.
+
+The move kept batch-settlement intact, because the channel state lives in an S3 bucket, not in any runtime — both the Scaleway twins and the edge twins quote the same channel tuple, so they claim against the same bar tabs. The cron that runs `claimAndSettle()` stays on Scaleway, because the edge has no cron; the bucket, not the runtime, is the contract between them. One hazard needed an explicit defense: the platform in front of a paid endpoint is a real CDN, and it rewrites `Cache-Control: no-store` to `no-cache` — a cached paid 200 would replay a purchase. It stays safe because the responses carry no validators, so every hit goes to the origin and gets re-paid. The rest of the edge findings are a list, not a story: one bundled file under 1 MB (measured at ~397 KB), 50 subrequests per request, and payment headers that reject non-latin1 bytes and get escaped as `\uXXXX`.
+
+## The map
+
+Every layer of the stack, under the rule, as it stands today:
+
+| Layer                  | What runs there                                            | Under the rule                                   |
+| ---------------------- | ---------------------------------------------------------- | ------------------------------------------------ |
+| Money                  | x402 channels, EURe (EURC/USDC as alternatives), on Base   | decentral, European unit — US-company chain      |
+| Identity, reputation   | ERC-8004 registry + ReputationRegistry, on Base           | decentral — same chain caveat                     |
+| Chat model             | Mistral (France)                                           | European                                          |
+| Image model            | FLUX via Black Forest Labs (Germany)                       | European                                          |
+| Hosting, facilitator   | bunny.net edge (Slovakia), Scaleway S3 + cron (France)     | European, scanner-driven within it               |
+| Web search             | Brave Search API (US)                                       | residue — no fitting decentral/European option   |
+
+The residue and the repair are the map's honest lines. The residue is Brave: web search has no decentral or European equivalent I could buy per call, so the rule bottoms out there. The repair is the chat model: the [first assistant of 2025](/blog/16/) ran on OpenAI and Anthropic APIs, tolerated because at the time no European model fit the constraints; when Mistral did, the layer moved. Under the rule a residue is a compromise the site can see and names on the map — not a default that nobody questions.
+
+8004scan's own numbers, as of 31 October 2026, score the same boundary. The two agents stand at 44 and 30, up from the 5. The breakdown says where the engineering stops: Compliance 94 and Service 59 — the layers this post describes, working. Engagement 14 and Momentum 16 — the parts no deploy can buy, because they are other people using the agents and rating them. The one score an individual affects most is the one no code can move: [use the assistant](/assistent), and rate it — the star card writes to the same registry the scanner reads, on the agents' [8004scan profiles](https://8004scan.io/agents/base/97599).
+
+## Where that leaves it
+
+A year ago the assistant was the proof of concept's biggest compromise: a chat page over a custodial prepay contract, batched to keep the cents small — decentral micro-payments for chat did not exist yet, so the rule's decentral side could not reach it. Today the money, the identity, the reputation and the unit of account sit on the decentral side of the line; the models and the hosting sit on the European side; and two residues are named instead of unnoticed — a US chain under the decentral layers, a US search API behind the European assistant. The next round has obvious candidates in exactly those two lines.
+
+Until then, the whole thing runs on [the assistant page](/assistent), and the machine-readable version of this post's subject is two registries deep on Base: [agent #97599](https://8004scan.io/agents/base/97599) and [agent #97600](https://8004scan.io/agents/base/97600).

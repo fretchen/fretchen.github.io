@@ -23,15 +23,20 @@ The published URL is numeric — the filename is a working name, nothing public.
 
 ## Core Thesis
 
-- One sentence: I build my services by one rule — as decentral as possible, European
-  where decentral is not achievable, European where a choice exists inside the
-  decentral layer — and this post walks the AI stack layer by layer under that rule,
-  showing what it bought, what it cost, and the two places it bottoms out.
-- The rule's public origin (continuity, not archaeology): it was already stated in the
-  negative in `x402_llm_open_agent` — "I held the money… every message left a public
-  trace… it was custom-made" were three violations of it, and the 8004/EURe work is
-  the rule extended to layers it had not reached yet: identity, reputation, unit of
-  account.
+- One sentence: this website is the proof of concept for one question — how
+  decentral, and how European, can a practically working site be? — and this post
+  reports the newest round of its results layer by layer: what the rule bought, what
+  it cost, and the two places it bottoms out.
+- The rule's public origin — a founding premise, not a discovered pattern: the
+  question was asked out loud in the blog's first weeks (`ipfs.mdx`, "Are decentral
+  websites a thing for me?"), and that post's practical failure (no reliable IPFS
+  nodes at acceptable speeds) is what set both the rule and its key clause — the
+  fallback is triggered by *practice*, not by impossibility. `nft_blog` states the
+  European fallback verbatim (May 2025), `merkle_ai_batching` names "user
+  sovereignty", and the three complaints in `x402_llm_open_agent` were a compromise
+  from before the stack caught up, later repaired. Every layer choice on the site is
+  an iteration of the premise; the post reports the newest iteration and may name
+  the compact formula, but claims no discovery.
 - Why care: every AI-stack discussion treats "where does it run, who holds the money,
   what is the unit, who vouches for you" as afterthoughts. This is a worked,
   layer-by-layer answer with an honest map at the end — including the residues, not a
@@ -50,14 +55,13 @@ The published URL is numeric — the filename is a working name, nothing public.
 
 ## Outline
 
-1. **The rule** (short) — state it plainly in the first paragraph, no metaphor and no
-   forward promise: decentral where possible, European where not, and European where a
-   choice exists inside the decentral layer. One paragraph of continuity: the
-   support-button post was an early instance, the custodial-assistant criticism in
-   the x402 post was the rule stated as three complaints, and this post is the rule
-   applied further — to identity, reputation, and the unit of account. Name the
-   stack briefly (browser buyer, agent sellers, facilitator) or fold into the
-   moving-parts section — decide at draft.
+1. **The premise** (short) — the site is the proof of concept for a question asked in
+   its first weeks (`ipfs.mdx`): how decentral, how European, can a practically
+   working site be? State the rule with its practice clause: decentral where it
+   works in practice, European where it does not. The IPFS failure of that first
+   probe set the pattern; every later layer (support button on a contract,
+   European-hosted image backend) is an iteration, and this post reports the newest
+   round: identity, reputation, and the unit of account on the AI agents.
 2. **The moving parts** — the refresher block above.
 3. **Money: the decentral layer, made European** — the payments are the layer the rule
    reached first: x402, non-custodial facilitator, channels, no accounts — decentral,
@@ -106,7 +110,10 @@ The published URL is numeric — the filename is a working name, nothing public.
    table, no new component): payments — EURe/USDC via x402 channels (decentral;
    European unit; US-company chain); identity/reputation — ERC-8004 on Base
    (decentral layer, same chain caveat); LLM — Mistral (European fallback);
-   image model — FLUX via Black Forest Labs (European fallback); hosting/channels/
+   image model — FLUX via Black Forest Labs (European fallback); LLM — Mistral
+   (European fallback, and a repaired residue: the 2025 assistant ran OpenAI and
+   Anthropic APIs, documented in `merkle_ai_batching`, and the model layer has
+   since moved); hosting/channels/
    cron — Bunny edge (SK) and Scaleway (FR) (European fallback, scanner-driven
    within it); search — Brave (US residue: no fitting decentral-or-European option).
    The honest reading: the rule bottoms out exactly where no equivalent existed —
@@ -180,12 +187,25 @@ The published URL is numeric — the filename is a working name, nothing public.
 
 ## Consistency Notes
 
-- The rule thesis must be consistent with the blog's own history, and it is: the
-  support button (`decentral_like`) was the rule at small scale; the custodial
-  assistant and its three criticisms (`x402_llm_open_agent`) were the rule violated
-  and then repaired; this post is the explicit statement plus the extension to new
-  layers. Do not claim the rule was always conscious — the honest framing is that
-  the posts document it, this one names it.
+- The premise thesis must be consistent with the blog's own history — and the
+  record makes it a founding premise, not a discovered pattern: the IPFS post
+  (Jan 2025, the blog's first weeks) asked the question out loud, its practical
+  failure set the practice clause, `nft_blog` (May 2025) states the European
+  fallback ("hosted in Europe"), the support button (`decentral_like`) builds the
+  decentral side, `merkle_ai_batching` names "user sovereignty", the custodial
+  assistant and its three criticisms (`x402_llm_open_agent`) were a compromise from
+  before the stack caught up, later repaired — and the OpenAI/Anthropic API in the
+  2025 assistant, versus Mistral in the 2026 one, is a residue tolerated under the
+  practical constraints of its time and repaired when they lifted. The post claims
+  the premise from the start; the compact formula is the only thing this post adds.
+- The wording of one sentence is the correctness test for the whole framing: the
+  fallback clause is "where it does not work in practice", never "where it is not
+  possible" — IPFS, Scaleway cold starts and USDC-as-default all failed on
+  practice, and EURe, bunny and Mistral won on practice.
+- "Another round of steps" is crisply bounded: everything since the tool-loop post
+  (Sep 15) — ERC-8004 identity and reputation, EURe settlement, the Bunny edge
+  twins, the MCP endpoint — is unblogged work; this post is its written account,
+  and links the two earlier x402 rounds as the previous rounds.
 - Reuse vocabulary exactly: **buyer**, **seller**, **facilitator**, **hop**,
   **voucher**, **bar tab**, **batch-settlement**, `claimAndSettle`,
   `permit2Authorization`, `eip2612GasSponsoring`, `STABLECOIN_PREFERENCE`. The word
@@ -204,8 +224,8 @@ The published URL is numeric — the filename is a working name, nothing public.
 - Title candidates (pick at draft): "Decentral where I can, European where I must —
   my AI stack under one rule" · "One rule for my AI agents: decentral where possible,
   European where not" · "The rule my AI stack has been following all along".
-- Frontmatter `description` promises the arc: "My services have long followed one
-  rule: as decentral as possible, European where that fails. Here is the AI stack
-  walked layer by layer under that rule — euro payments through permissive channels
-  and a Permit2 detour, on-chain identities scanned by a machine grader, European
-  models and edge hosting — and the two places the rule bottoms out."
+- Frontmatter `description` promises the arc: "This website is a proof of concept:
+  how decentral, and how European, can a practically working site be? The AI agents
+  are the newest round — euro payments, on-chain identities graded by a machine
+  scanner, European models and edge hosting — and the honest map of where the rule
+  bottoms out."

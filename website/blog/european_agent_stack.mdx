@@ -1,5 +1,5 @@
 ---
-title: "More decentral and european agents"
+title: "More decentral and European agents"
 publishing_date: "2026-11-06"
 category: "blockchain"
 secondaryCategory: "ai"
@@ -32,13 +32,18 @@ export const eureSteps = [
   { kind: "message", from: "base", to: "search", label: "Paid", style: "dashed" },
 ];
 
-This website has always been a place to experiment around the question how decentral, and how European, can a practically working website be? Especially around the AI layer, I already went through a few iterations:
+This website has always been a place to experiment around the question: how decentral, and how European, can a practically working website be? Especially around the AI layer, I have already gone through a few iterations. 
+First, I explored ways to generate [images for cents](/blog/9/) and pay them through a home-made NFT contraption. Next was a [chat assistant that took ETH](/blog/16/) instead of subscriptions — real decentral payments, but it required a prepaid contract I held myself and  every message left a public trace. 
+With [x402](/blog/22/) and [batch-settlement](/blog/31/) replaced the homemade parts with a standard such my custody and the public trace were removed. Most recently, the assistant [learned to act](/blog/35/) with a number of tools from within the browser.
 
-- AUTHOR: List of previous posts (iterations) with the main findings.
+However, this is a small and independent blog. So most users immediately wonder: "Who is this assistent and is it any good?". And sadly it had exactly one answer: "Read this page and trust me". Especially in this age we have learned to not trust an unknown page, so this is a major usability flaw . 
 
-In this post I will present the newest round. The assistants were already decentral in their money — but their identities did not exist, their reputations did not exist, and their unit of account was still a dollar coin. Those three moved this autumn, and the rule explains what each change was for.
-AUTHOR: No one understands what is meant with identity. Explain it ELI5.
-AUTHOR: No one knows what is reputation. Explain it ELI5. Can you connect this and the identity to the previous posts ? 
+This is where a decentral "identity" might come in handy. It is a public, machine-readable profile the agent serves itself — its name, what it offers, which wallet is its . It is bound to an owner in a public registry that nobody else can write. 
+Attached to the identity comes the **reputation** — the user feedback at the end of a chat, written into a public on-chain guestbook that neither the rater nor I can edit afterwards.  
+
+In this blog post, I explain how I took steps to get the agent an identity, reputation and a few other improvements like payment with european stablecoins.
+
+
 
 ## The moving parts, briefly
 
@@ -68,9 +73,7 @@ The honest limits live in the same sentence as the choice: EURe is still a regul
 
 ## Identity and reputation: the new layers
 
-Identity and reputation did not exist on this stack before. Both are now on-chain, which is what makes them worth having: an identity nobody can forge and a reputation nobody can edit.
-
-Each seller serves a registration file at `/.well-known/agent-registration.json` under ERC-8004 — a machine-readable self-description. This is the search seller's, abridged:
+The profiles and the guestbook both live on-chain. Each seller serves a registration file at `/.well-known/agent-registration.json` under ERC-8004 — a machine-readable self-description. This is the search seller's, abridged:
 
 ```json
 {
@@ -86,7 +89,7 @@ Each seller serves a registration file at `/.well-known/agent-registration.json`
 }
 ```
 
-The registry entry on Base is the identity (the two agents are #97599 and #97600). The reputation is the star ratings in the chat: a rating is a `giveFeedback` transaction against an on-chain ReputationRegistry, public on the agent's profile, and uneditable afterwards — not by the rater, not by me.
+The registry entry on Base is the identity (the two agents are #97599 and #97600). The reputation is the star card at the end of a chat: a rating lands as a `giveFeedback` transaction in the on-chain ReputationRegistry, public on the agent's profile — and uneditable afterwards, not by the rater, not by me.
 
 The thing that pushed this layer forward was 8004scan, a public scanner that visits registered agents, runs its checks — identity resolvable, endpoints answering, payments actually working — and publishes a score. My agents started at 5 out of 100. Two findings from the climb:
 

@@ -2,19 +2,29 @@
  * Pins the registration file to the EIP-8004 text ("Agent URI and Agent Registration File").
  * The EIP publishes no JSON Schema, so these assertions are the checkable form of its MUSTs.
  * Registry address: erc-8004-contracts README, Base mainnet Identity Registry.
+ *
+ * The llm (97599) and search (97600) agents keep their on-chain identities and registration
+ * files, but those are served by the bunny_js twins now — this package serves only genimg.
  */
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { AGENT_IDS, OASF, REGISTRY, buildAgentRegistration } from "../agent_registration.js";
+import {
+  AGENT_IDS,
+  OASF,
+  OASF_MANIFEST_PATH,
+  OASF_SOURCE,
+  REGISTRY,
+  SUPPORTED_TRUST,
+  TAGS,
+  buildAgentRegistration,
+  buildOasfRecord,
+  oasfCategories,
+} from "../agent_registration.js";
 import genimgSpec from "../openapi.genimg.json" with { type: "json" };
-import llmSpec from "../openapi.llm.json" with { type: "json" };
-import searchSpec from "../openapi.search.json" with { type: "json" };
 
 const SERVICES = [
   { service: "genimg", spec: genimgSpec, origin: "https://imagegen-agent.fretchen.eu" },
-  { service: "llm", spec: llmSpec, origin: "https://llm-agent.fretchen.eu" },
-  { service: "search", spec: searchSpec, origin: "https://web-agent.fretchen.eu" },
 ] as const;
 
 describe("agent registration file (EIP-8004)", () => {
@@ -34,9 +44,11 @@ describe("agent registration file (EIP-8004)", () => {
     ) as { registry: string; agents: Record<string, { agentId: string }> };
 
     expect(recorded.registry).toBe(REGISTRY.address);
-    expect(
-      Object.fromEntries(Object.entries(recorded.agents).map(([k, v]) => [k, Number(v.agentId)])),
-    ).toEqual(AGENT_IDS);
+    // The deployments file also carries the llm/search agents (served by bunny_js now) —
+    // every id this package publishes must match what the registration script recorded.
+    for (const [service, id] of Object.entries(AGENT_IDS)) {
+      expect(Number(recorded.agents[service].agentId)).toBe(id);
+    }
   });
 
   describe.each(SERVICES)("$service", ({ service, spec, origin }) => {
@@ -75,53 +87,33 @@ describe("agent registration file (EIP-8004)", () => {
       expect(file.registrations).toEqual([
         { agentId: AGENT_IDS[service], agentRegistry: `eip155:8453:${REGISTRY.address}` },
       ]);
-      expect(file.supportedTrust).toEqual(["reputation"]);
+      // Both trust models: reputation (on-chain feedback) plus the crypto-economic x402
+      // payments that anchor feedback to real transactions.
+      expect(file.supportedTrust).toEqual(["reputation", "crypto-economic"]);
     });
-  });
 
-  /**
-   * 8004scan Agent Metadata Standard → Service Types → MCP: an MCP service carries a
-   * date-formatted protocol version and the tool names. Only the llm and search agents
-   * declare it — the MCP endpoint serves their tools, and genimg has none there (yet).
-   */
-  describe.each(SERVICES)("$service MCP service", ({ service }) => {
-    const mcp = buildAgentRegistration(
-      {
-        info: { title: "t", description: "d" },
-        servers: [{ url: "https://example.com" }],
-        openapi: "3.1.0",
-      } as any,
-      service,
-    ).services.find((s) => s.name === "MCP");
-
-    if (service === "llm" || service === "search") {
-      it("declares the shared MCP endpoint with this agent's tools", () => {
-        expect(mcp).toMatchObject({
-          name: "MCP",
-          endpoint: "https://mcp-agent.fretchen.eu/mcp",
-          version: "2025-06-18",
-          mcpTools: [service === "llm" ? "chat_completion" : "web_search"],
-        });
-      });
-    } else {
-      it("stays absent for a service with no MCP tool", () => {
-        expect(mcp).toBeUndefined();
-      });
-    }
+    it("carries the discovery fields the indexer filters on", () => {
+      expect(file.agent_type).toBe("service");
+      expect(file.tags).toEqual(TAGS[service]);
+      expect(file.categories).toEqual(oasfCategories(service));
+      expect(file.categories.length).toBeGreaterThan(0);
+    });
   });
 
   /**
    * 8004scan Agent Metadata Standard: an OASF service names the taxonomy repo and a semver
    * version, and carries at least one of skills/domains as `category/.../leaf` slugs.
    */
-  describe.each(SERVICES)("$service OASF", ({ service, spec }) => {
+  describe.each(SERVICES)("$service OASF", ({ service, spec, origin }) => {
     const oasf = buildAgentRegistration(spec, service).services.find((s) => s.name === "OASF") as
       { endpoint: string; version: string; skills: string[]; domains?: string[] } | undefined;
 
     it("declares an OASF v0.8.0 service with skills from the pinned map", () => {
-      expect(oasf?.endpoint).toBe("https://github.com/agntcy/oasf/");
+      // The endpoint resolves to this origin's machine-readable OASF record, not the taxonomy
+      // repo's human page (the EIP shows the OASF endpoint as a resolvable artifact).
+      expect(oasf?.endpoint).toBe(`${origin}/${OASF_MANIFEST_PATH}`);
       expect(oasf?.version).toBe("0.8.0");
-      expect(oasf?.skills).toEqual(OASF[service].skills);
+      expect(oasf?.skills).toEqual(OASF[service].skills.map((s) => s.name));
       expect(oasf?.skills.length).toBeGreaterThan(0);
     });
 
@@ -132,46 +124,58 @@ describe("agent registration file (EIP-8004)", () => {
     });
   });
 
-  it("pins the OASF capabilities per service (each slug checked against agntcy/oasf v0.8.0)", () => {
+  it("pins the OASF capabilities per service (slugs and ids checked against agntcy/oasf v0.8.0)", () => {
     expect(OASF).toEqual({
       genimg: {
         skills: [
-          "multi_modal/image_processing/text_to_image",
-          "images_computer_vision/image_generation",
-          "images_computer_vision/image_to_image",
+          { name: "multi_modal/image_processing/text_to_image", id: 70102 },
+          { name: "images_computer_vision/image_generation", id: 206 },
+          { name: "images_computer_vision/image_to_image", id: 210 },
         ],
         domains: [
-          "media_and_entertainment/content_creation",
-          "media_and_entertainment/digital_media",
+          { name: "media_and_entertainment/content_creation", id: 1302 },
+          { name: "media_and_entertainment/digital_media", id: 1303 },
         ],
-      },
-      llm: {
-        skills: [
-          "natural_language_processing/natural_language_generation/dialogue_generation",
-          "natural_language_processing/natural_language_generation/text_completion",
-          "natural_language_processing/information_retrieval_synthesis/question_answering",
-        ],
-        domains: [],
-      },
-      search: {
-        skills: [
-          "natural_language_processing/information_retrieval_synthesis/search",
-          "natural_language_processing/information_retrieval_synthesis/document_passage_retrieval",
-        ],
-        domains: [],
       },
     });
   });
 
-  it("omits an empty domains list instead of publishing []", () => {
-    const oasf = buildAgentRegistration(llmSpec, "llm").services.find((s) => s.name === "OASF");
-    expect(oasf).not.toHaveProperty("domains");
+  it("serves a schema-valid OASF record at the OASF entry's endpoint", () => {
+    const record = buildOasfRecord(genimgSpec, "genimg");
+    // Required fields per the OASF Record Guide (docs.agntcy.org/oasf/agent-record-guide).
+    expect(record.name).toBe(genimgSpec.info.title);
+    expect(record.description).toBe(genimgSpec.info.description);
+    // The record's own version — its document lifecycle, distinct from both the OASF
+    // schema_version and the spec's info.version.
+    expect(record.version).toBe("1.0.0");
+    expect(record.schema_version).toBe("0.8.0");
+    expect(record.authors.length).toBeGreaterThan(0);
+    expect(record.created_at).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/);
+    // skills/domains items are {name, id} pairs with the taxonomy class ids.
+    expect(record.skills).toEqual(OASF.genimg.skills);
+    expect(record.domains).toEqual(OASF.genimg.domains);
+    expect(record.locators).toEqual([
+      { type: "source_code", url: "https://github.com/fretchen/fretchen.github.io" },
+    ]);
+    expect(record.annotations).toEqual({ taxonomy_tree: OASF_SOURCE });
+    expect(OASF_MANIFEST_PATH).toBe(".well-known/oasf.json");
+  });
+
+  it("derives categories from the OASF taxonomy roots and tags from the pinned map", () => {
+    // Roots of domains first, then skills: genimg spans three OASF category families.
+    expect(oasfCategories("genimg")).toEqual([
+      "media_and_entertainment",
+      "multi_modal",
+      "images_computer_vision",
+    ]);
+    expect(TAGS.genimg).toEqual(["image-generation", "text-to-image", "nft", "x402", "base"]);
+    expect(SUPPORTED_TRUST).toEqual(["reputation", "crypto-economic"]);
   });
 
   describe("agentWallet (x402Support: true SHOULD declare one)", () => {
     const PAY_TO = "0xAAEBC1441323B8ad6Bdf6793A8428166b510239C";
     const wallets = (payTo?: string) =>
-      buildAgentRegistration(searchSpec, "search", payTo).services.filter(
+      buildAgentRegistration(genimgSpec, "genimg", payTo).services.filter(
         (s) => s.name === "agentWallet",
       );
 
@@ -190,12 +194,12 @@ describe("agent registration file (EIP-8004)", () => {
   });
 
   it("claims no registration for a service without an id", () => {
-    const original = AGENT_IDS.llm;
-    AGENT_IDS.llm = null;
+    const original = AGENT_IDS.genimg;
+    AGENT_IDS.genimg = null;
     try {
-      expect(buildAgentRegistration(llmSpec, "llm").registrations).toEqual([]);
+      expect(buildAgentRegistration(genimgSpec, "genimg").registrations).toEqual([]);
     } finally {
-      AGENT_IDS.llm = original;
+      AGENT_IDS.genimg = original;
     }
   });
 

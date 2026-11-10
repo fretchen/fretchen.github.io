@@ -1,9 +1,60 @@
 # bunny_js
 
-Bunny Edge Script twins of the `scw_js` x402 sellers. First port: **searchapi** (the
-`web-agent.fretchen.eu` seller — Brave `/search` + `/fetch`, paid per call via x402
-batch-settlement). The Scaleway function stays live and untouched; this twin is trialed at
-the bunny-provided URL until a formal switch.
+Bunny Edge Scripts serving the x402 sellers that outgrew `scw_js`: **searchapi**
+(the `web-agent.fretchen.eu` seller — Brave `/search` + `/fetch`), **llm** (the
+`llm-agent.fretchen.eu` chat seller) and **mcp** (the `mcp-agent.fretchen.eu` stateless
+MCP endpoint), all paid per call/message via x402 batch-settlement. The switch is done:
+these scripts are the authoritative servers behind the three `-agent.fretchen.eu`
+domains, and the Scaleway twins they replaced are removed from `scw_js`'s
+`serverless.yml` — the plugin deletes the functions themselves on that package's next
+`npm run deploy` (run it before merging to make the docs' "retired" claims literal).
+Only `scw_js`'s `llmx402cron` remains, claiming the channels these twins charge.
+
+The fourth script is the **facilitator** (`facilitator.ts`, `service="facilitator"`) — the x402
+payment facilitator (`/verify`, `/settle`, `/supported`, `/openapi.json`) ported verbatim from
+`x402_facilitator/` (payment core + its test suite) with Scaleway's envelope exchanged for
+native `Request`/`Response` routing in `src/facilitator_routes.ts`. The cutover happened —
+`facilitator.fretchen.eu` serves this script, and the retired Scaleway function is deleted
+(the move's decisions + cutover checklist are preserved in git history as
+`x402_facilitator/bunny-port-implementation-plan.md`); that package keeps only `walletreportcron`
+now, the facilitator's weekly wallet-report cron — the edge has no cron).
+
+### Facilitator: recipient gating (the "whitelist architecture")
+
+There is no recipient whitelist. Both schemes gate recipients the same way: an allowance the
+recipient has `approve()`d for the facilitator's wallet, **in the token the payment settles
+in** — USDC on any network, EURC and EURe on Base. The fee is charged in that same token
+(0.01 USDC, 0.01 EURC or 0.01 EURe), so a seller paid in several approves each. EURe has 18
+decimals, so its 0.01 is `10000000000000000` atomic units, not the `10000` of USDC/EURC — and
+an EURe approval of `1000000` covers no fee at all. Any other token is refused with
+`unsupported_fee_asset`. For `exact` the token is `requirements.asset`; for batch-settlement
+it is the channel's token (`payload.token` for `settle`, the claims' channel token for
+`claim`, `channelConfig.token` for a claim-carrying refund), and a batch mixing tokens is
+refused. `checkMerchantAllowance()` (`src/facilitator/x402_fee.ts`) reads that allowance; an
+under-approved recipient is rejected with `insufficient_fee_allowance` rather than settled
+for free. `BATCH_SETTLEMENT_TEST_WALLETS` (`src/facilitator/x402_whitelist.ts`) is the one
+remaining carve-out: a listed address skips the allowance check, but only on testnets (the
+old manual allowlist and NFT-holder branch are retired — `claim`/`settle` moved onto the
+allowance check in FEE_MODEL_PLAN.md Phase 3).
+
+### Facilitator: the fee pull right after the settlement
+
+The fee is a second transaction from the facilitator wallet, sent within a second of the
+settlement. On a load-balanced RPC that second send can reach a node that has not caught up:
+fee pulls have reused the settlement's nonce (`replacement transaction underpriced`) and
+simulated against a balance that did not yet include the payment. Two measures, both in
+`src/facilitator/x402_fee.ts`:
+
+- Every transaction is signed by an account from `loadFacilitatorAccount()`, which carries
+  viem's shared `nonceManager`, so the fee pull never takes a nonce below the settlement's.
+  Build no signer for this key any other way.
+- A fee send that the node refused before broadcast (underpriced, nonce too low, or a
+  reverted simulation) is sent again, up to `FEE_SEND_ATTEMPTS` times, 2 s apart
+  (`FEE_RETRY_DELAY_MS`). Nothing that may have been broadcast is ever resent; a receipt
+  timeout stays `fee_collection_pending`.
+
+If a settlement ever hangs as `settlement_pending` on a healthy RPC after a deploy, suspect a
+dropped transaction the nonce manager has already counted: a restart of the isolate clears it.
 
 ## Architecture
 
@@ -14,23 +65,42 @@ the bunny-provided URL until a formal switch.
   the shared seller stack (`x402_server.ts`, channel storage/sync), the services
   (`search_service.ts`, `web_fetch_service.ts` with the SSRF defence), schemas, discovery,
   favicon, `openapi.search.json`. Two deliberate deviations:
-  - `logger.ts` is a pino-shaped console shim — pino is a Node-runtime library; bunny logs go
-    to the dashboard, and the observability `logger.error` alert convention does not apply.
+  - `logger.ts` is a pino-shaped console shim — pino is a Node-runtime library; the lines go to
+    the bunny dashboard AND, since the Cockpit integration, to Scaleway's custom Loki data
+    source: `withLogFlush()` wraps each entry handler, so buffered lines are pushed per
+    request to Cockpit, where one datasource-managed alert rule on `level="error"` pages by
+    email (the `logger.error` convention applies again — see
+    [`observability/bunny-edge-script-observability-kiss-implementation-plan.md`](../observability/bunny-edge-script-observability-kiss-implementation-plan.md)).
   - `utils.ts` ports only the platform-neutral half (CORS/parseJsonBody); the ScwResponse
     envelope helpers are not ported — there is no Scaleway envelope here.
 - `src/runtime-shims.ts` — pins the Node `Buffer`/`process` globals the ported code assumes,
   imported FIRST by the entry so they exist before any ported module's top-level code runs.
+- `src/facilitator/` — the facilitator's own corner of the tree (`src/` is otherwise the
+  twins'): the payment core ported **verbatim** from `x402_facilitator/` (that package keeps
+  its own copy alive for its Scaleway function until the teardown PR; only `walletreportcron`
+  stays on Scaleway long-term, because the edge has no cron) plus one new file — the routing.
+  `src/facilitator/facilitator_routes.ts` mirrors the Scaleway handler's routing/CORS/envelope
+  semantics line by line against web-standard `Request`/`Response`; everything else is
+  untouched payment behavior, including its test suite (`test/facilitator/` — the ported
+  core tests, `facilitator_routes.test.ts` for the native routing, and
+  `facilitator_alert_coverage.test.ts`, which pins the ported log phrases to
+  `observability/alerts/bunny.yaml`'s facilitator branch; the twins need no such test).
+  The entry is `src/facilitator.ts`, flat like the other three.
 
 ## Commands
 
 - `npm run build` — tsdown bundle to a **single** `dist/searchapi.js` (bunny deploys one file).
-- `npm run dev:searchapi` / `dev:llm` / `dev:mcp` — local serve of one twin via Deno on
+- `npm run dev:searchapi` / `dev:llm` / `dev:mcp` / `dev:facilitator` — local serve of one
+  twin via Deno on
   127.0.0.1 (from source, no build needed; `--sloppy-imports` covers the shared packages'
   extensionless tsc output, and `--env-file=.env` is baked in — a missing `.env` only warns).
   The paid path needs `NFT_WALLET_PUBLIC_KEY` + `RECEIVER_AUTHORIZER_PRIVATE_KEY` in `.env`;
   extra args go after `--` (`npm run dev:mcp -- --port 8081`-style), because npm eats
   unknown flags like `--env-file` itself.
-- `npm test` — vitest (165 tests: 108 ported + the translated routes suite (incl. cache-control)).
+- `npm test` — vitest (521 tests: the twins' ported suite + routes, the facilitator's ported
+  payment suite (`test/x402_*.test.ts`) + native routes + its alert-phrase guard;
+  `npm run test:integration` runs the live-RPC cases under `test/integration/`, inherited
+  from the facilitator package).
 - `npm run check` — typecheck + lint + format + tests.
 - `npm run deploy` — build, then `bunny scripts deploy dist/searchapi.js` (needs the bunny CLI,
   installed and logged in).
@@ -61,6 +131,19 @@ it is inert without another credential, plain — and plain stays inspectable wh
 | `FACILITATOR_URL`                          | plain (code default ok) | `https://facilitator.fretchen.eu`                                                                                                                                                                               |
 | `LLM_WITHDRAW_DELAY_SECONDS`               | plain (code default ok) | 86400 — must match production                                                                                                                                                                                   |
 | `SEARCH_SERVICE_URL`                       | plain                   | advertised `resource.url` base; the bunny trial URL while trialing, production default otherwise                                                                                                                |
+| `SCW_COCKPIT_PUSH_TOKEN`                   | secret (`--secret`)     | Cockpit push-only token — authenticates the Loki log flush to the observability data source (see the observability README/implementation plan)                                                                  |
+| `COCKPIT_LOKI_URL`                         | plain                   | push URL of the custom Cockpit logs data source — public and inert without the token                                                                                                                            |
+
+**Facilitator script — its own env set** (`bunny scripts env set` against its script id; the
+values mirror `x402_facilitator/serverless.yml`):
+
+| Variable                                      | bunny kind          | Use                                                                                                       |
+| --------------------------------------------- | ------------------- | --------------------------------------------------------------------------------------------------------- |
+| `FACILITATOR_FEE_AMOUNT`                      | plain               | fee in the token's smallest unit (`10000` = 0.01 USDC/EURC)                                               |
+| `BATCH_SETTLEMENT_TEST_WALLETS`               | plain               | testnet-only allowance-check bypass list (public, testnet-fenced in code)                                 |
+| `FACILITATOR_WALLET_PRIVATE_KEY`              | secret (`--secret`) | the facilitator hot wallet — signs settles and pulls fees; write-once on bunny's side                     |
+| `RPC_URL_EIP155_*`                            | secret (`--secret`) | the four network RPC URLs — real values embed API keys; unset falls back to rate-limited public endpoints |
+| `SCW_COCKPIT_PUSH_TOKEN` / `COCKPIT_LOKI_URL` | as above            | the logger pair, same as the twins                                                                        |
 
 ## Known limits / decisions
 
@@ -82,28 +165,45 @@ false`; Node builtins stay external and MUST be imported through the `node:` pre
   sync) + 1 upstream + facilitator calls. Well within the cap, but `getFacilitatorFeeConfig`
   style fetch storms would not be.
 - **No cron at the edge** — `llmx402cron` stays on Scaleway and claims the channels this twin
-  charges, unchanged, because the channel storage is the same bucket.
+  charges, unchanged, because the channel storage is the same bucket. For the same reason the
+  facilitator's `walletreportcron` (weekly wallet-report email) stays on Scaleway too — the
+  edge has no scheduler, and the report additionally rides Scaleway Transactional Email.
+- **Facilitator bundle ≈ 573 KB minified** (`dist/facilitator.js`, single file, deps inlined —
+  viem + the @x402 SDK are the bulk), well under the 1 MB script limit. Its imports are
+  `node:buffer`/`node:process` only, same as the twins.
 
-## Trial matrix (Task 6 — fill in as trials run)
+## Trial matrix (Task 6 — historical; superseded by the production switch)
+
+The formal switch happened: the three `-agent.fretchen.eu` domains serve these scripts in
+production, and the Scaleway twins' `serverless.yml` entries are removed from `scw_js` (the
+functions are deleted by its next `npm run deploy`). The unpaid checks were run
+during the trial; the paid/probe rows were overtaken by real production traffic rather than
+closed as one-off exercises, so their results live in the observability logs and on-chain
+settlements, not here.
 
 | #   | Check                                                                                                                                                  | Result                                                                                                       |
 | --- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
 | 1   | Unpaid `GET /search` at the bunny URL → 402 + `Payment-Required` header                                                                                | **PASS** 2026-10-18: 402 + Payment-Required, mainnet-only accepts, receiver 0xAAEBC1…239C, `cdn-cache: MISS` |
 | 2   | `GET /openapi.json`, `/.well-known/agent-registration.json`, `/favicon.png` at the bunny URL                                                           | **PASS** 2026-10-18: 200s, correct content types and sizes (6.3 KB / 1.2 KB / 31 KB)                         |
-| 3   | Deployed SigV4 probe (`scripts/sigv4_probe.ts` as its own script) against the real bucket                                                              | pending                                                                                                      |
-| 4   | Paid `/fetch` ($0.001) — buyer: `bunny_js/notebooks/search_x402_buyer.ipynb`, `SERVER` = "bunny-trial" with `TRIAL_URL` set → 200 + `Payment-Response` | pending                                                                                                      |
-| 5   | Paid `/search` ($0.01) via the same notebook → 200 + results                                                                                           | pending                                                                                                      |
-| 6   | Channel record in S3 updated; next `llmx402cron` run claims it cleanly (observability logs)                                                            | pending                                                                                                      |
-| 7   | Cold-start spot checks at the bunny URL                                                                                                                | pending                                                                                                      |
-
-Budget: ≤ ~$0.10 of real purchases.
+| 3   | Deployed SigV4 probe (`scripts/sigv4_probe.ts` as its own script) against the real bucket                                                              | superseded by production use                                                                                 |
+| 4   | Paid `/fetch` ($0.001) — buyer: `bunny_js/notebooks/search_x402_buyer.ipynb`, `SERVER` = "bunny-trial" with `TRIAL_URL` set → 200 + `Payment-Response` | superseded by production use                                                                                 |
+| 5   | Paid `/search` ($0.01) via the same notebook → 200 + results                                                                                           | superseded by production use                                                                                 |
+| 6   | Channel record in S3 updated; next `llmx402cron` run claims it cleanly (observability logs)                                                            | superseded by production use                                                                                 |
+| 7   | Cold-start spot checks at the bunny URL                                                                                                                | superseded by production use                                                                                 |
 
 ## Status
 
-Tasks 1-5 of the port plan are done (scaffold, bundle gate, SigV4 spike, verbatim stack +
-tests, native routing + tests). Task 6 (deploy + trials) is pending user-side setup: bunny CLI
-install + login (or dashboard paste of `dist/searchapi.js`), and the secrets above configured on
-the script. The formal switch (moving `web-agent.fretchen.eu` off Scaleway) is out of scope.
+Ported and production. The three twins serve the llm, web and MCP sellers at their
+`*.fretchen.eu` origins; `scw_js` deploys only `genimgx402token`, `llmx402cron` (which claims
+these twins' channels) and `growthapi` — the old twins' entries are gone from its
+`serverless.yml`, and its next `npm run deploy` deletes the retired functions from Scaleway.
+The original port plan (scaffold, bundle gate, SigV4 spike, verbatim stack + tests, native
+routing + tests) is complete.
+
+The facilitator twin is ported and green but **not yet live**: `facilitator.fretchen.eu` still
+serves the Scaleway function until the port plan's operational cutover (trial-hostname probes
+→ DNS flip), after which `x402_facilitator/` trims down to `walletreportcron` in the teardown
+PR.
 
 ## Deploy paths (both can coexist)
 
@@ -125,6 +225,8 @@ next push to `main` overwrites it back to the committed state.
    - `BUNNYJS_SCRIPT_ID` / `BUNNYJS_DEPLOY_KEY` — the searchapi script
    - `BUNNYLLM_SCRIPT_ID` / `BUNNYLLM_DEPLOY_KEY` — the llm script
    - `BUNNYMCP_SCRIPT_ID` / `BUNNYMCP_DEPLOY_KEY` — the mcp script
+   - `BUNNYFACILITATOR_SCRIPT_ID` / `BUNNYFACILITATOR_DEPLOY_KEY` — the facilitator script
+     (same pattern; serves `facilitator.fretchen.eu` after its DNS flip — see the port plan)
 
    (Per-script deploy keys are deliberately chosen over the account-wide API key a
    CLI-in-CI variant would need — narrower blast radius. A step whose secrets are missing
@@ -146,8 +248,10 @@ and the `.bunny/script.json` link comes out of the create step. One-time sequenc
    other twins take their id from the create output (or `bunny scripts list`) instead.
 2. Upload the env from `.env` with `bunny scripts env set`, marking the sensitive keys with
    `--secret` (RECEIVER_AUTHORIZER_PRIVATE_KEY, BRAVE_API_KEY, MISTRAL_API_KEY,
-   SCW_ACCESS_KEY, SCW_SECRET_KEY, RPC_URL_*). Skip `TEST_WALLET_PRIVATE_KEY` — buyer-side
-   only, the server must never see it. Verify with `bunny scripts env list`. Per script:
+   SCW_ACCESS_KEY, SCW_SECRET_KEY, RPC_URL_*, SCW_COCKPIT_PUSH_TOKEN). Skip
+   `TEST_WALLET_PRIVATE_KEY` — buyer-side only, the server must never see it. Verify with
+   `bunny scripts env list`. Per script — all three also get the Cockpit observability pair
+   (`SCW_COCKPIT_PUSH_TOKEN` as `--secret`, `COCKPIT_LOKI_URL` plain):
    - **searchapi** — the channel stack + `BRAVE_API_KEY` (web_search/fetch) + `SCW_S3_*`.
    - **llm** — the channel stack + `MISTRAL_API_KEY` (chat_completion) + `SCW_S3_*`.
    - **mcp** — the union: both `BRAVE_API_KEY` and `MISTRAL_API_KEY` (its bundle embeds

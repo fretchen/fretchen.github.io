@@ -8,6 +8,9 @@ const {
   mockCreateLLMResourceServer,
   mockCreateBatchSettlementPaymentRequirements,
   mockCreate402Response,
+  mockCreateResourceServer,
+  mockExactVerifyPayment,
+  mockExactSettlePayment,
   mockExtractPaymentPayload,
   mockCreateSettlementHeaders,
   mockGetBatchSettlementNetworks,
@@ -63,6 +66,10 @@ const {
     mockCreateLLMResourceServer: vi.fn(),
     mockCreateBatchSettlementPaymentRequirements: vi.fn(),
     mockCreate402Response: vi.fn(),
+    // The exact alternative's server (createResourceServer — no channels, no scheme object).
+    mockCreateResourceServer: vi.fn(),
+    mockExactVerifyPayment: vi.fn(),
+    mockExactSettlePayment: vi.fn(),
     mockExtractPaymentPayload: vi.fn(),
     mockCreateSettlementHeaders: vi.fn(),
     mockGetBatchSettlementNetworks: vi.fn(),
@@ -89,28 +96,65 @@ vi.mock("../src/llm_service.js", () => ({
   advertisedModelIds: () => ["mistral-large-latest"],
 }));
 
-vi.mock("../src/x402_server.js", () => ({
-  createLLMResourceServer: mockCreateLLMResourceServer,
-  createBatchSettlementPaymentRequirements: mockCreateBatchSettlementPaymentRequirements,
-  create402Response: mockCreate402Response,
-  extractPaymentPayload: mockExtractPaymentPayload,
-  createSettlementHeaders: mockCreateSettlementHeaders,
-  getBatchSettlementNetworks: mockGetBatchSettlementNetworks,
-  releaseLock: mockReleaseLock,
-  // Real value (the scw-verbatim advertised maxTimeoutSeconds / lock TTL), imported by
-  // llm_routes.ts — see the constant's twin of this comment there.
-  LLM_MAX_TIMEOUT_SECONDS: 120,
-  // Real implementation (pure bigint math, no side effects) — keep in sync with
-  // x402_server.ts's actual formatUsdcAtomicAsDecimalUsd.
-  formatUsdcAtomicAsDecimalUsd: (atomicAmount: string) => {
-    const atomic = BigInt(atomicAmount);
-    const divisor = 1_000_000n;
-    const whole = atomic / divisor;
-    const fraction = (atomic % divisor).toString().padStart(6, "0");
-    const trimmedFraction = fraction.replace(/0+$/, "");
-    return trimmedFraction ? `${whole}.${trimmedFraction}` : whole.toString();
-  },
-}));
+vi.mock("../src/x402_server.js", async () => {
+  // The real registry — which asset is offered where is part of what these tests check, so
+  // the exact-alternative helpers mirror the real implementation against it.
+  const { USDC_ADDRESSES } = await import("@fretchen/chain-utils");
+  const exactAlternativeEntry = (payTo: string) => ({
+    scheme: "exact",
+    network: "eip155:8453",
+    amount: "10000",
+    asset: USDC_ADDRESSES["eip155:8453"],
+    payTo,
+    maxTimeoutSeconds: 60,
+    extra: { name: "USD Coin", version: "2" },
+  });
+  return {
+    createLLMResourceServer: mockCreateLLMResourceServer,
+    createBatchSettlementPaymentRequirements: mockCreateBatchSettlementPaymentRequirements,
+    create402Response: mockCreate402Response,
+    extractPaymentPayload: mockExtractPaymentPayload,
+    createSettlementHeaders: mockCreateSettlementHeaders,
+    getBatchSettlementNetworks: mockGetBatchSettlementNetworks,
+    releaseLock: mockReleaseLock,
+    // Real values, as the routes import them.
+    EXACT_ALTERNATIVE_NETWORK: "eip155:8453",
+    EXACT_ALTERNATIVE_AMOUNT_ATOMIC: "10000",
+    // Real semantics for the pure helpers — the tests below pin the entry they produce.
+    createExactAlternative: exactAlternativeEntry,
+    withExactAlternative: (challenge: { accepts: unknown[] }, payTo: string) => ({
+      ...challenge,
+      accepts: [...(challenge.accepts ?? []), exactAlternativeEntry(payTo)],
+    }),
+    createResourceServer: mockCreateResourceServer,
+    // Real value (the scw-verbatim advertised maxTimeoutSeconds / lock TTL), imported by
+    // llm_routes.ts — see the constant's twin of this comment there.
+    LLM_MAX_TIMEOUT_SECONDS: 120,
+    // Real implementation (pure bigint math, no side effects) — keep in sync with
+    // x402_server.ts's actual formatUsdcAtomicAsDecimalUsd.
+    formatUsdcAtomicAsDecimalUsd: (atomicAmount: string) => {
+      const atomic = BigInt(atomicAmount);
+      const divisor = 1_000_000n;
+      const whole = atomic / divisor;
+      const fraction = (atomic % divisor).toString().padStart(6, "0");
+      const trimmedFraction = fraction.replace(/0+$/, "");
+      return trimmedFraction ? `${whole}.${trimmedFraction}` : whole.toString();
+    },
+    // Real semantics, EURe-first as the production preference orders it: every token priced
+    // in its own units, so the page can never quote fewer tokens than the challenge.
+    formatParallelPrices: (price: { EURe: string; EURC: string; USDC: string }) => {
+      const fmt = (atomic: string, decimals: bigint, symbol: "EURe" | "EURC" | "USDC") =>
+        `${symbol === "USDC" ? "$" : "€"}${(() => {
+          const a = BigInt(atomic);
+          const div = 10n ** decimals;
+          const whole = a / div;
+          const frac = (a % div).toString().padStart(Number(decimals), "0").replace(/0+$/, "");
+          return frac ? `${whole}.${frac}` : whole.toString();
+        })()} in ${symbol}`;
+      return `${fmt(price.EURe, 18n, "EURe")}, ${fmt(price.EURC, 6n, "EURC")}, ${fmt(price.USDC, 6n, "USDC")}`;
+    },
+  };
+});
 
 // The real stablecoin registry — which asset a seller prices is the thing under test here.
 vi.mock("@fretchen/chain-utils", async (importOriginal) => ({
@@ -240,6 +284,18 @@ describe("sc_llm_x402", () => {
       transaction: "",
       network: "eip155:84532",
     });
+    // The exact alternative's server: same shapes, its own mocks, so the two schemes' call
+    // paths can be asserted apart.
+    mockCreateResourceServer.mockImplementation(() => ({
+      verifyPayment: mockExactVerifyPayment,
+      settlePayment: mockExactSettlePayment,
+    }));
+    mockExactVerifyPayment.mockResolvedValue({ isValid: true, payer: "0xpayer" });
+    mockExactSettlePayment.mockResolvedValue({
+      success: true,
+      transaction: "",
+      network: "eip155:8453",
+    });
   });
 
   describe("basic request validation", () => {
@@ -262,8 +318,8 @@ describe("sc_llm_x402", () => {
       expect(res.headers["access-control-expose-headers"]).toContain("Payment-Response");
     });
 
-    it("returns 400 for a non-POST method", async () => {
-      const res = await handle(makeEvent({ httpMethod: "GET" }) as never, {});
+    it("returns 400 for a non-POST, non-GET method", async () => {
+      const res = await handle(makeEvent({ httpMethod: "PUT" }) as never, {});
       expect(res.statusCode).toBe(400);
     });
 
@@ -375,11 +431,11 @@ describe("sc_llm_x402", () => {
     it("serves the favicon as raw bytes on GET /favicon.png", async () => {
       const res = await handleLLMRequest(makeEvent({ httpMethod: "GET", path: "/favicon.png" }));
       expect(res.status).toBe(200);
-      expect(res.headers.get("content-type")).toBe("image/jpeg");
+      expect(res.headers.get("content-type")).toBe("image/png");
       const bytes = new Uint8Array(await res.arrayBuffer());
       expect(bytes.length).toBeGreaterThan(0);
-      expect(bytes[0]).toBe(0xff);
-      expect(bytes[1]).toBe(0xd8);
+      expect(bytes[0]).toBe(0x89);
+      expect(bytes[1]).toBe(0x50);
     });
 
     it("answers a HEAD /favicon.png probe with 200 and an image content-type", async () => {
@@ -388,35 +444,39 @@ describe("sc_llm_x402", () => {
         {},
       );
       expect(res.statusCode).toBe(200);
-      expect(res.headers["content-type"]).toBe("image/jpeg");
+      expect(res.headers["content-type"]).toBe("image/png");
       expect(res.body).toBe("");
     });
 
-    // x402scan fetches the origin root and parses <link rel="icon"> before probing any
-    // favicon path. An HTML-accepting GET on "/" must return that discovery HTML.
-    it("serves favicon-discovery HTML on GET / when the client accepts HTML", async () => {
-      const res = await handle(
-        makeEvent({
-          httpMethod: "GET",
-          path: "/",
-          headers: { accept: "text/html,application/xhtml+xml" },
-        }) as never,
-        {},
-      );
-      expect(res.statusCode).toBe(200);
-      expect(res.headers["content-type"]).toContain("text/html");
-      expect(res.body).toContain('rel="icon"');
-      expect(res.body).toContain("/favicon.png");
-    });
-
-    // An x402 payment client GETs / without an HTML Accept header — it must fall through
-    // to the normal "only POST" rejection, not receive HTML.
-    it("does NOT serve HTML on GET / without an HTML Accept header", async () => {
-      const res = await handle(
-        makeEvent({ httpMethod: "GET", path: "/", headers: {} }) as never,
-        {},
-      );
-      expect(res.statusCode).toBe(400);
+    // The root page is the agent-facing README, served unconditionally — agents send
+    // Accept: */* too, so gating on text/html hid the whole page from the reader it is
+    // for. x402scan still gets its <link rel="icon"> first; the page asserts favicon
+    // link, contracts, price, curl and errors below.
+    it("serves the agent-facing root page on GET / regardless of the Accept header", async () => {
+      for (const accept of [undefined, "*/*", "text/html"]) {
+        const res = await handle(
+          makeEvent({
+            httpMethod: "GET",
+            path: "/",
+            ...(accept ? { headers: { accept } } : {}),
+          }) as never,
+          {},
+        );
+        expect(res.statusCode).toBe(200);
+        expect(res.headers["content-type"]).toContain("text/html");
+        // x402scan parses <link rel="icon"> from this document — it must stay first.
+        expect(res.body.indexOf('rel="icon"')).toBeLessThan(res.body.indexOf("<title>"));
+        expect(res.body).toContain("/favicon.png");
+        // The page title is the spec's — pinned here so a title change updates the test.
+        expect(res.body).toContain("Fretchen LLM Inference");
+        expect(res.body).toContain("/openapi.json");
+        expect(res.body).toContain("agent-registration.json");
+        expect(res.body).toContain("/.well-known/oasf.json");
+        expect(res.body).toContain("https://mcp-agent.fretchen.eu/mcp");
+        expect(res.body).toContain("POST /");
+        expect(res.body).toContain("curl -X POST");
+        expect(res.body).toContain("402");
+      }
     });
 
     // Regression guard: x-payment-info.price.max must track the real, live price
@@ -581,7 +641,7 @@ describe("sc_llm_x402", () => {
               }),
             }),
           }),
-          serviceName: "Fretchen AI Assistant",
+          serviceName: "Fretchen LLM Inference",
           tags: ["llm", "chat", "x402"],
           iconUrl: "https://llm-agent.fretchen.eu/favicon.png",
         }),
@@ -1397,6 +1457,122 @@ describe("sc_llm_x402", () => {
 
       expect(res.statusCode).toBe(402);
       expect(mockVerifyPayment).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("the exact alternative", () => {
+    const exactPayload = {
+      accepted: {
+        scheme: "exact",
+        network: "eip155:8453",
+        asset: USDC_ADDRESSES["eip155:8453"],
+      },
+      payload: { transferWithAuthorization: "0xsigned" },
+    };
+
+    /** One accepts entry appended AFTER the batch-settlement ones — the ordering is the
+     *  contract (channel buyers read their entries first, channel-less clients fall
+     *  through); the mock's batch accepts are empty, so appended-last also means
+     *  index-0-of-one here. */
+    it("appends the exact alternative after the batch-settlement accepts", async () => {
+      const res = await handle(makeEvent() as never, {});
+
+      expect(res.statusCode).toBe(402);
+      const challenge = (mockCreate402Response.mock.calls[0] as unknown[])[0] as {
+        accepts: Record<string, unknown>[];
+      };
+      const exactEntries = challenge.accepts.filter((entry) => entry["scheme"] === "exact");
+      expect(exactEntries).toHaveLength(1);
+      expect(challenge.accepts[challenge.accepts.length - 1]).toEqual({
+        scheme: "exact",
+        network: "eip155:8453",
+        amount: "10000",
+        asset: USDC_ADDRESSES["eip155:8453"],
+        payTo: VALID_ADDRESS,
+        maxTimeoutSeconds: 60,
+        extra: { name: "USD Coin", version: "2" },
+      });
+    });
+
+    it("serves and settles an exact payment at the flat price, metering bypassed", async () => {
+      mockExtractPaymentPayload.mockReturnValue(exactPayload);
+
+      const res = await handle(makeEvent() as never, {});
+
+      expect(res.statusCode).toBe(200);
+      // The exact server, for both payment steps; the batch pipeline never runs.
+      expect(mockCreateResourceServer).toHaveBeenCalledOnce();
+      expect(mockExactVerifyPayment).toHaveBeenCalledTimes(1);
+      expect(mockExactVerifyPayment).toHaveBeenCalledWith(
+        exactPayload,
+        expect.objectContaining({
+          scheme: "exact",
+          network: "eip155:8453",
+          amount: "10000",
+          asset: USDC_ADDRESSES["eip155:8453"],
+          payTo: VALID_ADDRESS,
+        }),
+      );
+      // Flat price: the settle amount is exactly what was verified, NOT the usage-derived
+      // getSettleAmount of the batch path.
+      expect(mockExactSettlePayment).toHaveBeenCalledTimes(1);
+      expect((mockExactSettlePayment.mock.calls[0] as unknown[])[1]).toEqual(
+        expect.objectContaining({ scheme: "exact", amount: "10000" }),
+      );
+      expect(res.headers?.["Payment-Response"] ?? res.headers?.["payment-response"]).toBe(
+        "encoded",
+      );
+      expect(mockCreateLLMResourceServer).not.toHaveBeenCalled();
+      expect(mockEnhancePaymentRequirements).not.toHaveBeenCalled();
+      expect(mockVerifyPayment).not.toHaveBeenCalled();
+      expect(mockSettlePayment).not.toHaveBeenCalled();
+      // Mistral really ran (mainnet offer — no mock completion unless asked).
+      expect(mockCallLLMAPI).toHaveBeenCalledTimes(1);
+      expect(mockCallLLMAPI.mock.calls[0][1]).toBe(false); // useMock
+    });
+
+    it("rejects an exact payment naming a network it never offered", async () => {
+      mockExtractPaymentPayload.mockReturnValue({
+        accepted: {
+          scheme: "exact",
+          network: "eip155:84532", // Base Sepolia — batch-settlement testnet, never exact
+          asset: USDC_ADDRESSES["eip155:84532"],
+        },
+        payload: { transferWithAuthorization: "0xsigned" },
+      });
+
+      const res = await handle(makeEvent() as never, {});
+
+      expect(res.statusCode).toBe(402);
+      expect(mockExactVerifyPayment).not.toHaveBeenCalled();
+      expect(mockExactSettlePayment).not.toHaveBeenCalled();
+      expect(mockCallLLMAPI).not.toHaveBeenCalled();
+    });
+
+    it("answers an invalid exact payment with a plain 402, not the batch corrective", async () => {
+      mockExtractPaymentPayload.mockReturnValue(exactPayload);
+      mockExactVerifyPayment.mockResolvedValue({ isValid: false, invalidReason: "expired" });
+
+      const res = await handle(makeEvent() as never, {});
+
+      expect(res.statusCode).toBe(402);
+      expect(JSON.parse(res.body).error).toMatch(/expired/);
+      // No channel state to resync — no SDK corrective re-challenge.
+      expect(mockCreatePaymentRequiredResponse).not.toHaveBeenCalled();
+      expect(mockExactSettlePayment).not.toHaveBeenCalled();
+      expect(mockCallLLMAPI).not.toHaveBeenCalled();
+    });
+
+    it("does not settle an exact payment when the model call fails", async () => {
+      mockExtractPaymentPayload.mockReturnValue(exactPayload);
+      mockCallLLMAPI.mockRejectedValue(new Error("mistral down"));
+
+      const res = await handle(makeEvent() as never, {});
+
+      expect(res.statusCode).toBe(500);
+      expect(mockExactSettlePayment).not.toHaveBeenCalled();
+      // Exact holds no lock, so the batch path's lock release must not run either.
+      expect(mockReleaseLock).not.toHaveBeenCalled();
     });
   });
 });

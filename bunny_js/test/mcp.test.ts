@@ -148,7 +148,7 @@ describe("mcp_routes (stateless paid MCP endpoint)", () => {
     /**
      * The DECIDED deviation from the scw original: GET answers like a normal origin
      * instead of a blanket 405 — 404 with the honest stateless notice for paths with no
-     * content, 200 discovery HTML at the root when the caller accepts HTML, and DELETE
+     * content, 200 agent-facing root page at the root (unconditional), and DELETE
      * keeps 405 (session termination is genuinely not a thing here, per the MCP spec).
      */
     /**
@@ -214,16 +214,32 @@ describe("mcp_routes (stateless paid MCP endpoint)", () => {
       expect(await head.text()).toBe("");
     });
 
-    it("serves discovery HTML at the origin root when the caller accepts HTML", async () => {
-      const res = await handle(
-        new Request("https://mcp-agent.fretchen.eu/", {
-          method: "GET",
-          headers: { Accept: "text/html" },
-        }),
-      );
-      expect(res.status).toBe(200);
-      expect(res.headers.get("content-type")).toContain("text/html");
-      expect(await res.text()).toContain('rel="icon"');
+    /** The root page is the agent-facing gateway README, served unconditionally — agents
+     *  send "Accept: star-slash" too. x402scan still gets its <link rel="icon"> first. */
+    it("serves the agent-facing gateway page at the origin root regardless of the Accept header", async () => {
+      for (const headers of [undefined, { Accept: "*/*" }, { Accept: "text/html" }]) {
+        const res = await handle(
+          new Request("https://mcp-agent.fretchen.eu/", { method: "GET", headers }),
+        );
+        expect(res.status).toBe(200);
+        expect(res.headers.get("content-type")).toContain("text/html");
+        const body = await res.text();
+        // x402scan parses <link rel="icon"> from this document — it must stay first.
+        expect(body.indexOf('rel="icon"')).toBeLessThan(body.indexOf("<title>"));
+        expect(body).toContain("Fretchen MCP Gateway");
+        // The gateway points at the two sellers, its domain-proof registration doc, and
+        // the free first look: initialize and tools/list respond unpaid.
+        expect(body).toContain("https://llm-agent.fretchen.eu/");
+        expect(body).toContain("https://web-agent.fretchen.eu/");
+        // /fetch is REST-only (no MCP tool) — the page must still name the seller's
+        // most-called route and where it lives, or an MCP-only agent never finds it.
+        expect(body).toContain("GET /fetch");
+        expect(body).toContain("single-page fetch");
+        expect(body).toContain(".well-known/agent-registration.json");
+        expect(body).toContain("https://mcp-agent.fretchen.eu/mcp");
+        expect(body).toContain("tools/list");
+        expect(body).toContain("402");
+      }
     });
 
     it("answers DELETE with 405 Allow: POST — no sessions to terminate", async () => {
@@ -327,7 +343,7 @@ describe("mcp_routes (stateless paid MCP endpoint)", () => {
   // ════════════════════════════════════════════════════════════════════════════
 
   describe("tools/call — the payment gate (no free path, by the real handlers)", () => {
-    it("answers an unpaid web_search with the real mainnet-only demands and never touches Brave", async () => {
+    it("answers an unpaid web_search with the real demands and never touches Brave", async () => {
       const res = await rpc({
         jsonrpc: "2.0",
         id: 3,
@@ -343,11 +359,11 @@ describe("mcp_routes (stateless paid MCP endpoint)", () => {
       expect(result.isError).toBe(true);
       expect(result.structuredContent.x402Version).toBe(2);
       expect(result.structuredContent.accepts.length).toBeGreaterThan(0);
-      // The security pin, on the real challenge path: search is mainnet-only — testnet
-      // coins must never buy metered Brave queries. A translation layer that minted its
-      // own accepts broke this once; it cannot anymore.
+      // Mainnets plus Base Sepolia — testnet is offered because a testnet payment buys the
+      // MARKED STAND-IN, never metered Brave. A translation layer that minted its own
+      // accepts broke the network pin once; it cannot anymore.
       for (const accept of result.structuredContent.accepts) {
-        expect(["eip155:10", "eip155:8453"]).toContain(accept.network);
+        expect(["eip155:10", "eip155:8453", "eip155:84532"]).toContain(accept.network);
       }
       expect(mockSearchWeb).not.toHaveBeenCalled();
     });
@@ -413,7 +429,7 @@ describe("mcp_routes (stateless paid MCP endpoint)", () => {
       expect(result._meta["x402/payment-response"]).toMatchObject({ success: true });
     });
 
-    it("rejects a paid web_search on testnet with the handler's own network refusal", async () => {
+    it("runs and settles a paid web_search on testnet via the handler's own stand-in rule", async () => {
       const res = await rpc(
         {
           jsonrpc: "2.0",
@@ -425,15 +441,21 @@ describe("mcp_routes (stateless paid MCP endpoint)", () => {
       );
       if ("error" in res)
         throw new Error(`expected result, got: ${JSON.stringify(res).slice(0, 300)}`);
-      const result = res.result as {
-        isError: boolean;
-        structuredContent: { error: string };
-      };
-      expect(result.isError).toBe(true);
-      expect(result.structuredContent.error).toContain("Unsupported or missing network");
-      // Refused before anything metered runs.
+      expect(mockVerifyPayment).toHaveBeenCalledTimes(1);
+      expect(mockSettlePayment).toHaveBeenCalledTimes(1);
+      // The REAL testnet-stand-in rule, exercised through MCP: a worthless-coin payment
+      // must buy the marked mock answer, never metered Brave.
       expect(mockSearchWeb).not.toHaveBeenCalled();
-      expect(mockVerifyPayment).not.toHaveBeenCalled();
+      const result = res.result as {
+        isError?: boolean;
+        structuredContent: { results: Array<{ title: string; text: string }> };
+        _meta: Record<string, unknown>;
+      };
+      expect(result.isError).not.toBe(true);
+      expect(result.structuredContent.results[0].title).toContain("testnet mock");
+      expect(result.structuredContent.results[0].text).toContain("testnet mock");
+      // The settlement receipt, decoded from the handler's Payment-Response header.
+      expect(result._meta["x402/payment-response"]).toMatchObject({ success: true });
     });
 
     it("runs and settles a paid web_search on mainnet and returns the receipt", async () => {

@@ -46,7 +46,7 @@ This autumn, the agents got both. Two smaller changes came along with these upda
 
 The [assistant](/assistent) page [runs the tool loop](/blog/35/) within the browser and pays as it goes via x402. It talks to the two `*-agent.fretchen.eu` endpoints — the chat model and the web search.
 
-These endpoints now present their identity through a registration file at `/.well-known/agent-registration.json`, served by the agents themselves. The file's structure is part of [ERC-8004](https://eips.ethereum.org/EIPS/eip-8004) — an Ethereum proposal that covers exactly what the agent protocols leave open: [MCP](https://modelcontextprotocol.io) and A2A let agents talk and advertise their skills, but neither says how a stranger *finds* or *trusts* an agent across origins. As an example, the search's registration file:
+These endpoints now present their identity through a registration file at `/.well-known/agent-registration.json`, served by the agents themselves. The file's structure is part of [ERC-8004](https://eips.ethereum.org/EIPS/eip-8004) — an Ethereum proposal that says how a stranger *finds* and *trusts* an agent across origins. As an example, the search's registration file:
 
 ```json
 {
@@ -64,9 +64,9 @@ These endpoints now present their identity through a registration file at `/.wel
 
 ## How the agents got an identity
 
-The file above is one half of the identity. The other half lives on the chain, and ERC-8004 uses the simple idea of an NFT for it — the identity registry really is an ERC-721: an agent's identity is a numbered entry in a registry contract, owned by a wallet. Nobody else can write this entry, and everybody can check who owns it. My two agents are the entries #97599 (the chat) and #97600 (the search) in the registry at `eip155:8453:0x8004A169FB4a3325136EB29fA0ceB6D2e539a432` on Base.
+The NFT ties this information to the owner on the chain. ERC-8004's identity registry really is an ERC-721: an agent's identity is a numbered entry in a registry contract, owned by a wallet. Nobody else can write this entry, and everybody can check who owns it. My two agents are the entries #97599 (the chat) and #97600 (the search) in the registry at `eip155:8453:0x8004A169FB4a3325136EB29fA0ceB6D2e539a432` on Base.
 
-The file and the entry belong together, and each points at the other: the file's `registrations` block names the registry entry, and the registry entry holds the address of the file — for my agents, the address in the entry is exactly this well-known URL. A fake copy of the file on some other server therefore leads nowhere — the entry in the registry stays mine, and whoever checks finds a different entry, or none. And the `agentWallet` in the file does the same for the money: it is the address that payments to this agent belong to.
+The file and the entry point at each other: the file's `registrations` block names the registry entry, and the registry entry holds the address of the file — for my agents, exactly this well-known URL. A fake copy on some other server therefore leads nowhere: the registry entry stays mine, and a check at the entry finds the fake's file, or none. And the `agentWallet` does the same for the money — it is the address that payments to this agent belong to.
 
 A public registry also means public tooling. My registrations became visible to anyone reading the chain — among them 8004scan, a public scanner that indexes registered agents, runs its checks (is the identity resolvable, do the endpoints answer, do the payments work) and publishes a score. Nobody applied for anything: the moment the two agents were in the registry, they were on its list — at 5 out of 100. Two findings from the climb:
 
@@ -74,15 +74,15 @@ A public registry also means public tooling. My registrations became visible to 
 
 **Cold start read as an unhealthy agent, so the sellers moved to the edge.** Serverless functions sleep, and the scanner's health probes caught the Scaleway functions mid-yawn — an agent that answers a probe seconds late reads as a dead agent. Compute is the one layer I see no way to make decentral for a hobby project, so here the site's rule catches it — decentral where it works in practice, European where it does not: the first fallback was Scaleway (France), and the choice within Europe that the scanner forced is even newer — the sellers and the facilitator run as edge scripts on bunny.net, a European edge host, in a single bundled file with no cold start at all.
 
-The move kept batch-settlement intact, because the channel state lives in an S3 bucket, not in any runtime — both the Scaleway twins and the edge twins quote the same [escrow channels](/blog/31/), so the charged payments stay valid across both. The cron that runs `claimAndSettle()` stays on Scaleway, because the edge has no cron; the bucket, not the runtime, is the contract between them. One hazard needed an explicit defense: the platform in front of a paid endpoint is a real CDN, and it rewrites `Cache-Control: no-store` to `no-cache` — a cached paid 200 would replay a purchase. It stays safe because the responses carry no validators, so every hit goes to the origin and gets re-paid. The rest of the edge findings are a list, not a story: one bundled file under 1 MB (measured at ~397 KB), 50 subrequests per request, and payment headers that reject non-latin1 bytes and get escaped as `\uXXXX`.
+The move kept batch-settlement intact, because the channel state lives in an S3 bucket, not in any runtime — both the Scaleway twins and the edge twins quote the same [escrow channels](/blog/31/), so the charged payments stay valid across both. The cron that runs `claimAndSettle()` stays on Scaleway, because the edge has no cron; the bucket, not the runtime, is the contract between them. The CDN in front of a paid endpoint rewrites `Cache-Control: no-store` to `no-cache`, and a cached paid 200 would replay a purchase; it stays safe because the responses carry no validators, so every hit goes to the origin and gets re-paid. Other edge findings: one bundled file under 1 MB (measured at ~397 KB), 50 subrequests per request, and payment headers that reject non-latin1 bytes and get escaped as `\uXXXX`.
 
 ## The reputation
 
-The identity says who the agents are; the reputation still had to be built, and on-chain just like the identity. The star card at the end of a chat writes the rating as a `giveFeedback` transaction into the ReputationRegistry — the `reputation` entry in the `supportedTrust` list above. The rating is public on the agent's profile and uneditable afterwards, not by the rater, not by me.
+The reputation works like the identity: the star card at the end of a chat writes the rating as a `giveFeedback` transaction into the ReputationRegistry — the `reputation` entry in the `supportedTrust` list above. The rating is public on the agent's profile and uneditable afterwards, not by the rater, not by me.
 
 ## Money: the decentral layer, made European
 
-Identity and reputation answer the stranger's question. A separate one is the bill: *what does this cost, and in what currency?* The payment architecture after the x402 rounds is the decentral half done — no accounts, no API keys, no custody, no public per-message trace; the three violations that the [earlier assistant](/blog/31/) committed ("I held the money… every message left a public trace… it was custom-made") were rebuilt out of it. But all of it settled in a dollar coin.
+The bill is a different question: *what does this cost, and in what currency?* The payment architecture after the x402 rounds is the decentral half done — no accounts, no API keys, no custody, no public per-message trace; the three violations that the [earlier assistant](/blog/31/) committed ("I held the money… every message left a public trace… it was custom-made") were rebuilt out of it. But all of it settled in a dollar coin.
 
 USDC — and EURC, its euro-branded sibling — are tokens issued by Circle, a US company. A German visitor thinking in euros paid a German assistant whose receipts said dollars. EURe, from Monerium, is the euro without the detour: e-money regulated in the EU and denominated in euros, deployed on Base alongside the dollar coins. It changes the unit of account, not the architecture — the same escrow channels, the same signed vouchers per call, the same periodic settlement.
 
@@ -106,7 +106,7 @@ EURe has no EIP-3009. USDC and EURC settle through `transferWithAuthorization` �
 
 Two traps came with the token. EURe has 18 decimals where USDC and EURC have 6, so the facilitator's 0.01 fee is `10000000000000000` atomic units and a seller's one-time fee approval is a full `10¹⁸` — a config written with USDC's decimals in mind is wrong by a factor of a trillion, and every amount has to be written in its token's own units. And its EIP-712 domain is the pair `"Monerium EURe"`, version `"1"` — the exact kind of per-token, per-network domain detail that the [multichain notes](/blog/23/) warned about, and there are no two ways to guess it.
 
-The honest limits live in the same sentence as the choice: EURe is still a regulated issuer's token — European is not trustless — and it runs on Base, which is a US company's chain. The rule got the unit, not a sovereign net around it.
+The choice has limits: EURe is still a regulated issuer's token — European is not trustless — and it runs on Base, a US company's chain. The unit moved; the ledger under it is still American.
 
 ## The map
 
@@ -121,7 +121,7 @@ Every layer of the stack, under the rule, as it stands today:
 | Hosting, facilitator   | bunny.net edge (Slovakia), Scaleway S3 + cron (France)     | European, scanner-driven within it               |
 | Web search             | Brave Search API (US)                                       | residue — no fitting decentral/European option   |
 
-The residue and the repair are the map's honest lines. The residue is Brave: web search has no decentral or European equivalent I could buy per call, so the rule bottoms out there. The repair is the chat model: the [first assistant of 2025](/blog/16/) ran on OpenAI and Anthropic APIs, tolerated because at the time no European model fit the constraints; when Mistral did, the layer moved. Under the rule a residue is a compromise the site can see and names on the map — not a default that nobody questions.
+The residue is Brave: web search has no decentral or European equivalent I could buy per call, so the rule bottoms out there. The repair is the chat model: the [first assistant of 2025](/blog/16/) ran on OpenAI and Anthropic APIs, tolerated because at the time no European model fit the constraints; when Mistral did, the layer moved.
 
 8004scan's own numbers, as of 31 October 2026, score the same boundary. The two agents stand at 44 and 30, up from the 5. The breakdown says where the engineering stops: Compliance 94 and Service 59 — the layers this post describes, working. Engagement 14 and Momentum 16 — the parts no deploy can buy, because they are other people using the agents and rating them. The one score an individual affects most is the one no code can move: [use the assistant](/assistent), and rate it — the star card writes to the same registry the scanner reads, on the agents' [8004scan profiles](https://8004scan.io/agents/base/97599).
 

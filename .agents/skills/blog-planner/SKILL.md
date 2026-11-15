@@ -101,6 +101,7 @@ If the user asks to analyze existing posts without planning a new one, produce a
 
 - **No clickbait.** Titles and hooks must be honest and substantive. "5 Shocking Secrets" is forbidden. "How X solves Y" with genuine insight is good.
 - **Concrete before abstract.** Start with a specific example, scenario, or story — then generalize.
+- **Subject-first sentences.** Every sentence starts with its subject and finishes the thought — no halves ("one half of X. The other half…"), no lead-in labels ("One hazard needed an explicit defense:"), no commentary on the post's own structure. The full banned list lives in `website/AGENTS.md` → _Prose: no manufactured suspense_.
 - **Every section earns its place.** If a section doesn't serve the core thesis, cut it.
 - **Interactive elements must teach.** Charts and widgets illustrate a point — they are not decoration.
 - **Sources are non-negotiable.** Claims need backing. Link to papers, data, or primary sources.

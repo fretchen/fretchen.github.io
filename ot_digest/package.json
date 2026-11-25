@@ -1,0 +1,55 @@
+{
+  "name": "ot-digest",
+  "version": "1.0.0",
+  "description": "Bi-weekly OT security digest: NVD + CISA KEV findings for watched inverter vendors, stored as public-read JSON in Scaleway S3",
+  "type": "module",
+  "main": "dist/digest.js",
+  "scripts": {
+    "build": "tsdown",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --write \"**/*.{ts,js,json,md}\"",
+    "format:check": "prettier --check \"**/*.{ts,js,json,md}\"",
+    "typecheck": "tsc --noEmit",
+    "check": "npm run lint && npm run format:check && npm run typecheck && npm run test:coverage",
+    "dev": "NODE_ENV=test OT_STORAGE=file npx tsx dev.ts",
+    "dev:live": "NODE_ENV=test npx tsx dev.ts",
+    "deploy": "npm run build && serverless deploy",
+    "info": "serverless info",
+    "logs": "serverless logs -f otdigest",
+    "remove": "serverless remove"
+  },
+  "keywords": [
+    "ot-security",
+    "nvd",
+    "kev",
+    "serverless",
+    "scaleway"
+  ],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "@fretchen/s3-utils": "file:../shared/s3-utils"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.0",
+    "@types/node": "26.6.6",
+    "@vitest/coverage-v8": "^5.1.0",
+    "dotenv": "^18.0.10",
+    "eslint": "^10.15.0",
+    "eslint-plugin-security": "^4.2.1",
+    "prettier": "^3.10.1",
+    "serverless-scaleway-functions": ">=0.4.16",
+    "tsdown": "^0.23.7",
+    "tsx": "^4.23.5",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.73.0",
+    "vitest": "^5.1.0"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

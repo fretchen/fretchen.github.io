@@ -13,6 +13,7 @@ wired together by x402 USDC payments.
 | `x402_facilitator/`   | Weekly facilitator wallet report (facilitator itself moved to `bunny_js`)      |
 | `comment_service/`    | Blog comments                                           |
 | `analytics/`          | Pageview counter (S3-backed)                            |
+| `ot_digest/`          | Bi-weekly OT security digest cron (NVD+KEV, S3-backed)  |
 | `growth-agent/`       | AI growth agent (Python, LangGraph)                     |
 | `observability/`      | Logs and alert rules for the Scaleway functions         |
 | `shared/chain-utils/` | Shared Viem utilities                                   |

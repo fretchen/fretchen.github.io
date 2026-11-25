@@ -1,0 +1,46 @@
+service: ot-digest-service
+
+# Read environment variables from a .env file
+useDotenv: true
+
+configValidationMode: off
+provider:
+  name: scaleway
+  runtime: node22
+  secret:
+    SCW_SECRET_KEY: ${env:SCW_SECRET_KEY}
+    SCW_ACCESS_KEY: ${env:SCW_ACCESS_KEY}
+    # Optional: raises the NVD rate limit from 5 to 50 requests per 30 s.
+    NVD_API_KEY: ${env:NVD_API_KEY, ""}
+
+plugins:
+  - serverless-scaleway-functions
+
+package:
+  patterns:
+    # Exclude everything by default, then re-include only what the deployed
+    # function needs. Without the leading "!**" the Scaleway plugin zips the
+    # whole service directory — same bug, same fix, as analytics/serverless.yml.
+    - "!**"
+    - "dist/**"
+    - "!dist/**/*.map"
+
+functions:
+  # Cron-only: no HTTP endpoint, so no CORS headers (same as analytics' rollup).
+  # Reads the previous store from S3, fetches NVD + CISA KEV, writes
+  # ot/findings.json (full store, overwritten) and ot/digests/<runAt>.json
+  # (append-only per-run delta) as public-read objects.
+  otdigest:
+    handler: dist/digest.handle
+    description: "Bi-weekly OT security digest: NVD + CISA KEV -> S3 (ot/findings.json + ot/digests/)"
+    events:
+      - schedule:
+          # Two literal events instead of "0 8 1,15 * *": Scaleway's cron
+          # validator (serverless-scaleway-functions/shared/validate.js)
+          # rejects the standard */N step syntax — same constraint documented
+          # in scw_js/serverless.yml. 1st of the month, 08:00 UTC
+          # (09:00/10:00 Europe/Berlin depending on DST).
+          rate: "0 8 1 * *"
+      - schedule:
+          # 15th of the month, 08:00 UTC.
+          rate: "0 8 15 * *"

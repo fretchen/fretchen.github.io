@@ -12,3 +12,8 @@ run without touching the parent `bunny_js` npm project — subfolders inherit th
   endpoints). While trialing, point a notebook's `SERVER` at the trial hostnames the same
   way — the documented pattern there is the origin of the facilitator folder's
   `FACILITATOR_URL` knob.
+- `ot_digest_buyer.ipynb` — PoC of the bi-weekly OT security digest as an **agentic buyer**:
+  the worker prompt run against `llm-agent` + `web-agent` (`search_web`/`fetch_url`) over a
+  batch-settlement channel, with a hard per-run spend cap and a per-call cost ledger. Outputs
+  strict-JSON/markdown digests to `output/` (gitignored). Buyer key: `OT_DIGEST_BUYER_PRIVATE_KEY`
+  (or `TEST_WALLET_PRIVATE_KEY`) in `bunny_js/.env`, funded with USDC on Base mainnet.

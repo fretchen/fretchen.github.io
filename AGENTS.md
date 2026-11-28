@@ -39,6 +39,12 @@ Each package documents its own commands in its `README.md`. Three ordering rules
 
 ## Git Workflow
 
+**Never commit or push on your own initiative — not ever.** Implementing, fixing, or reviewing a
+change does **not** authorize a commit. Leave the finished work in the working tree (staged or
+unstaged, but never committed), say what is ready, and stop. A commit happens only when the user
+explicitly asks for one in that conversation turn; a push needs its own explicit instruction.
+If a commit is interrupted or fails, do not retry it on your own — report the state and wait.
+
 **Branching off `origin/main`: always pass `--no-track`.** `git switch -c <branch> origin/main`
 (no `--no-track`) makes Git auto-configure the new branch's upstream as `origin/main` itself
 (`branch.autoSetupMerge`), not a future same-named remote branch. Symptom: `git status` compares

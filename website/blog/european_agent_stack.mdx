@@ -14,7 +14,7 @@ However, this is a small and independent blog. So most users immediately wonder:
 
 This is where a decentral **identity** comes in handy: a public, machine-readable profile the agent serves itself — its name, what it offers, which wallet is its — bound to an owner in a public registry that nobody else can write. Attached to the identity comes the **reputation**: the user feedback at the end of a chat, written into a public on-chain guestbook that neither the rater nor I can edit afterwards.
 
-In the last few month, the agents got both. Two smaller changes came along with these updates: the bills now settle in euros instead of a dollar coin, and the agents' compute moved to a European edge host.
+In the last few months, the agents got both. Two smaller changes came along with these updates: the bills now settle in euros instead of a dollar coin, and the agents' compute moved to a European edge host.
 
 ## Quick reminder: How the assistant works
 
@@ -45,15 +45,13 @@ To ensure uniqueness, the file and the entry point at each other: the file's `re
 ## Improving the technical health
 
 Thanks to the ERC-8004, my registrations became visible to anyone reading the chain — among them [8004scan](https://8004scan.io), a public scanner that indexes registered agents, runs its checks (is the identity resolvable, do the endpoints answer, do the payments work) and publishes a score. Sadly, I started out with a 5 out of 100. To improve them substantially, I had to change two major things:
- 
 
-- **Create an MCP endpoint.** MCP is the protocol other agents use to drive a service: the client asks *which tools do you offer, and how do I call them*, and the answer lets an agent use them without a human in between.  Adding it was fairly simple, because the endpoint mostly forwards to the REST routes that already existed. 
+- **Create an MCP endpoint.** MCP is the protocol other agents use to drive a service: the client asks *which tools do you offer, and how do I call them*, and the answer lets an agent use them without a human in between.  Adding it was fairly simple, because the endpoint mostly forwards to the REST routes that already existed.
 - **Cold start read as an unhealthy agent, so the sellers moved to the bunny edge.** Serverless functions sleep and it takes them a few seconds to start. The scanner's health probes caught the Scaleway functions in these sleeping states and identified them as unresponsive. I could not remove the cold start on the Scaleway functions, so I moved the sellers to [bunny.net](https://bunny.net/), a European edge host. The cold start is gone there and responses take roughly 200 ms.
 
 ## The reputation
 
 The reputation works like the identity: the star card at the end of a chat writes the rating as a `giveFeedback` transaction into the ReputationRegistry — the `reputation` entry in the `supportedTrust` list above. The rating is public on the agent's profile and uneditable afterwards, not by the rater, not by me.
-
 
 ## Currency: euros instead of a dollar coin
 
@@ -64,7 +62,6 @@ USDC — and EURC, its euro-branded sibling — are tokens issued by [Circle](ht
 - EURe has no [EIP-3009](https://eips.ethereum.org/EIPS/eip-3009), so unlike USDC it cannot settle by a single `transferWithAuthorization` signature — its 402 entries offer [Permit2](https://github.com/Uniswap/permit2) instead (`assetTransferMethod: "permit2"`, with an optionally gas-sponsored permit), so an EURe wallet pays with signatures only and no prior `approve()`.
 - EURe has 18 decimals, not 6 — the 0.01 facilitator fee is `10¹⁶` atomic units and a seller's fee approval is a full `10¹⁸`, wrong by a trillion if written with USDC's decimals
 - Its EIP-712 domain is `"Monerium EURe"`/`"1"`, the same per-network trap the [multichain notes](/blog/23/) covered for USDC.
-
 
 ## A stack overview
 
@@ -81,10 +78,6 @@ Here is every layer of the stack as it stands today, and where each one landed:
 
 Web search stays with Brave, a US company — the quality of the company, its values and the product outweigh its origin for me. The decentral layers run on Base for its adoption; Optimism runs the same OP Stack without a single company operating it, so switching stays possible if that ever changes.
 
-
-
 ## Where I stand now
-
-
 
 The [assistent](/assistent) is now a working proof of concept but not a fully adopted product (yet). 8004scan's numbers show this quite directly. The two agents have fairly high technical scores but really low engagement and momentum. Only usage and ratings can raise those two numbers. [Use the assistant](/assistent) and the star card at the end of a chat. This writes the rating into the same registry the scanner reads: agent [#97599](https://8004scan.io/agents/base/97599), agent [#97600](https://8004scan.io/agents/base/97600).

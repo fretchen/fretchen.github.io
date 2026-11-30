@@ -32,17 +32,17 @@ export const eureSteps = [
   { kind: "message", from: "base", to: "search", label: "Paid", style: "dashed" },
 ];
 
-This website has always been a place to experiment around the question: how decentral, and how European, can a practically working website be? Especially around the AI layer, I have already gone through a few iterations.
+I always used this website to experiment around the question: how decentral, and how European, can a practically working website be? Especially around the AI layer, I have already gone through a few iterations.
 
 First, I explored ways to generate [images for cents](/blog/9/), paid through a home-made NFT contraption. Next was a [chat assistant that took ETH](/blog/16/) instead of subscriptions — real decentral payments, but they required a prepay contract I held myself, and every message left a public trace. [x402](/blog/22/) and [batch-settlement](/blog/31/) then replaced the home-made parts with standards, so that my custody and the public trace disappeared. Most recently, the assistant [learned to act](/blog/35/), with a number of tools, from within the browser.
 
-However, this is a small and independent blog. So most users immediately wonder: *who is this assistant, and is it any good?* And sadly, it had exactly one answer: "Read this page and trust me". Especially in this age we have learned not to trust an unknown page, so this is a major usability flaw.
+However, this is a small and independent blog. So most users immediately wonder: *who is this assistant, and is it any good?* Quite frankly, it had exactly one answer: "Read this page and trust me". Especially in this age we have learned not to trust an unknown page, so this is a major usability flaw.
 
 This is where a decentral **identity** comes in handy: a public, machine-readable profile the agent serves itself — its name, what it offers, which wallet is its — bound to an owner in a public registry that nobody else can write. Attached to the identity comes the **reputation**: the user feedback at the end of a chat, written into a public on-chain guestbook that neither the rater nor I can edit afterwards.
 
-This autumn, the agents got both. Two smaller changes came along with these updates: the bills now settle in euros instead of a dollar coin, and the agents' compute moved to a European edge host.
+In the last few month, the agents got both. Two smaller changes came along with these updates: the bills now settle in euros instead of a dollar coin, and the agents' compute moved to a European edge host.
 
-## How the assistant works
+## Quick reminder: How the assistant works
 
 The [assistant](/assistent) page [runs the tool loop](/blog/35/) within the browser and pays as it goes via x402. It talks to the two `*-agent.fretchen.eu` endpoints — the chat model and the web search.
 

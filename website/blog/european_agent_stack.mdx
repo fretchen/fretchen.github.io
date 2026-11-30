@@ -55,11 +55,11 @@ Thanks to the ERC-8004, my registrations became visible to anyone reading the ch
 The reputation works like the identity: the star card at the end of a chat writes the rating as a `giveFeedback` transaction into the ReputationRegistry — the `reputation` entry in the `supportedTrust` list above. The rating is public on the agent's profile and uneditable afterwards, not by the rater, not by me.
 
 
-## Money: the decentral layer, made European
+## Currency: euros instead of a dollar coin
 
-Next to the decentralization of the identity, I also wanted to have more European choices for payment. The payments were already decentral after the x402 rounds — no accounts, no custody, no public per-message trace ([details](/blog/31/)) — but all of it settled in a dollar coin.
+The payments were already decentral after the x402 rounds — no accounts, no custody, no public per-message trace ([details](/blog/31/)) — but all of it settled in a dollar coin.
 
-USDC — and EURC, its euro-branded sibling — are tokens issued by [Circle](https://www.circle.com/), a US company. EURe, from [Monerium](https://monerium.com/), is e-money regulated in the EU and denominated in euros, deployed on Base: euro payments without the detour. It only changes the currency, not the architecture — the same channels, the same per-call signatures. Some technical observations: 
+USDC — and EURC, its euro-branded sibling — are tokens issued by [Circle](https://www.circle.com/), a US company. EURe, from [Monerium](https://monerium.com/), is e-money regulated in the EU and denominated in euros, deployed on Base: euro payments without the detour. It only changes the currency, not the architecture — the same channels, the same per-call signatures. EURe is still a regulated issuer's token — European is not trustless. On Base the sellers' 402 response lists EURe first, then EURC, then USDC. EURe differs from USDC in three ways:
 
 - EURe has no [EIP-3009](https://eips.ethereum.org/EIPS/eip-3009), so unlike USDC it cannot settle by a single `transferWithAuthorization` signature — its 402 entries offer [Permit2](https://github.com/Uniswap/permit2) instead (`assetTransferMethod: "permit2"`, with an optionally gas-sponsored permit), so an EURe wallet pays with signatures only and no prior `approve()`.
 - EURe has 18 decimals, not 6 — the 0.01 facilitator fee is `10¹⁶` atomic units and a seller's fee approval is a full `10¹⁸`, wrong by a trillion if written with USDC's decimals

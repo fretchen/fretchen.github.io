@@ -48,7 +48,7 @@ Thanks to the ERC-8004, my registrations became visible to anyone reading the ch
  
 
 - **Create an MCP endpoint.** MCP is the protocol other agents use to drive a service: the client asks *which tools do you offer, and how do I call them*, and the answer lets an agent use them without a human in between.  Adding it was fairly simple, because the endpoint mostly forwards to the REST routes that already existed. 
-- **Cold start read as an unhealthy agent, so the sellers moved to the bunny edge.** Serverless functions sleep and it takes them a few seconds to start. The scanner's health probes caught the Scaleway functions in these sleeping states and identiified them as unresponsive. As you cannot accelerate this any further on classic containers I moved to the European [bunny](https://bunny.net/) services. In this system the cold start is removed and the response time went down to roughly 200ms.
+- **Cold start read as an unhealthy agent, so the sellers moved to the bunny edge.** Serverless functions sleep and it takes them a few seconds to start. The scanner's health probes caught the Scaleway functions in these sleeping states and identified them as unresponsive. I could not remove the cold start on the Scaleway functions, so I moved the sellers to [bunny.net](https://bunny.net/), a European edge host. The cold start is gone there and responses take roughly 200 ms.
 
 ## The reputation
 

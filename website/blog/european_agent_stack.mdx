@@ -3,34 +3,8 @@ title: "More decentral and European agents"
 publishing_date: "2026-11-06"
 category: "blockchain"
 secondaryCategory: "ai"
-description: "This website is a proof of concept: how decentral, and how European, can a practically working site be? The AI agents are the newest round — on-chain identities and reputations that answer 'who are you and are you any good' without trusting the blog, euro payments in EURe through a Permit2 detour, and European edge hosting — plus the honest map of where the rule bottoms out."
+description: "This website is a proof of concept: how decentral, and how European, can a practically working site be? The AI agents are the newest round — on-chain identities and reputations that answer 'who are you and are you any good' without trusting the blog, euro payments in EURe through a Permit2 detour, and European edge hosting — plus the honest map of where each layer landed."
 ---
-
-import { SequenceDiagram } from "../components/blog/SequenceDiagram";
-
-export const eureParticipants = [
-  { id: "browser", labelLines: ["Browser", "(the buyer)"] },
-  { id: "search", labelLines: ["web-agent.fretchen.eu", "(the seller)"] },
-  { id: "facilitator", labelLines: ["Facilitator", "(verifies, holds nothing)"] },
-  { id: "base", labelLines: ["Base", "(EURe escrow)"] },
-];
-
-export const eureSteps = [
-  { kind: "message", from: "browser", to: "search", label: "1. GET /search — no payment" },
-  { kind: "message", from: "search", to: "browser", label: "2. 402 + how to pay, EURe listed first" },
-  { kind: "note", from: "browser", to: "base", label: "First call only — open the channel" },
-  { kind: "message", from: "browser", to: "base", label: "deposit EURe into escrow (via Permit2)" },
-  { kind: "message", from: "browser", to: "search", label: "3. retry + deposit payload" },
-  { kind: "message", from: "search", to: "facilitator", label: "verify" },
-  { kind: "message", from: "facilitator", to: "search", label: "valid", style: "dashed" },
-  { kind: "message", from: "search", to: "browser", label: "results", style: "dashed" },
-  { kind: "note", from: "browser", to: "search", label: "Every later call — a signature, no transaction" },
-  { kind: "message", from: "browser", to: "search", label: "POST + signed voucher" },
-  { kind: "note", from: "search", to: "facilitator", label: "My cron, every 12 hours" },
-  { kind: "message", from: "search", to: "facilitator", label: "claimAndSettle()" },
-  { kind: "message", from: "facilitator", to: "base", label: "escrow pays the channel" },
-  { kind: "message", from: "base", to: "search", label: "Paid", style: "dashed" },
-];
 
 I always used this website to experiment around the question: how decentral, and how European, can a practically working website be? Especially around the AI layer, I have already gone through a few iterations.
 
@@ -82,51 +56,34 @@ The reputation works like the identity: the star card at the end of a chat write
 
 ## Money: the decentral layer, made European
 
-The bill is a different question: *what does this cost, and in what currency?* The payment architecture after the x402 rounds is the decentral half done — no accounts, no API keys, no custody, no public per-message trace; the three violations that the [earlier assistant](/blog/31/) committed ("I held the money… every message left a public trace… it was custom-made") were rebuilt out of it. But all of it settled in a dollar coin.
+Next to the decentralization of the identity, I also wanted to have more European choices for payment. The payments were already decentral after the x402 rounds — no accounts, no custody, no public per-message trace ([details](/blog/31/)) — but all of it settled in a dollar coin.
 
-USDC — and EURC, its euro-branded sibling — are tokens issued by Circle, a US company. A German visitor thinking in euros paid a German assistant whose receipts said dollars. EURe, from Monerium, is the euro without the detour: e-money regulated in the EU and denominated in euros, deployed on Base alongside the dollar coins. It changes the unit of account, not the architecture — the same escrow channels, the same signed vouchers per call, the same periodic settlement.
+USDC — and EURC, its euro-branded sibling — are tokens issued by [Circle](https://www.circle.com/), a US company. EURe, from [Monerium](https://monerium.com/), is e-money regulated in the EU and denominated in euros, deployed on Base: euro payments without the detour. It only changes the currency, not the architecture — the same channels, the same per-call signatures. Some technical observations: 
 
-<SequenceDiagram
-  participants={eureParticipants}
-  steps={eureSteps}
-  caption="A paid web search in EURe: the first call opens the channel, every later call is a signature, and the cron settles the day on Base."
-/>
+- EURe has no [EIP-3009](https://eips.ethereum.org/EIPS/eip-3009), so unlike USDC it cannot settle by a single `transferWithAuthorization` signature — its 402 entries offer [Permit2](https://github.com/Uniswap/permit2) instead (`assetTransferMethod: "permit2"`, with an optionally gas-sponsored permit), so an EURe wallet pays with signatures only and no prior `approve()`.
+- EURe has 18 decimals, not 6 — the 0.01 facilitator fee is `10¹⁶` atomic units and a seller's fee approval is a full `10¹⁸`, wrong by a trillion if written with USDC's decimals
+- Its EIP-712 domain is `"Monerium EURe"`/`"1"`, the same per-network trap the [multichain notes](/blog/23/) covered for USDC.
 
-The prices are three parallel lists, deliberately never converted between each other — every price is set in each token, in its own atomic units (USDC and EURC have 6 decimals, EURe has 18, so the "same" 0.01 is `10000` for one and `10000000000000000` for the other):
 
-| What              | USDC    | EURC    | EURe      |
-| ----------------- | ------- | ------- | --------- |
-| image              | $0.07   | €0.06   | €0.06     |
-| web search        | $0.01   | €0.01   | €0.01     |
-| single-page fetch | $0.001  | €0.001  | €0.001    |
+## The overview map
 
-(Chat follows Mistral's rate card per million tokens.) On Base the sellers' 402 response lists EURe first, then EURC, then USDC — a stock x402 client pays with the first entry its spend controls allow, so a default client keeps paying USDC until it allowlists the euro tokens, and the site's own buyer UI defaults to EURe with EURC and USDC one toggle away, each with its own spend cap.
+Here is every layer of the stack as it stands today, and where each one landed:
 
-EURe has no EIP-3009. USDC and EURC settle through `transferWithAuthorization` — a signature moves the money, no `approve()`, no gas — and that scheme simply does not exist on the EURe contract, so its 402 entries declare `assetTransferMethod: "permit2"` and its challenges advertise `eip2612GasSponsoring`: Permit2 moves the token instead, and the buyer needs no `approve()` — not to Permit2, not to the token contract. An EURe wallet works with signatures only.
+| Layer                  | What runs there                                            | Where it landed                                |
+| ---------------------- | ---------------------------------------------------------- | ---------------------------------------------- |
+| Money                  | x402 payment channels, EURe (EURC, USDC as alternatives), on Base | decentral — but on a US company's chain |
+| Identity, reputation   | ERC-8004 registry and ReputationRegistry, on Base           | decentral — same chain caveat                  |
+| Chat model             | Mistral, a French lab                                       | European                                       |
+| Image model            | FLUX via Black Forest Labs, a German company                | European                                       |
+| Hosting, facilitator   | bunny.net edge (Slovakia), Scaleway S3 + cron (France)     | European — the scanner picked the edge host within it |
+| Web search             | Brave Search API (US)                                       | neither — no decentral or European option fit a per-call search |
 
-Two traps came with the token. EURe has 18 decimals where USDC and EURC have 6, so the facilitator's 0.01 fee is `10000000000000000` atomic units and a seller's one-time fee approval is a full `10¹⁸` — a config written with USDC's decimals in mind is wrong by a factor of a trillion, and every amount has to be written in its token's own units. And its EIP-712 domain is the pair `"Monerium EURe"`, version `"1"` — the exact kind of per-token, per-network domain detail that the [multichain notes](/blog/23/) warned about, and there are no two ways to guess it.
-
-The choice has limits: EURe is still a regulated issuer's token — European is not trustless — and it runs on Base, a US company's chain. The unit moved; the ledger under it is still American.
-
-## The map
-
-Every layer of the stack, under the rule, as it stands today:
-
-| Layer                  | What runs there                                            | Under the rule                                   |
-| ---------------------- | ---------------------------------------------------------- | ------------------------------------------------ |
-| Money                  | x402 channels, EURe (EURC/USDC as alternatives), on Base   | decentral, European unit — US-company chain      |
-| Identity, reputation   | ERC-8004 registry + ReputationRegistry, on Base           | decentral — same chain caveat                     |
-| Chat model             | Mistral (France)                                           | European                                          |
-| Image model            | FLUX via Black Forest Labs (Germany)                       | European                                          |
-| Hosting, facilitator   | bunny.net edge (Slovakia), Scaleway S3 + cron (France)     | European, scanner-driven within it               |
-| Web search             | Brave Search API (US)                                       | residue — no fitting decentral/European option   |
-
-The residue is Brave: web search has no decentral or European equivalent I could buy per call, so the rule bottoms out there. The repair is the chat model: the [first assistant of 2025](/blog/16/) ran on OpenAI and Anthropic APIs, tolerated because at the time no European model fit the constraints; when Mistral did, the layer moved.
+Two gaps are honest to name: web search still runs on a US API, because nothing decentral or European fit a per-call search; and the chain under both decentral layers is Base, a US company's. The repair pattern is visible in the chat model: the [first assistant of 2025](/blog/16/) ran on OpenAI and Anthropic APIs until a European option fit the constraints — when Mistral did, the layer moved.
 
 8004scan's own numbers, as of 31 October 2026, score the same boundary. The two agents stand at 44 and 30, up from the 5. The breakdown says where the engineering stops: Compliance 94 and Service 59 — the layers this post describes, working. Engagement 14 and Momentum 16 — the parts no deploy can buy, because they are other people using the agents and rating them. The one score an individual affects most is the one no code can move: [use the assistant](/assistent), and rate it — the star card writes to the same registry the scanner reads, on the agents' [8004scan profiles](https://8004scan.io/agents/base/97599).
 
 ## Where that leaves it
 
-A year ago the assistant was the proof of concept's biggest compromise: a chat page over a custodial prepay contract, batched to keep the cents small — decentral micro-payments for chat did not exist yet, so the rule's decentral side could not reach it. Today the money, the identity, the reputation and the unit of account sit on the decentral side of the line; the models and the hosting sit on the European side; and two residues are named instead of unnoticed — a US chain under the decentral layers, a US search API behind the European assistant. The next round has obvious candidates in exactly those two lines.
+A year ago the assistant was the proof of concept's biggest compromise: a chat page over a custodial prepay contract, batched to keep the cents small — decentral micro-payments for chat did not exist yet, so the decentral side could not reach it. Today the money, the identity, the reputation and the unit of account sit on the decentral side of the line; the models and the hosting sit on the European side; and two gaps are named instead of unnoticed — a US chain under the decentral layers, a US search API behind the European assistant. The next round has obvious candidates in exactly those two lines.
 
 Until then, the whole thing runs on [the assistant page](/assistent), and the machine-readable version of this post's subject is two registries deep on Base: [agent #97599](https://8004scan.io/agents/base/97599) and [agent #97600](https://8004scan.io/agents/base/97600).

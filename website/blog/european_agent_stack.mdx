@@ -54,6 +54,7 @@ Thanks to the ERC-8004, my registrations became visible to anyone reading the ch
 
 The reputation works like the identity: the star card at the end of a chat writes the rating as a `giveFeedback` transaction into the ReputationRegistry — the `reputation` entry in the `supportedTrust` list above. The rating is public on the agent's profile and uneditable afterwards, not by the rater, not by me.
 
+
 ## Money: the decentral layer, made European
 
 Next to the decentralization of the identity, I also wanted to have more European choices for payment. The payments were already decentral after the x402 rounds — no accounts, no custody, no public per-message trace ([details](/blog/31/)) — but all of it settled in a dollar coin.
@@ -65,7 +66,7 @@ USDC — and EURC, its euro-branded sibling — are tokens issued by [Circle](ht
 - Its EIP-712 domain is `"Monerium EURe"`/`"1"`, the same per-network trap the [multichain notes](/blog/23/) covered for USDC.
 
 
-## The overview map
+## A stack overview
 
 Here is every layer of the stack as it stands today, and where each one landed:
 
@@ -78,12 +79,16 @@ Here is every layer of the stack as it stands today, and where each one landed:
 | Hosting, facilitator   | bunny.net edge (Slovakia), Scaleway S3 + cron (France)     | European — the scanner picked the edge host within it |
 | Web search             | Brave Search API (US)                                       | neither — no decentral or European option fit a per-call search |
 
-Two gaps are honest to name: web search still runs on a US API, because nothing decentral or European fit a per-call search; and the chain under both decentral layers is Base, a US company's. The repair pattern is visible in the chat model: the [first assistant of 2025](/blog/16/) ran on OpenAI and Anthropic APIs until a European option fit the constraints — when Mistral did, the layer moved.
+Two gaps remain: 
 
-8004scan's own numbers, as of 31 October 2026, score the same boundary. The two agents stand at 44 and 30, up from the 5. The breakdown says where the engineering stops: Compliance 94 and Service 59 — the layers this post describes, working. Engagement 14 and Momentum 16 — the parts no deploy can buy, because they are other people using the agents and rating them. The one score an individual affects most is the one no code can move: [use the assistant](/assistent), and rate it — the star card writes to the same registry the scanner reads, on the agents' [8004scan profiles](https://8004scan.io/agents/base/97599).
+- web search still runs on a US API, but Brave is just really cool and I am not super motivated to give up on it.
+- the chain under both decentral layers is Base. They market share is just tremendous and the switch costs are small. 
 
-## Where that leaves it
 
-A year ago the assistant was the proof of concept's biggest compromise: a chat page over a custodial prepay contract, batched to keep the cents small — decentral micro-payments for chat did not exist yet, so the decentral side could not reach it. Today the money, the identity, the reputation and the unit of account sit on the decentral side of the line; the models and the hosting sit on the European side; and two gaps are named instead of unnoticed — a US chain under the decentral layers, a US search API behind the European assistant. The next round has obvious candidates in exactly those two lines.
 
-Until then, the whole thing runs on [the assistant page](/assistent), and the machine-readable version of this post's subject is two registries deep on Base: [agent #97599](https://8004scan.io/agents/base/97599) and [agent #97600](https://8004scan.io/agents/base/97600).
+## Where I stand now
+
+
+
+A year ago the [assistant](/assistent/) was a big proof of concept and now it is working really quite nicely from a technical point of view.
+8004scan's own numbers show the same thing. The two agents stand at 44 and 30 with high technical scores. If I want to increase this further, than engagement and momentum have to grow. Both are non-technical product points.So feel free to support this experiment by using and rating it.

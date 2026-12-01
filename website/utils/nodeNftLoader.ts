@@ -109,9 +109,6 @@ export async function loadMultipleNFTMetadataNode(refs: TokenRef[]): Promise<Rec
   const tokenURIByKey = new Map<string, UriResult>();
   for (const [network, networkRefs] of byNetwork) {
     const publicClient = createPublicClient({
-      // getViemChain's Chain comes from chain-utils' own viem copy (the file: dep
-      // installs its dev tree); structurally identical, but TS 6 no longer accepts
-      // the cross-copy assignability.
       chain: getViemChain(network),
       transport: http(undefined, { timeout: FETCH_TIMEOUT_MS, retryCount: 1 }),
     });

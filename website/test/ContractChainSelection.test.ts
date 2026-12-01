@@ -29,8 +29,6 @@ describe("Contract Chain Selection", () => {
   it("should use configured chain even when wallet is on different chain", async () => {
     // Use chain-utils pattern
     const network = "eip155:10"; // Optimism mainnet
-    // getViemChain is typed with chain-utils' own viem copy (file: dep dev tree);
-    // wagmi expects this repo's copy — cast across the two identical viem versions.
     const chain = getViemChain(network);
     const client = getPublicClient({ ...config, chains: [chain] });
     expect(client).toBeDefined();

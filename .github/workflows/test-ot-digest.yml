@@ -7,6 +7,7 @@ on:
   pull_request:
     paths:
       - "ot_digest/**"
+      - "shared/notes/**"
       - "shared/s3-utils/**"
       - ".github/workflows/test-ot-digest.yml"
   push:
@@ -14,6 +15,7 @@ on:
       - main
     paths:
       - "ot_digest/**"
+      - "shared/notes/**"
       - "shared/s3-utils/**"
       - ".github/workflows/test-ot-digest.yml"
 
@@ -32,14 +34,17 @@ jobs:
           cache: "npm"
           cache-dependency-path: |
             ot_digest/package-lock.json
+            shared/notes/package-lock.json
             shared/s3-utils/package-lock.json
 
-      # The shared package must exist with a built dist/ before ot_digest's
-      # npm ci — the file: dependency snapshots it into node_modules at
+      # The shared packages must exist with a built dist/ before ot_digest's
+      # npm ci — the file: dependency snapshots them into node_modules at
       # install time, so building after would leave node_modules without dist.
-      - name: Build s3-utils dependency
-        working-directory: ./shared/s3-utils
-        run: npm ci && npm run build
+      - name: Build shared dependencies
+        working-directory: ./shared
+        run: |
+          (cd notes && npm ci && npm run build)
+          (cd s3-utils && npm ci && npm run build)
 
       - name: Install dependencies
         working-directory: ./ot_digest

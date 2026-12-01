@@ -21,7 +21,16 @@ export default defineConfig({
     // Scaleway's deploy zip ships dist/** only (see serverless.yml) — no
     // package.json, no node_modules, so nothing left as external can be
     // resolved at runtime. Every real dependency has to be bundled.
-    alwaysBundle: ["@fretchen/s3-utils"],
+    alwaysBundle: [
+      "@fretchen/notes",
+      "@fretchen/s3-utils",
+      "@x402/evm",
+      "@x402/evm/batch-settlement/client",
+      "@x402/fetch",
+      "viem",
+      "viem/accounts",
+      "viem/chains",
+    ],
     // Build-time guard for the same failure: any bare specifier that survives
     // into the emitted chunk and is not the dev-only external above fails the
     // build, instead of shipping a dist that cannot load without node_modules.

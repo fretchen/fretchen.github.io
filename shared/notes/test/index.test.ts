@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { noteFindingsTool, readFindings, validateFindings } from "../tools/notes";
+import { noteFindingsTool, readFindings, validateFindings } from "../src";
 
 const answered = {
   claim: "Cod stocks recovered after 2010.",

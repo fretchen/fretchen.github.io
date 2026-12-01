@@ -83,7 +83,7 @@ import {
   type FetchToolResult,
 } from "../tools/webFetch";
 import { paymentFailed } from "../tools/failure";
-import { noteFindingsTool, readFindings, validateFindings } from "../tools/notes";
+import { noteFindingsTool, readFindings, validateFindings } from "@fretchen/notes";
 import { useWalletAuth } from "../hooks/useWalletAuth";
 import { isOwnerAddress, type OwnerScope } from "../utils/getChain";
 import type { X402ChatMessage, X402Tool, X402ToolCall } from "../types/x402";

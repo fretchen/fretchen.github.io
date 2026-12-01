@@ -1,37 +1,70 @@
 # OT Digest
 
-Bi-weekly security digest for networked solar inverters (OT), deployed as a
-**cron-only Scaleway Function** (Node 22). Every run fetches the NVD API 2.0
-for a small watchlist of inverter vendors plus the CISA KEV catalog, verifies
-each projection against its raw response, merges the delta into a store, and
-writes public-read JSON to Scaleway S3. No HTTP endpoint, no PRs, no git
-state — S3 is the persistence.
+Bi-weekly **PV-inverter security digest**, deployed as a **cron-only Scaleway Function**
+(Node 22). Each run is an **agentic x402 buyer** — the same shape as the website assistant,
+running server-side: the English digest prompt (`agent.ts`, a translation of the Mistral
+worker's PV-Sicherheitsalert with a strict-JSON final-answer contract) is executed as a
+client-side tool loop against the repo's own deployed sellers:
 
-## Data layout (bucket `my-imagestore`, region `nl-ams`, prefix `ot/`)
+- `POST https://llm-agent.fretchen.eu/` — Mistral chat completions (`mistral-large-latest`),
+  metered per request; the client runs the tool loop
+- `GET https://web-agent.fretchen.eu/search?q=…` and `/fetch?url=…` — Brave search / page
+  fetch, flat $0.01 per call
+- `note_findings` (`shared/notes`) — the assistant's free research notepad, shared with
+  `website/`
 
-| Key                       | Written   | Contents                                                  |
-| ------------------------- | --------- | --------------------------------------------------------- |
-| `ot/findings.json`        | every run | the full store `{ updatedAt, findings[] }`, overwritten   |
-| `ot/digests/<runAt>.json` | every run | append-only per-run object: delta + verification discards |
+Payment is a **batch-settlement channel** on Base mainnet (USDC), via the same `@x402/evm` SDK
+pattern as `website/utils/x402PaidFetch.ts` and the `notebooks/ot_digest_buyer.ipynb` PoC this
+package ports. First paid call opens the channel ($0.50 **escrow deposit** — refundable via
+withdraw, _not_ spend); every later call signs an off-chain voucher. **Hard spend cap $0.25
+per run**, enforced client-side with a per-call cost ledger. This is the repo's first
+_backend_ x402 buyer.
 
-Both are `public-read` with JSON content type. `findings.json` is served with
-`cache-control: public, max-age=300`; digest objects are immutable and cached
-forever. The reader URL is `getS3BaseUrl() + "ot/findings.json"` from
-`@fretchen/s3-utils`, e.g. `https://my-imagestore.s3.nl-ams.scw.cloud/ot/findings.json`.
+## How a run degrades gracefully
+
+Ported from the website assistant's loop because a budget-limited run must end in an
+artifact, not an error:
+
+- **Compaction** (`agent.ts`) — a paid tool's raw result is stubbed two hops after arrival;
+  only the notes are re-billed on later hops.
+- **Stop & answer** — when the spend cap or hop budget is exhausted, one final no-tools hop
+  ("answer now from your notes"), allowed one metered call past the cap.
+- **Retry + floor for the 40 s bound** — the LLM twin races the upstream completion at 40 s
+  and settles nothing on a timeout, so a timed-out hop is retried once for free; a wrap-up
+  that still misses twice is floored (`stoppedAt: "wrap-up-timeout"`) with the notes kept.
+- **Listing-URL gate** — findings citing an index page instead of the exact entry are marked
+  `urlIsListing` in the artifact, not trusted.
+
+Only hard failures (no buyer key, seller down, unparseable final answer) throw — the
+handler logs and returns 500.
+
+## Data layout (bucket `my-imagestore`, region `nl-ams`)
+
+| Key                           | Written   | Contents                                                                            |
+| ----------------------------- | --------- | ----------------------------------------------------------------------------------- |
+| `ot/findings.json`            | every run | cumulative store `{ updatedAt, findings[] }`, deduped by url                        |
+| `ot/digests/<runAt>.json`     | every run | append-only run artifact: status, stop reason, spend, narrative, findings, notes    |
+| `ot/digests/<runAt>.md`       | every run | append-only rendered digest — the readable link per run                             |
+| `ot-internal/channels/*.json` | on change | the buyer's x402 channel context — **private**, so an open channel survives deploys |
+
+Everything under `ot/` is `public-read` (the website and llms.txt read it from the browser);
+`ot-internal/` is private. `findings.json` is served with `cache-control: public, max-age=300`;
+digest objects are immutable and cached forever. Reader URL: `getS3BaseUrl() + "ot/findings.json"`
+from `@fretchen/s3-utils`.
 
 ## Finding schema
 
 ```ts
-interface Finding {
-  id: string; // CVE id
-  source: "nvd";
-  title: string; // first sentence of the EN description
-  vendor: string; // one of WATCHED_VENDORS in nvd.ts
-  published: string; // ISO date from NVD
-  firstSeen: string; // ISO timestamp of the run that added it
-  cvss: { score: number; severity: string } | null; // v3.1 > v3.0 > v2
-  kev: boolean; // in the CISA KEV catalog at run time
-  references: string[]; // max 3
+interface DigestFinding {
+  title: string;
+  source: string; // e.g. "NVD / CISA / Forescout Vedere Labs"
+  url: string; // permalink of the exact entry (listing pages are marked urlIsListing)
+  date: string; // YYYY-MM-DD of the publication
+  weakness: "identity" | "ota" | "cloud" | "local" | "exposure" | "unknown";
+  fleetScenario: boolean | "unclear"; // coordinated fleet/blackout scenario conceivable?
+  summary: string; // 2-3 sentence assessment
+  urlIsListing?: boolean; // set client-side by the listing-URL gate
+  firstSeen?: string; // ISO timestamp of the run that added this url
 }
 ```
 
@@ -39,12 +72,12 @@ The store grows unboundedly by design — it is a catalog, nothing is deleted.
 
 ## Schedule
 
-`serverless.yml` attaches two literal schedule events to the `otdigest`
-function — `0 8 1 * *` and `0 8 15 * *` (1st and 15th, 08:00 UTC; 09:00/10:00
-Europe/Berlin depending on DST). Two literal events instead of `0 8 1,15 * *`
-because Scaleway's cron validator rejects the `*/N` step syntax (see the
-comment in `scw_js/serverless.yml`). The NVD query window is 120 days (the API
-maximum), so a missed run never loses findings.
+`serverless.yml` attaches two literal schedule events to the `otdigest` function —
+`0 8 1 * *` and `0 8 15 * *` (1st and 15th, 08:00 UTC; 09:00/10:00 Europe/Berlin depending
+on DST). Two literal events instead of `0 8 1,15 * *` because Scaleway's cron validator
+rejects the `*/N` step syntax (see the comment in `scw_js/serverless.yml`). The digest window
+is 14 days, so a missed run loses at most the narrative of that fortnight — findings
+already in the store stay.
 
 ## Development
 
@@ -55,23 +88,34 @@ npm run check         # lint + format:check + typecheck + test:coverage
 npm run build         # tsdown -> dist/
 ```
 
-### Local runs
+`shared/notes` and `shared/s3-utils` are `file:` dependencies: build them first
+(CI does; see `test-ot-digest.yml`).
+
+### Local runs (warning: real money)
 
 ```bash
 npm run dev        # one run against file storage under state/ (gitignored)
-npm run dev:live   # one run against real S3 (needs SCW_ACCESS_KEY/SCW_SECRET_KEY in .env)
+npm run dev:live   # one run against real S3
 ```
 
-`OT_STORAGE=file` selects `FileStore` over the S3 store — same switch as
-analytics' `ANALYTICS_STORAGE`. `dev.ts` is not a build entry and is never
-deployed; the deploy zip is `dist/**` only.
+Either way the sellers are **paid for real** (bounded by the $0.25 cap) — needs
+`OT_DIGEST_BUYER_PRIVATE_KEY` in `.env` (gitignored): a dedicated wallet funded with
+**>= $0.50 USDC on Base mainnet** for the escrow. `OT_STORAGE=file` selects `FileStore`
+over the S3 store — same switch as analytics' `ANALYTICS_STORAGE`. `dev.ts` is not a build
+entry and is never deployed; the deploy zip is `dist/**` only.
 
 ## Deployment
 
-Secrets (`SCW_ACCESS_KEY`, `SCW_SECRET_KEY`, optional `NVD_API_KEY`) are set in
-the Scaleway Console only — never in `serverless.yml` values. `NVD_API_KEY`
-raises the NVD rate limit from 5 to 50 requests per 30 s; without it the run
-sleeps 7 s between vendor calls (~90 s total, fine at this cadence).
+Secrets are set in the Scaleway Console only — never in `serverless.yml` values:
+
+| Variable                      | Scope  | Description                                            |
+| ----------------------------- | ------ | ------------------------------------------------------ |
+| `SCW_ACCESS_KEY`              | secret | Scaleway API / S3 credential                           |
+| `SCW_SECRET_KEY`              | secret | Scaleway API / S3 credential                           |
+| `OT_DIGEST_BUYER_PRIVATE_KEY` | secret | the dedicated buyer wallet (USDC on Base, x402 buyer)  |
+| `OT_STORAGE`                  | env    | `file` selects local storage under `state/` (dev only) |
+| `SCW_S3_BUCKET`               | env    | bucket override (default `my-imagestore`, s3-utils)    |
+| `SCW_S3_REGION`               | env    | region override (default `nl-ams`, s3-utils)           |
 
 ```bash
 npm run deploy    # build + serverless deploy
@@ -79,20 +123,16 @@ npm run info      # function URL and triggers
 npm run logs      # invocation logs
 ```
 
-## Environment variables
-
-| Variable         | Scope  | Description                                             |
-| ---------------- | ------ | ------------------------------------------------------- |
-| `SCW_ACCESS_KEY` | secret | Scaleway API / S3 credential                            |
-| `SCW_SECRET_KEY` | secret | Scaleway API / S3 credential                            |
-| `NVD_API_KEY`    | secret | optional; NVD rate-limit bump                           |
-| `OT_STORAGE`     | env    | `file` selects local storage under `state/` (dev only)  |
-| `SCW_S3_BUCKET`  | env    | bucket override (default `my-imagestore`, via s3-utils) |
-| `SCW_S3_REGION`  | env    | region override (default `nl-ams`, via s3-utils)        |
+Budget: ~$0.25/run x 26 runs/yr = ~$6.50/yr, plus the one $0.50 escrow deposit
+(refundable via withdraw). When the wallet runs dry the first paid call fails with
+`402 cumulative_exceeds_balance` and the run logs a clear 500 — fund the wallet, don't
+touch the code.
 
 ## Known limitations
 
-- NVD `keywordSearch` is full-text, not vendor-scoped — some noise is expected;
-  the digest is a review surface, not a classifier.
-- NVD pagination (`resultsPerPage=2000`) is not implemented; exceeding it logs
-  a warning in the run log.
+- The digest covers whatever the model finds through search/fetch within 12 hops / 24 tool
+  calls — it is a research digest, not an exhaustive CVE ingest. If CVE coverage proves too
+  shallow, the documented fallback is a hybrid with a deterministic NVD/KEV fetcher (the
+  approach this package replaced; its noise was the reason to go agentic).
+- `findings.json` has no website reader yet — the page, assistant tool and llms.txt entry
+  are future steps on the same store.

@@ -1,168 +1,186 @@
+/**
+ * Integration test of runDigest with a fake buyer: the sellers are stubbed at the paid fetch,
+ * the channel context lives in the MemoryStore — no network, no money. Verifies the wiring the
+ * unit tests cannot see: the chat retry, the spend ledger, the merge, and the three artifacts.
+ */
 import { describe, it, expect } from "vitest";
 import { runDigest } from "../digest.js";
-import { NVD_API_URL } from "../nvd.js";
-import { KEV_CATALOG_URL } from "../kev.js";
-import { STORE_KEY, digestKey, type OtStore } from "../store.js";
+import { StoreChannelStorage, type Buyer } from "../buyer.js";
+import { channelKey, digestJsonKey, digestMdKey, loadStore, STORE_KEY, type OtStore } from "../store.js";
 import { MemoryStore } from "./memoryStore.js";
 
-const NOW = new Date("2026-09-15T08:00:00.000Z");
-const RUN_AT = NOW.toISOString();
+const CHANNEL_ID = "0xabc123";
+const now = new Date("2026-11-28T13:45:15.628Z");
 
-const EXISTING: OtStore["findings"][number] = {
-  id: "CVE-2025-0001",
-  source: "nvd",
-  title: "Old finding already in the store.",
-  vendor: "Sungrow",
-  published: "2025-01-01T00:00:00.000Z",
-  firstSeen: "2025-01-15T08:00:00.000Z",
-  cvss: { score: 8.1, severity: "HIGH" },
-  kev: false,
-  references: ["https://example.com/old"],
-};
-
-const PREV: OtStore = { updatedAt: "2025-01-15T08:00:00.000Z", findings: [EXISTING] };
-
-const SUNGRaw = {
-  totalResults: 3,
-  vulnerabilities: [
-    // already known -> skipped
-    {
-      cve: {
-        id: "CVE-2025-0001",
-        published: "2025-01-01T00:00:00.000Z",
-        descriptions: [{ lang: "en", value: "Old finding already in the store." }],
-        references: [{ url: "https://example.com/old" }],
-      },
-    },
-    // new, in KEV
-    {
-      cve: {
-        id: "CVE-2026-2222",
-        published: "2026-09-10T00:00:00.000Z",
-        descriptions: [{ lang: "en", value: "Exploited Sungrow flaw. More detail." }],
-        references: [{ url: "https://example.com/kev" }],
-        metrics: { cvssMetricV31: [{ cvssData: { baseScore: 9.8, baseSeverity: "critical" } }] },
-      },
-    },
-    // new, not in KEV
-    {
-      cve: {
-        id: "CVE-2026-3333",
-        published: "2026-09-11T00:00:00.000Z",
-        descriptions: [{ lang: "en", value: "Plain Sungrow flaw." }],
-        references: [],
-      },
-    },
-  ],
-};
-
-const EMPTY_RAW = { totalResults: 0, vulnerabilities: [] };
-
-const KEV_CATALOG = { vulnerabilities: [{ cveID: "CVE-2026-2222" }] };
-
-/** Routes a stubbed fetch: CISA catalog vs NVD per keywordSearch vendor. */
-function makeFetchImpl(nvdByVendor: Record<string, unknown>) {
-  return (async (input: unknown) => {
-    const url = String(input);
-    if (url.startsWith(KEV_CATALOG_URL)) {
-      return new Response(JSON.stringify(KEV_CATALOG), { status: 200 });
+/** A buyer whose paid fetch is scripted per seller; charges $0.01 per call into the channel. */
+function makeBuyer(
+  store: MemoryStore,
+  llmResponses: unknown[],
+  onLlm?: (body: Record<string, unknown>) => void,
+): Buyer {
+  const storage = new StoreChannelStorage(store);
+  let llmCall = 0;
+  const fetchWithPayment = async (input: string, init?: RequestInit): Promise<Response> => {
+    if (input.startsWith("https://llm-agent")) {
+      onLlm?.(JSON.parse(init!.body as string) as Record<string, unknown>);
+      const next = llmResponses[llmCall++];
+      if (next instanceof Response) {
+        return next;
+      }
+      if (next instanceof Error) {
+        throw next;
+      }
+      return new Response(JSON.stringify({ choices: [{ message: next }] }), {
+        headers: { "Content-Type": "application/json" },
+      });
     }
-    if (url.startsWith(NVD_API_URL)) {
-      const vendor = new URL(url).searchParams.get("keywordSearch") ?? "";
-      return new Response(JSON.stringify(nvdByVendor[vendor] ?? EMPTY_RAW), { status: 200 });
-    }
-    throw new Error(`unexpected fetch: ${url}`);
-  }) as typeof fetch;
+    // web seller: a search/fetch result, $0.01
+    await storage.set(CHANNEL_ID, { chargedCumulativeAmount: "10000" } as never);
+    return new Response(JSON.stringify({ status: "ok", results: [{ title: "page", url: "https://example.org" }] }), {
+      headers: { "Content-Type": "application/json" },
+    });
+  };
+  return { fetchWithPayment, address: "0xbuyer", storage };
 }
 
-const noSleep = async () => {};
+const completeMsg = {
+  role: "assistant" as const,
+  content: JSON.stringify({
+    narrative: "One new advisory.",
+    findings: [
+      {
+        title: "Sungrow iSolarCloud admin bypass",
+        source: "NVD",
+        url: "https://nvd.nist.gov/vuln/detail/CVE-2026-107194",
+        date: "2026-11-20",
+        weakness: "identity",
+        fleetScenario: "unclear",
+        summary: "Admin bypass in the cloud platform.",
+      },
+    ],
+  }),
+};
 
-describe("runDigest", () => {
-  it("merges only the new, verified findings and writes store + digest objects", async () => {
-    const store = new MemoryStore();
-    const { store: next, digest } = await runDigest(PREV, {
-      now: NOW,
-      sleep: noSleep,
-      fetchImpl: makeFetchImpl({ Sungrow: SUNGRaw }),
-      store,
+describe("runDigest (fake buyer)", () => {
+  it("writes store, JSON artifact and markdown for a complete one-hop run", async () => {
+    const store = new MemoryStore({ [channelKey(CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
+    let charged = 0n;
+    const buyer = makeBuyer(store, [completeMsg], () => {
+      charged += 10000n; // $0.01 per metered LLM hop
+      void buyer.storage.set(CHANNEL_ID, { chargedCumulativeAmount: charged.toString() } as never);
     });
+    const prev: OtStore = { updatedAt: "", findings: [] };
+    const { artifact, added } = await runDigest(prev, { buyer, store, now });
 
-    expect(digest.runAt).toBe(RUN_AT);
-    expect(digest.windowStart).toBe(new Date(NOW.getTime() - 120 * 24 * 3600 * 1000).toISOString());
-    expect(digest.fetched["Sungrow"]).toBe(3);
-    expect(digest.discarded).toEqual([]);
+    expect(artifact.status).toBe("complete");
+    expect(artifact.stoppedAt).toBe("done");
+    expect(artifact.paidCalls).toBe(1);
+    expect(artifact.spendUsd).toBeCloseTo(0.01, 6);
+    expect(added).toBe(1);
 
-    // delta: the two new CVEs, with pipeline fields set; the known one skipped
-    expect(digest.added.map((f) => f.id)).toEqual(["CVE-2026-2222", "CVE-2026-3333"]);
-    const kevFinding = digest.added[0]!;
-    expect(kevFinding.kev).toBe(true);
-    expect(kevFinding.cvss).toEqual({ score: 9.8, severity: "CRITICAL" });
-    expect(kevFinding.source).toBe("nvd");
-    expect(kevFinding.firstSeen).toBe(RUN_AT);
-    expect(digest.added[1]!.kev).toBe(false);
+    const persisted = await loadStore(store);
+    expect(persisted.findings).toHaveLength(1);
+    expect(persisted.findings[0].firstSeen).toBe(now.toISOString());
+    expect(persisted.updatedAt).toBe(now.toISOString());
 
-    // store keeps existing entries untouched and appends the delta
-    expect(next.updatedAt).toBe(RUN_AT);
-    expect(next.findings.map((f) => f.id)).toEqual(["CVE-2025-0001", "CVE-2026-2222", "CVE-2026-3333"]);
-    expect(next.findings[0]).toEqual(EXISTING);
+    const digestJson = JSON.parse(store.objects.get(digestJsonKey(now.toISOString()))!);
+    expect(digestJson.findings[0].weakness).toBe("identity");
 
-    // both artifacts written with the right keys and cache headers
-    const keys = store.puts.map((p) => p.key).sort();
-    expect(keys).toEqual([STORE_KEY, digestKey(RUN_AT)].sort());
-    const storePut = store.puts.find((p) => p.key === STORE_KEY)!;
-    expect(storePut.opts.acl).toBe("public-read");
-    expect(storePut.opts.cacheControl).toBe("public, max-age=300");
-    expect(JSON.parse(store.objects.get(STORE_KEY)!)).toEqual(next);
-    const digestPut = store.puts.find((p) => p.key.startsWith("ot/digests/"))!;
-    expect(digestPut.opts.cacheControl).toBe("public, max-age=31536000, immutable");
-    expect(JSON.parse(digestPut.body)).toEqual(digest);
+    const md = store.objects.get(digestMdKey(now.toISOString()))!;
+    expect(md).toContain("# PV Inverter Security Digest 2026-11-28");
+    expect(md).toContain("CVE-2026-107194");
+
+    // everything written under ot/ is public-read; the channel context stays private
+    for (const { key, opts } of store.puts) {
+      if (key.startsWith("ot/")) {
+        expect(opts.acl).toBe("public-read");
+      }
+      if (key.startsWith("ot-internal/")) {
+        expect(opts.acl).toBe("private");
+      }
+    }
   });
 
-  it("is idempotent: a second run over the updated store adds nothing", async () => {
-    const store = new MemoryStore();
-    const fetchImpl = makeFetchImpl({ Sungrow: SUNGRaw });
-    const first = await runDigest(PREV, { now: NOW, sleep: noSleep, fetchImpl, store });
-    const second = await runDigest(first.store, { now: NOW, sleep: noSleep, fetchImpl, store });
-    expect(second.digest.added).toEqual([]);
-    expect(second.store.findings).toHaveLength(3);
+  it("dedupes across runs and stamps firstSeen only once", async () => {
+    const store = new MemoryStore({ [channelKey(CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
+    const buyer = makeBuyer(store, [completeMsg, completeMsg]);
+    const first = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now });
+    const second = await runDigest(first.store, { buyer, store, now: new Date("2026-12-12T08:00:00Z") });
+    expect(second.added).toBe(0);
+    expect((await loadStore(store)).findings).toHaveLength(1);
   });
 
-  it("discards findings that fail verification and never merges them", async () => {
-    const store = new MemoryStore();
-    const { digest } = await runDigest(PREV, {
-      now: NOW,
-      sleep: noSleep,
-      fetchImpl: makeFetchImpl({ Sungrow: SUNGRaw }),
-      store,
-      verify: (f) => (f.id === "CVE-2026-3333" ? ["published differs from source"] : []),
-    });
-    expect(digest.added.map((f) => f.id)).toEqual(["CVE-2026-2222"]);
-    expect(digest.discarded).toEqual([{ id: "CVE-2026-3333", reasons: ["published differs from source"] }]);
-  });
-
-  it("picks the sleep interval from the presence of an API key", async () => {
-    const sleeps: number[] = [];
-    const sleep = async (ms: number) => {
-      sleeps.push(ms);
+  it("marks findings that cite a listing page", async () => {
+    const listingMsg = {
+      role: "assistant" as const,
+      content: JSON.stringify({
+        narrative: "One report.",
+        findings: [
+          {
+            title: "Forescout on TCP/IP stacks",
+            source: "Forescout Vedere Labs",
+            url: "https://www.forescout.com/blog/",
+            date: "2026-11-19",
+            weakness: "local",
+            fleetScenario: "unclear",
+            summary: "Embedded stack bugs.",
+          },
+        ],
+      }),
     };
-    const store = new MemoryStore();
-    await runDigest(PREV, {
-      now: NOW,
-      sleep,
-      fetchImpl: makeFetchImpl({}),
-      store,
-    });
-    expect(sleeps).toHaveLength(10); // one per watched vendor
-    expect(new Set(sleeps)).toEqual(new Set([7000]));
+    const store = new MemoryStore({ [channelKey(CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
+    const buyer = makeBuyer(store, [listingMsg]);
+    const { artifact } = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now });
+    expect(artifact.findings[0].urlIsListing).toBe(true);
+  });
 
-    sleeps.length = 0;
-    await runDigest(PREV, {
-      now: NOW,
-      sleep,
-      apiKey: "k",
-      fetchImpl: makeFetchImpl({}),
-      store,
+  it("keeps the research notes and stop reason of an incomplete run", async () => {
+    const toolMsg = {
+      role: "assistant" as const,
+      content: null,
+      tool_calls: [
+        {
+          id: "n1",
+          function: {
+            name: "note_findings",
+            arguments: JSON.stringify({ findings: [{ claim: "a claim", status: "open" }] }),
+          },
+        },
+      ],
+    };
+    const store = new MemoryStore({ [channelKey(CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
+    const buyer = makeBuyer(store, [toolMsg, completeMsg]);
+    const { artifact } = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now });
+    expect(artifact.status).toBe("complete");
+    expect(artifact.notes).toEqual([{ claim: "a claim" }]);
+  });
+
+  it("retries a 40 s-bound 500 once, and turns the 402 cumulative error into a clear message", async () => {
+    const store = new MemoryStore({ [channelKey(CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
+    const bound500 = new Response(JSON.stringify({ error: "LLM completion exceeded the twin's 40 s bound" }), {
+      status: 500,
     });
-    expect(new Set(sleeps)).toEqual(new Set([1200]));
+    const buyer = makeBuyer(store, [bound500, completeMsg]);
+    const { artifact } = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now });
+    expect(artifact.status).toBe("complete"); // retry succeeded
+
+    const store2 = new MemoryStore({ [channelKey(CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
+    const err402 = new Response(JSON.stringify({ error: "invalid_batch_settlement_evm_cumulative_exceeds_balance" }), {
+      status: 402,
+    });
+    const buyer2 = makeBuyer(store2, [err402]);
+    await expect(runDigest({ updatedAt: "", findings: [] }, { buyer: buyer2, store: store2, now })).rejects.toThrow(
+      /cumulative_exceeds_balance.*fund the buyer wallet/s,
+    );
+    // nothing was written — the run failed before the merge
+    expect(store2.objects.has(STORE_KEY)).toBe(false);
+  });
+
+  it("throws on a wrongly-shaped final answer without writing artifacts", async () => {
+    const store = new MemoryStore({ [channelKey(CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
+    const wrongShape = { role: "assistant" as const, content: JSON.stringify({ prose: "not the contract" }) };
+    const buyer = makeBuyer(store, [wrongShape]);
+    await expect(runDigest({ updatedAt: "", findings: [] }, { buyer, store, now })).rejects.toThrow(/wrong shape/);
+    expect(store.objects.has(STORE_KEY)).toBe(false);
   });
 });

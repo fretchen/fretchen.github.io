@@ -1,7 +1,7 @@
 {
   "name": "ot-digest",
   "version": "1.0.0",
-  "description": "Bi-weekly OT security digest: NVD + CISA KEV findings for watched inverter vendors, stored as public-read JSON in Scaleway S3",
+  "description": "Bi-weekly agentic PV-inverter security digest: an x402 buyer running the research loop against the repo's llm/web sellers, stored as public-read JSON + markdown in Scaleway S3",
   "type": "module",
   "main": "dist/digest.js",
   "scripts": {
@@ -24,15 +24,19 @@
   },
   "keywords": [
     "ot-security",
-    "nvd",
-    "kev",
+    "x402",
+    "agent",
     "serverless",
     "scaleway"
   ],
   "author": "",
   "license": "MIT",
   "dependencies": {
-    "@fretchen/s3-utils": "file:../shared/s3-utils"
+    "@fretchen/notes": "file:../shared/notes",
+    "@fretchen/s3-utils": "file:../shared/s3-utils",
+    "@x402/evm": "^2.31.0",
+    "@x402/fetch": "^2.31.0",
+    "viem": "^2.58.0"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.0",

@@ -1,71 +1,81 @@
 /**
  * Data model + storage for the OT digest.
  *
- * Two layers in S3, both public-read under the `ot/` prefix of the shared
- * bucket (see @fretchen/s3-utils):
+ * Three layers in the shared bucket (see @fretchen/s3-utils):
  *
- * - `ot/findings.json` — the full store, overwritten every run. This is the
- *   object the website (and later llms.txt / an assistant tool) reads.
- * - `ot/digests/<runAt>.json` — append-only, one object per run, holding the
- *   delta and the verification discards. S3 versioning/history aside, these
- *   objects are the audit trail of what each run did.
+ * - `ot/findings.json` — the full cumulative store, overwritten every run. This is the object
+ *   the website (and later llms.txt / an assistant tool) reads. Public-read by design.
+ * - `ot/digests/<runAt>.json` and `.md` — append-only, one object per run: the rendered digest
+ *   and the machine-readable run artifact (status, stop reason, spend, narrative, findings,
+ *   research notes). The audit trail of what each run did, and a readable digest link.
+ * - `ot-internal/channels/` — the buyer's x402 channel context. Private, never public-read:
+ *   it is client state, not a digest artifact.
  *
  * The store grows unboundedly by design — it is a catalog, nothing is deleted.
  */
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { getS3Object, putS3Object } from "@fretchen/s3-utils";
+import { deleteS3Object, getS3Object, listObjects, putS3Object } from "@fretchen/s3-utils";
+import type { Finding as NoteFinding } from "@fretchen/notes";
 
-export interface Cvss {
-  score: number;
-  severity: string; // NVD base severity, uppercased
-}
-
-export interface Finding {
-  id: string; // CVE id, e.g. "CVE-2025-48795"
-  source: "nvd";
-  title: string; // first sentence of the EN description
-  vendor: string; // one of WATCHED_VENDORS, normalized spelling
-  published: string; // ISO date from NVD
-  firstSeen: string; // ISO timestamp of the run that added it
-  cvss: Cvss | null; // v3.1 preferred, then v3.0, then v2; null if none
-  kev: boolean; // present in the CISA KEV catalog at run time
-  references: string[]; // max 3
+/** One finding as the digest agent reports it (strict-JSON final answer shape). */
+export interface DigestFinding {
+  title: string;
+  source: string;
+  url: string;
+  date: string; // YYYY-MM-DD of the publication
+  weakness: "identity" | "ota" | "cloud" | "local" | "exposure" | "unknown";
+  fleetScenario: boolean | "unclear";
+  summary: string;
+  /** Set by the listing-URL gate (agent.ts) when the cited url is an index page. */
+  urlIsListing?: boolean;
+  /** ISO timestamp of the run that first added this url. Stamped on merge, never by the model. */
+  firstSeen?: string;
 }
 
 export interface OtStore {
   updatedAt: string; // visible data stand, rendered by the reader
-  findings: Finding[];
+  findings: DigestFinding[];
 }
 
-export interface Discarded {
-  id: string;
-  reasons: string[];
-}
+export type RunStatus = "complete" | "incomplete";
+export type StopReason = "done" | "spend-cap" | "tool-cap" | "max-hops" | "wrap-up-timeout";
 
-export interface Digest {
+/** The per-run artifact written to ot/digests/<runAt>.json. */
+export interface DigestArtifact {
   runAt: string;
-  windowStart: string;
-  fetched: Record<string, number>; // vendor -> findings parsed from NVD
-  added: Finding[]; // the delta that went into the store
-  discarded: Discarded[]; // failed verification, never merged
+  windowDays: number;
+  status: RunStatus;
+  stoppedAt: StopReason;
+  spendUsd: number;
+  paidCalls: number;
+  narrative: string;
+  findings: DigestFinding[];
+  notes: NoteFinding[];
 }
 
 export interface PutOpts {
   contentType: string;
-  acl: "public-read";
-  cacheControl: string;
+  acl: "public-read" | "private";
+  cacheControl?: string;
 }
 
 export interface KeyValueStore {
   get(key: string): Promise<string | null>;
   put(key: string, body: string, opts: PutOpts): Promise<void>;
+  delete(key: string): Promise<void>;
+  list(prefix: string): Promise<string[]>;
 }
 
 export const STORE_KEY = "ot/findings.json";
+/** Channel context is client state, not a digest artifact — private, under its own prefix. */
+export const CHANNEL_PREFIX = "ot-internal/channels/";
 
 /** Colons are legal in S3 keys but awkward in URLs — sanitize the run timestamp. */
-export const digestKey = (runAt: string): string => `ot/digests/${runAt.replaceAll(":", "-")}.json`;
+export const runStamp = (runAt: string): string => runAt.replaceAll(":", "-");
+export const digestJsonKey = (runAt: string): string => `ot/digests/${runStamp(runAt)}.json`;
+export const digestMdKey = (runAt: string): string => `ot/digests/${runStamp(runAt)}.md`;
+export const channelKey = (channelId: string): string => `${CHANNEL_PREFIX}${channelId.toLowerCase()}.json`;
 
 /** Changes bi-weekly: short browser/edge cache is enough. */
 export const STORE_PUT_OPTS: PutOpts = {
@@ -81,6 +91,17 @@ export const DIGEST_PUT_OPTS: PutOpts = {
   cacheControl: "public, max-age=31536000, immutable",
 };
 
+export const DIGEST_MD_PUT_OPTS: PutOpts = {
+  contentType: "text/markdown",
+  acl: "public-read",
+  cacheControl: "public, max-age=31536000, immutable",
+};
+
+export const PRIVATE_PUT_OPTS: PutOpts = {
+  contentType: "application/json",
+  acl: "private",
+};
+
 class S3Store implements KeyValueStore {
   async get(key: string): Promise<string | null> {
     return getS3Object(key);
@@ -88,6 +109,14 @@ class S3Store implements KeyValueStore {
 
   async put(key: string, body: string, opts: PutOpts): Promise<void> {
     await putS3Object(key, body, opts);
+  }
+
+  async delete(key: string): Promise<void> {
+    await deleteS3Object(key);
+  }
+
+  async list(prefix: string): Promise<string[]> {
+    return listObjects(prefix);
   }
 }
 
@@ -115,6 +144,22 @@ class FileStore implements KeyValueStore {
     await mkdir(path.dirname(file), { recursive: true });
     await writeFile(file, body);
   }
+
+  async delete(key: string): Promise<void> {
+    await rm(this.file(key), { force: true });
+  }
+
+  async list(prefix: string): Promise<string[]> {
+    const dir = path.join(this.root, path.dirname(prefix));
+    let entries: string[];
+    try {
+      entries = await readdir(dir);
+    } catch {
+      return [];
+    }
+    const base = path.basename(prefix);
+    return entries.filter((name) => name.startsWith(base)).map((name) => path.join(path.dirname(prefix), name));
+  }
 }
 
 /**
@@ -129,4 +174,22 @@ export async function loadStore(store: KeyValueStore): Promise<OtStore> {
     return { updatedAt: "", findings: [] };
   }
   return JSON.parse(raw) as OtStore;
+}
+
+/**
+ * Merges a run's findings into the store, deduped by url — the digest window overlaps
+ * (a CVE stays newsworthy for more than one run), and a repeated url is not a new finding.
+ * `firstSeen` is stamped here, never trusted from the run.
+ */
+export function mergeFindings(
+  prev: OtStore,
+  runFindings: DigestFinding[],
+  runAt: string,
+): { next: OtStore; added: DigestFinding[] } {
+  const known = new Set(prev.findings.map((f) => f.url));
+  const added = runFindings.filter((f) => !known.has(f.url)).map((f) => ({ ...f, firstSeen: runAt }));
+  return {
+    next: { updatedAt: runAt, findings: [...prev.findings, ...added] },
+    added,
+  };
 }

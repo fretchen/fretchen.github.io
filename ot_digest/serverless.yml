@@ -10,8 +10,9 @@ provider:
   secret:
     SCW_SECRET_KEY: ${env:SCW_SECRET_KEY}
     SCW_ACCESS_KEY: ${env:SCW_ACCESS_KEY}
-    # Optional: raises the NVD rate limit from 5 to 50 requests per 30 s.
-    NVD_API_KEY: ${env:NVD_API_KEY, ""}
+    # The buyer wallet that pays the llm/web sellers (x402 batch-settlement, USDC on Base).
+    # A dedicated wallet funded with >= $0.50 USDC (escrow) — never the agent wallet.
+    OT_DIGEST_BUYER_PRIVATE_KEY: ${env:OT_DIGEST_BUYER_PRIVATE_KEY}
 
 plugins:
   - serverless-scaleway-functions
@@ -27,12 +28,12 @@ package:
 
 functions:
   # Cron-only: no HTTP endpoint, so no CORS headers (same as analytics' rollup).
-  # Reads the previous store from S3, fetches NVD + CISA KEV, writes
-  # ot/findings.json (full store, overwritten) and ot/digests/<runAt>.json
-  # (append-only per-run delta) as public-read objects.
+  # The repo's first backend x402 buyer: runs the digest agent against
+  # llm-agent/web-agent.fretchen.eu and writes ot/findings.json plus
+  # ot/digests/<runAt>.{json,md} as public-read objects.
   otdigest:
     handler: dist/digest.handle
-    description: "Bi-weekly OT security digest: NVD + CISA KEV -> S3 (ot/findings.json + ot/digests/)"
+    description: "Bi-weekly agentic OT security digest: x402 buyer (llm + web sellers) -> S3 (ot/findings.json + ot/digests/)"
     events:
       - schedule:
           # Two literal events instead of "0 8 1,15 * *": Scaleway's cron

@@ -193,7 +193,7 @@ export async function getS3ObjectWithMeta(key: string): Promise<GetS3ObjectMetaR
 
 export interface PutS3ObjectOptions {
   contentType: string;
-  acl?: "public-read";
+  acl?: "public-read" | "private";
   cacheControl?: string;
 }
 

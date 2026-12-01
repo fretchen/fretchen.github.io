@@ -9,3 +9,6 @@ dist/
 
 # Local file-storage runs (OT_STORAGE=file, npm run dev)
 state/
+
+# Notebook run artifacts (ot_digest/notebooks/output/)
+notebooks/output/

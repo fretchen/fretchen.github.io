@@ -193,7 +193,12 @@ export async function getS3ObjectWithMeta(key: string): Promise<GetS3ObjectMetaR
 
 export interface PutS3ObjectOptions {
   contentType: string;
-  acl?: "public-read" | "private";
+  /**
+   * ACL policy: private is the default — omit `acl` and the object stays owner-only (no
+   * `x-amz-acl` header is sent). `public-read` is the only explicit value: making an object
+   * public must be a visible opt-in at the call site, never this library's choice.
+   */
+  acl?: "public-read";
   cacheControl?: string;
 }
 

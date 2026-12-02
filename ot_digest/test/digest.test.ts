@@ -90,13 +90,14 @@ describe("runDigest (fake buyer)", () => {
     expect(md).toContain("# PV Inverter Security Digest 2026-11-28");
     expect(md).toContain("CVE-2026-107194");
 
-    // everything written under ot/ is public-read; the channel context stays private
+    // ACL policy: the ot/ artifacts opt into public-read; the channel context stays private
+    // by omission (no acl header at all)
     for (const { key, opts } of store.puts) {
       if (key.startsWith("ot/")) {
         expect(opts.acl).toBe("public-read");
       }
       if (key.startsWith("ot-internal/")) {
-        expect(opts.acl).toBe("private");
+        expect(opts.acl).toBeUndefined();
       }
     }
   });

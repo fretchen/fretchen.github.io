@@ -8,8 +8,8 @@
  * - `ot/digests/<runAt>.json` and `.md` — append-only, one object per run: the rendered digest
  *   and the machine-readable run artifact (status, stop reason, spend, narrative, findings,
  *   research notes). The audit trail of what each run did, and a readable digest link.
- * - `ot-internal/channels/` — the buyer's x402 channel context. Private, never public-read:
- *   it is client state, not a digest artifact.
+ * - `ot-internal/channels/` — the buyer's x402 channel context. Private by the ACL policy
+ *   (no `acl` header, bucket default): it is client state, not a digest artifact.
  *
  * The store grows unboundedly by design — it is a catalog, nothing is deleted.
  */
@@ -56,7 +56,9 @@ export interface DigestArtifact {
 
 export interface PutOpts {
   contentType: string;
-  acl: "public-read" | "private";
+  /** Same policy as @fretchen/s3-utils: omit `acl` and the object stays private (bucket
+   *  default). `public-read` is the only explicit value — a visible opt-in. */
+  acl?: "public-read";
   cacheControl?: string;
 }
 
@@ -97,9 +99,9 @@ export const DIGEST_MD_PUT_OPTS: PutOpts = {
   cacheControl: "public, max-age=31536000, immutable",
 };
 
+/** Private by omission: no `acl` header, the bucket default applies. */
 export const PRIVATE_PUT_OPTS: PutOpts = {
   contentType: "application/json",
-  acl: "private",
 };
 
 class S3Store implements KeyValueStore {

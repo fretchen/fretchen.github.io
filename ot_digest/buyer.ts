@@ -34,8 +34,19 @@ import {
 import { createPublicClient, http } from "viem";
 import { base } from "viem/chains";
 import { privateKeyToAccount } from "viem/accounts";
+import { Agent, setGlobalDispatcher } from "undici";
 import { getSettlementTokens, type SettlementTokenInfo } from "@fretchen/chain-utils";
 import { channelKey, CHANNEL_PREFIX, PRIVATE_PUT_OPTS, type KeyValueStore } from "./store.js";
+
+/**
+ * Node's fetch (undici) caps response headers at 16 KiB, and the sellers' 402 does not fit:
+ * `PAYMENT-REQUIRED` base64-encodes the whole `PaymentRequired`, whose `accepts[]` carries
+ * every token's terms — EURe's including the Permit2/EIP-2612 authorization. Without this,
+ * the first paid call dies with `UND_ERR_HEADERS_OVERFLOW` before the SDK sees the 402.
+ * Browsers and Deno (the notebook) enforce no such cap, which is why only the Node cron hits
+ * it. 128 KiB is 8x the 16 KiB that the multi-token offer measurably exceeds.
+ */
+setGlobalDispatcher(new Agent({ maxHeaderSize: 128 * 1024 }));
 
 /** A `fetch` that retries 402s with a signed payment (deposit or voucher). */
 export type PaidFetch = (input: string, init?: RequestInit) => Promise<Response>;
@@ -167,7 +178,7 @@ export async function createBuyer(opts: BuyerOpts): Promise<Buyer> {
   const tokens = getSettlementTokens(NETWORK);
   const balances: Record<string, bigint> = {};
   for (const token of tokens) {
-    balances[token.address.toLowerCase()] = (await publicClient.readContract({
+    balances[token.address.toLowerCase()] = await publicClient.readContract({
       address: token.address,
       abi: [
         {
@@ -180,7 +191,7 @@ export async function createBuyer(opts: BuyerOpts): Promise<Buyer> {
       ],
       functionName: "balanceOf",
       args: [account.address],
-    }));
+    });
   }
   const token = selectBuyerToken(tokens, balances);
 

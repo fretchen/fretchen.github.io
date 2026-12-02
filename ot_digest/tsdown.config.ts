@@ -28,6 +28,7 @@ export default defineConfig({
       "@x402/evm",
       "@x402/evm/batch-settlement/client",
       "@x402/fetch",
+      "undici",
       "viem",
       "viem/accounts",
       "viem/chains",

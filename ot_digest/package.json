@@ -37,6 +37,7 @@
     "@fretchen/s3-utils": "file:../shared/s3-utils",
     "@x402/evm": "^2.31.0",
     "@x402/fetch": "^2.31.0",
+    "undici": "^8.14.0",
     "viem": "^2.58.0"
   },
   "devDependencies": {

@@ -3,22 +3,24 @@
 Bi-weekly **PV-inverter security digest**, deployed as a **cron-only Scaleway Function**
 (Node 22). Each run is an agentic x402 buyer — the repo's only backend buyer — that researches
 new CVEs, advisories and lab reports on the paid `llm-agent` / `web-agent` sellers
-(`mistral-large-latest` + Brave search, USDC on Base, hard spend cap $0.25 per run) and writes
+(`mistral-large-latest` + Brave search, EURe on Base with USDC as fallback, hard spend cap
+0.25 per run) and writes
 the digest to S3. The prompt and loop are ported from `notebooks/ot_digest_buyer.ipynb`;
 the notepad tool is shared with the website assistant via `shared/notes`.
 
 ## Get started (first local run)
 
-Warning: a run spends **real money** on Base mainnet, bounded by the $0.25 cap. The first
-paid call also escrows a one-time $0.50 deposit (refundable via withdraw).
+Warning: a run spends **real money** on Base mainnet, bounded by the 0.25 per-run cap in the
+paid token. The first paid call also escrows a one-time 0.50 deposit (refundable via withdraw).
 
 ```bash
 # 1. Build the two local file: dependencies (CI does the same, see test-ot-digest.yml)
 (cd ../shared/notes && npm ci && npm run build)
 (cd ../shared/s3-utils && npm ci && npm run build)
 
-# 2. Buyer key: a dedicated wallet funded with >= $0.50 USDC on Base mainnet.
-#    Never the agent wallet, never a personal key. .env is gitignored.
+# 2. Buyer key: a dedicated wallet funded with >= 0.50 EURe on Base (USDC works too —
+#    the run picks EURe when funded, else USDC, else fails with a funding hint
+#    before spending anything). Never the agent wallet, never a personal key. .env is gitignored.
 echo 'OT_DIGEST_BUYER_PRIVATE_KEY=0x…' >> .env
 
 # 3. One run against local file storage (state/, gitignored)
@@ -69,14 +71,14 @@ missed.
 
 Secrets are set in the Scaleway Console only — never in `serverless.yml` values:
 
-| Variable                      | Scope  | Description                                            |
-| ----------------------------- | ------ | ------------------------------------------------------ |
-| `SCW_ACCESS_KEY`              | secret | Scaleway API / S3 credential                           |
-| `SCW_SECRET_KEY`              | secret | Scaleway API / S3 credential                           |
-| `OT_DIGEST_BUYER_PRIVATE_KEY` | secret | the dedicated buyer wallet (USDC on Base)              |
-| `OT_STORAGE`                  | env    | `file` selects local storage under `state/` (dev only) |
-| `SCW_S3_BUCKET`               | env    | bucket override (default `my-imagestore`, s3-utils)    |
-| `SCW_S3_REGION`               | env    | region override (default `nl-ams`, s3-utils)           |
+| Variable                      | Scope  | Description                                              |
+| ----------------------------- | ------ | -------------------------------------------------------- |
+| `SCW_ACCESS_KEY`              | secret | Scaleway API / S3 credential                             |
+| `SCW_SECRET_KEY`              | secret | Scaleway API / S3 credential                             |
+| `OT_DIGEST_BUYER_PRIVATE_KEY` | secret | the dedicated buyer wallet (EURe on Base, USDC fallback) |
+| `OT_STORAGE`                  | env    | `file` selects local storage under `state/` (dev only)   |
+| `SCW_S3_BUCKET`               | env    | bucket override (default `my-imagestore`, s3-utils)      |
+| `SCW_S3_REGION`               | env    | region override (default `nl-ams`, s3-utils)             |
 
 ```bash
 npm run deploy    # build + serverless deploy
@@ -84,7 +86,8 @@ npm run info      # function URL and triggers
 npm run logs      # invocation logs
 ```
 
-Budget: ~$0.25/run x 26 runs/yr = ~$6.50/yr plus the $0.50 escrow. When the wallet runs dry
+Budget: ~0.25/run x 26 runs/yr ~ 6.50 per year (EURe or USDC) plus the 0.50 escrow. When the
+wallet runs dry
 the first paid call fails with `402 cumulative_exceeds_balance` and the run logs a clear 500 —
 fund the wallet, don't touch the code.
 

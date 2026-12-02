@@ -7,6 +7,7 @@ on:
   pull_request:
     paths:
       - "ot_digest/**"
+      - "shared/chain-utils/**"
       - "shared/notes/**"
       - "shared/s3-utils/**"
       - ".github/workflows/test-ot-digest.yml"
@@ -15,6 +16,7 @@ on:
       - main
     paths:
       - "ot_digest/**"
+      - "shared/chain-utils/**"
       - "shared/notes/**"
       - "shared/s3-utils/**"
       - ".github/workflows/test-ot-digest.yml"
@@ -34,6 +36,7 @@ jobs:
           cache: "npm"
           cache-dependency-path: |
             ot_digest/package-lock.json
+            shared/chain-utils/package-lock.json
             shared/notes/package-lock.json
             shared/s3-utils/package-lock.json
 
@@ -43,6 +46,7 @@ jobs:
       - name: Build shared dependencies
         working-directory: ./shared
         run: |
+          (cd chain-utils && npm ci && npm run build)
           (cd notes && npm ci && npm run build)
           (cd s3-utils && npm ci && npm run build)
 

@@ -21,5 +21,5 @@ const prev = await loadStore(defaultStore);
 const { artifact, added } = await runDigest(prev, { privateKey, store: defaultStore });
 
 console.log(
-  `run ${artifact.runAt}: ${artifact.findings.length} findings (+${added} new), status ${artifact.status}${artifact.status === "incomplete" ? ` (${artifact.stoppedAt})` : ""}, spend $${artifact.spendUsd.toFixed(4)} (${artifact.paidCalls} paid calls)`,
+  `run ${artifact.runAt}: ${artifact.findings.length} findings (+${added} new), status ${artifact.status}${artifact.status === "incomplete" ? ` (${artifact.stoppedAt})` : ""}, spend ${artifact.spend.toFixed(4)} ${artifact.token} (${artifact.paidCalls} paid calls)`,
 );

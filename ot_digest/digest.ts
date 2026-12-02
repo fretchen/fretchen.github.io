@@ -81,7 +81,7 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts): Promise<Run
     throw new Error("runDigest needs a privateKey or an injected buyer");
   }
   const buyer = opts.buyer ?? (await createBuyer({ privateKey: opts.privateKey!, store }));
-  const ledger = new SpendLedger(buyer.storage);
+  const ledger = new SpendLedger(buyer.storage, buyer.token);
 
   // One paid chat hop, retried once on the twin's 40 s timeout: the bunny edge kills requests at
   // ~59 s, so the twin races the upstream completion at 40 s and answers this 500 with the lock
@@ -104,7 +104,7 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts): Promise<Run
         }
         if (res.status === 402 && text.includes("cumulative_exceeds_balance")) {
           throw new Error(
-            `llm seller 402 cumulative_exceeds_balance: the channel record claims escrow the chain does not have — fund the buyer wallet (>= $0.50 USDC on Base) or reset the channel records. ${text.slice(0, 120)}`,
+            `llm seller 402 cumulative_exceeds_balance: the channel record claims escrow the chain does not have — fund the buyer wallet (>= 0.50 EURe — or USDC — on Base) or reset the channel records. ${text.slice(0, 120)}`,
           );
         }
         throw new Error(`llm seller HTTP ${res.status}: ${text}`);
@@ -142,7 +142,7 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts): Promise<Run
     return (JSON.stringify(body) ?? "").slice(0, TOOL_RESULT_CHARS);
   };
 
-  console.log(`ot-digest run ${runAt} | buyer ${buyer.address}`);
+  console.log(`ot-digest run ${runAt} | buyer ${buyer.address} | ${buyer.token.symbol}`);
   const run = await runAgent({ chat, execPaid, spendCapped: () => ledger.spendCapped(), today: runAt.slice(0, 10) });
 
   const digest = run.digest;
@@ -168,7 +168,8 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts): Promise<Run
     windowDays: WINDOW_DAYS,
     status: run.status,
     stoppedAt: run.stoppedAt,
-    spendUsd: ledger.runSpendUsd(),
+    spend: ledger.runSpend(),
+    token: buyer.token.symbol,
     paidCalls: ledger.paidCalls,
     narrative: digest.narrative,
     findings,
@@ -203,7 +204,7 @@ export async function handle(
         stoppedAt: artifact.stoppedAt,
         findings: artifact.findings.length,
         added,
-        spendUsd: artifact.spendUsd,
+        spend: artifact.spend,
         paidCalls: artifact.paidCalls,
       }),
     );

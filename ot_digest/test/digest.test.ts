@@ -6,10 +6,21 @@
 import { describe, it, expect } from "vitest";
 import { runDigest } from "../digest.js";
 import { StoreChannelStorage, type Buyer } from "../buyer.js";
+import type { SettlementTokenInfo } from "@fretchen/chain-utils";
 import { channelKey, digestJsonKey, digestMdKey, loadStore, STORE_KEY, type OtStore } from "../store.js";
 import { MemoryStore } from "./memoryStore.js";
 
 const CHANNEL_ID = "0xabc123";
+/** USDC on Base — the fake buyer pays in the fallback token; its 6 decimals keep the charged
+ * figures in the tests readable. The EURe path (18 decimals) is covered in buyer.test.ts. */
+const USDC: SettlementTokenInfo = {
+  symbol: "USDC",
+  address: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+  name: "USD Coin",
+  version: "2",
+  decimals: 6,
+  transferMethod: "eip3009",
+};
 const now = new Date("2026-11-28T13:45:15.628Z");
 
 /** A buyer whose paid fetch is scripted per seller; charges $0.01 per call into the channel. */
@@ -18,7 +29,7 @@ function makeBuyer(
   llmResponses: unknown[],
   onLlm?: (body: Record<string, unknown>) => void,
 ): Buyer {
-  const storage = new StoreChannelStorage(store);
+  const storage = new StoreChannelStorage(store, USDC.address);
   let llmCall = 0;
   const fetchWithPayment = async (input: string, init?: RequestInit): Promise<Response> => {
     if (input.startsWith("https://llm-agent")) {
@@ -40,7 +51,7 @@ function makeBuyer(
       headers: { "Content-Type": "application/json" },
     });
   };
-  return { fetchWithPayment, address: "0xbuyer", storage };
+  return { fetchWithPayment, address: "0xbuyer", token: USDC, storage };
 }
 
 const completeMsg = {
@@ -63,7 +74,7 @@ const completeMsg = {
 
 describe("runDigest (fake buyer)", () => {
   it("writes store, JSON artifact and markdown for a complete one-hop run", async () => {
-    const store = new MemoryStore({ [channelKey(CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
+    const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
     let charged = 0n;
     const buyer = makeBuyer(store, [completeMsg], () => {
       charged += 10000n; // $0.01 per metered LLM hop
@@ -75,7 +86,8 @@ describe("runDigest (fake buyer)", () => {
     expect(artifact.status).toBe("complete");
     expect(artifact.stoppedAt).toBe("done");
     expect(artifact.paidCalls).toBe(1);
-    expect(artifact.spendUsd).toBeCloseTo(0.01, 6);
+    expect(artifact.spend).toBeCloseTo(0.01, 6);
+    expect(artifact.token).toBe("USDC");
     expect(added).toBe(1);
 
     const persisted = await loadStore(store);
@@ -103,7 +115,7 @@ describe("runDigest (fake buyer)", () => {
   });
 
   it("dedupes across runs and stamps firstSeen only once", async () => {
-    const store = new MemoryStore({ [channelKey(CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
+    const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
     const buyer = makeBuyer(store, [completeMsg, completeMsg]);
     const first = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now });
     const second = await runDigest(first.store, { buyer, store, now: new Date("2026-12-12T08:00:00Z") });
@@ -129,7 +141,7 @@ describe("runDigest (fake buyer)", () => {
         ],
       }),
     };
-    const store = new MemoryStore({ [channelKey(CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
+    const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
     const buyer = makeBuyer(store, [listingMsg]);
     const { artifact } = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now });
     expect(artifact.findings[0].urlIsListing).toBe(true);
@@ -149,7 +161,7 @@ describe("runDigest (fake buyer)", () => {
         },
       ],
     };
-    const store = new MemoryStore({ [channelKey(CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
+    const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
     const buyer = makeBuyer(store, [toolMsg, completeMsg]);
     const { artifact } = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now });
     expect(artifact.status).toBe("complete");
@@ -157,7 +169,7 @@ describe("runDigest (fake buyer)", () => {
   });
 
   it("retries a 40 s-bound 500 once, and turns the 402 cumulative error into a clear message", async () => {
-    const store = new MemoryStore({ [channelKey(CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
+    const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
     const bound500 = new Response(JSON.stringify({ error: "LLM completion exceeded the twin's 40 s bound" }), {
       status: 500,
     });
@@ -165,7 +177,7 @@ describe("runDigest (fake buyer)", () => {
     const { artifact } = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now });
     expect(artifact.status).toBe("complete"); // retry succeeded
 
-    const store2 = new MemoryStore({ [channelKey(CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
+    const store2 = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
     const err402 = new Response(JSON.stringify({ error: "invalid_batch_settlement_evm_cumulative_exceeds_balance" }), {
       status: 402,
     });
@@ -178,7 +190,7 @@ describe("runDigest (fake buyer)", () => {
   });
 
   it("throws on a wrongly-shaped final answer without writing artifacts", async () => {
-    const store = new MemoryStore({ [channelKey(CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
+    const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
     const wrongShape = { role: "assistant" as const, content: JSON.stringify({ prose: "not the contract" }) };
     const buyer = makeBuyer(store, [wrongShape]);
     await expect(runDigest({ updatedAt: "", findings: [] }, { buyer, store, now })).rejects.toThrow(/wrong shape/);

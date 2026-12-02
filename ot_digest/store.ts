@@ -47,7 +47,10 @@ export interface DigestArtifact {
   windowDays: number;
   status: RunStatus;
   stoppedAt: StopReason;
-  spendUsd: number;
+  /** This run's charges in whole units of `token` (escrow deposit excluded). */
+  spend: number;
+  /** The token the run paid in, e.g. "EURe" or "USDC". */
+  token: string;
   paidCalls: number;
   narrative: string;
   findings: DigestFinding[];
@@ -70,14 +73,17 @@ export interface KeyValueStore {
 }
 
 export const STORE_KEY = "ot/findings.json";
-/** Channel context is client state, not a digest artifact — private, under its own prefix. */
+/** Channel context is client state, not a digest artifact — private, under its own prefix.
+ *  Namespaced by the token address: EURe (18 decimals) and USDC (6) must never share a
+ *  ledger, and a channel's identity derives from the token — so records cannot mix. */
 export const CHANNEL_PREFIX = "ot-internal/channels/";
 
 /** Colons are legal in S3 keys but awkward in URLs — sanitize the run timestamp. */
 export const runStamp = (runAt: string): string => runAt.replaceAll(":", "-");
 export const digestJsonKey = (runAt: string): string => `ot/digests/${runStamp(runAt)}.json`;
 export const digestMdKey = (runAt: string): string => `ot/digests/${runStamp(runAt)}.md`;
-export const channelKey = (channelId: string): string => `${CHANNEL_PREFIX}${channelId.toLowerCase()}.json`;
+export const channelKey = (tokenAddress: string, channelId: string): string =>
+  `${CHANNEL_PREFIX}${tokenAddress.toLowerCase()}/${channelId.toLowerCase()}.json`;
 
 /** Changes bi-weekly: short browser/edge cache is enough. */
 export const STORE_PUT_OPTS: PutOpts = {

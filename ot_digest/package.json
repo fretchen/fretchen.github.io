@@ -32,6 +32,7 @@
   "author": "",
   "license": "MIT",
   "dependencies": {
+    "@fretchen/chain-utils": "file:../shared/chain-utils",
     "@fretchen/notes": "file:../shared/notes",
     "@fretchen/s3-utils": "file:../shared/s3-utils",
     "@x402/evm": "^2.31.0",

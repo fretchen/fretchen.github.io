@@ -1,19 +1,27 @@
 /**
- * The digest's x402 buyer: one batch-settlement channel on Base mainnet (USDC), paying the
- * repo's own sellers (llm-agent.fretchen.eu, web-agent.fretchen.eu). This is the repo's first
- * *backend* buyer — same SDK pattern as website/utils/x402PaidFetch.ts, but server-side:
+ * The digest's x402 buyer: one batch-settlement channel on Base mainnet, paying the repo's
+ * own sellers (llm-agent.fretchen.eu, web-agent.fretchen.eu) in **EURe, with USDC as
+ * fallback** — the same preference the sellers' Base price list has. The token is chosen
+ * once per run from the wallet's balances (>= the deposit floor in that token): EURe if
+ * funded, otherwise USDC, otherwise the run fails with a funding hint before spending
+ * anything. This is the repo's first *backend* buyer — same SDK pattern as
+ * website/utils/x402PaidFetch.ts, but server-side:
  *
  * - The channel context lives in the same S3 bucket as the digest artifacts, under the private
- *   `ot-internal/channels/` prefix (store.ts), so an open channel survives deploys — without it,
- *   every run would open a fresh channel and escrow a fresh $0.50 deposit.
+ *   `ot-internal/channels/<token>/` prefix (store.ts), so an open channel survives deploys —
+ *   without it, every run would open a fresh channel and escrow a fresh deposit. The prefix is
+ *   namespaced by token because a channel's identity derives from the token: EURe (18
+ *   decimals) and USDC (6) must never share a ledger.
  * - No delegate voucher signer: the backend signs vouchers with the buyer wallet itself. One
  *   fewer secret than the website, which needs one only to keep deposits behind the wallet UI.
- * - USDC only, no spend-controls overrides: the SDK's default asset registry covers USDC on
- *   Base mainnet, so the sellers' Base preference (EURe first) is skipped.
+ * - Token facts (address, decimals, EIP-712 domain) come from `@fretchen/chain-utils` — the
+ *   one registry the facilitator, the sellers and the website's buyer side all read. EURe has
+ *   no EIP-3009, so it is paid through Permit2; that is the SDK's job, triggered by the 402's
+ *   `permit2Authorization`.
  *
- * Cost accounting: the channel record's `chargedCumulativeAmount` is the LIFETIME charge on the
- * channel, and the channel persists across runs — so the per-run spend cap is enforced against
- * a baseline snapshotted when the run starts (SpendLedger below).
+ * Cost accounting: the channel record's `chargedCumulativeAmount` is the LIFETIME charge on
+ * the channel, and the channel persists across runs — so the per-run spend cap is enforced
+ * against a baseline snapshotted when the run starts (SpendLedger below).
  */
 import { x402Client, wrapFetchWithPayment } from "@x402/fetch";
 import { toClientEvmSigner } from "@x402/evm";
@@ -26,37 +34,67 @@ import {
 import { createPublicClient, http } from "viem";
 import { base } from "viem/chains";
 import { privateKeyToAccount } from "viem/accounts";
+import { getSettlementTokens, type SettlementTokenInfo } from "@fretchen/chain-utils";
 import { channelKey, CHANNEL_PREFIX, PRIVATE_PUT_OPTS, type KeyValueStore } from "./store.js";
 
 /** A `fetch` that retries 402s with a signed payment (deposit or voucher). */
 export type PaidFetch = (input: string, init?: RequestInit) => Promise<Response>;
 
 export const NETWORK = "eip155:8453"; // Base mainnet
-export const USDC_DECIMALS = 6;
-/** Deposit floor: $0.50 of ESCROW (refundable via withdraw), not spend. */
-export const MINIMUM_DEPOSIT_ATOMIC = 500_000n;
-/** HARD SPEND STOP per run: actual charges (not the escrow deposit) may not exceed this. */
-export const SPEND_CAP_USD = 0.25;
+/** Deposit floor, in whole units of the PAID token: ESCROW (refundable via withdraw), not spend. */
+export const DEPOSIT_FLOOR = 0.5;
+/** HARD SPEND STOP per run, in whole units of the PAID token: charges may not exceed this. */
+export const SPEND_CAP = 0.25;
 
-function depositStrategy(context: BatchSettlementDepositStrategyContext): string {
-  const required = BigInt(context.minimumDepositAmount);
-  return (required > MINIMUM_DEPOSIT_ATOMIC ? required : MINIMUM_DEPOSIT_ATOMIC).toString();
+/** Whole units -> atomic, per the token's own decimals (6 for USDC, 18 for EURe). Never assume 6. */
+const unitsToAtomic = (units: number, decimals: number): bigint =>
+  BigInt(Math.round(units * 100)) * 10n ** BigInt(decimals - 2);
+
+/**
+ * Picks the run's payment token: the first of the preference order the wallet can fund
+ * (>= the deposit floor), else a clear failure naming both options. Pure, so the
+ * preference is testable without an RPC.
+ */
+export function selectBuyerToken(tokens: SettlementTokenInfo[], balances: Record<string, bigint>): SettlementTokenInfo {
+  const preference = ["EURe", "USDC"];
+  const ordered = [...tokens].sort((a, b) => preference.indexOf(a.symbol) - preference.indexOf(b.symbol));
+  for (const token of ordered) {
+    if ((balances[token.address.toLowerCase()] ?? 0n) >= unitsToAtomic(DEPOSIT_FLOOR, token.decimals)) {
+      return token;
+    }
+  }
+  throw new Error(
+    `the buyer wallet is not funded on Base: it needs >= ${DEPOSIT_FLOOR} EURe (preferred) or USDC for the channel escrow`,
+  );
+}
+
+function depositStrategyFor(token: SettlementTokenInfo): (context: BatchSettlementDepositStrategyContext) => string {
+  const floor = unitsToAtomic(DEPOSIT_FLOOR, token.decimals);
+  return (context) => {
+    const required = BigInt(context.minimumDepositAmount);
+    return (required > floor ? required : floor).toString();
+  };
 }
 
 /**
  * `ClientChannelStorage` backed by the digest's KeyValueStore (S3 in production, state/ in dev
- * runs). Mirrors website's WebStorageClientChannelStorage: channel context is all strings, so
- * plain JSON round-trips cleanly. Also keeps an in-memory copy, so the spend ledger can read
- * the current `chargedCumulativeAmount` without a GET per paid call.
+ * runs), namespaced by the run's token. Mirrors website's WebStorageClientChannelStorage:
+ * channel context is all strings, so plain JSON round-trips cleanly. Also keeps an in-memory
+ * copy, so the spend ledger can read the current `chargedCumulativeAmount` without a GET per
+ * paid call.
  */
 export class StoreChannelStorage implements ClientChannelStorage {
   private readonly contexts = new Map<string, BatchSettlementClientContext>();
 
-  constructor(private readonly store: KeyValueStore) {}
+  constructor(
+    private readonly store: KeyValueStore,
+    private readonly tokenAddress: string,
+  ) {}
 
-  /** Loads every persisted channel context — call once before the first paid call. */
+  /** Loads this token's persisted channel contexts — call once before the first paid call. */
   async hydrate(): Promise<void> {
-    for (const key of await this.store.list(CHANNEL_PREFIX)) {
+    const prefix = `${CHANNEL_PREFIX}${this.tokenAddress.toLowerCase()}/`;
+    for (const key of await this.store.list(prefix)) {
       const raw = await this.store.get(key);
       if (!raw) {
         continue;
@@ -76,16 +114,16 @@ export class StoreChannelStorage implements ClientChannelStorage {
   async set(key: string, context: BatchSettlementClientContext): Promise<void> {
     const id = key.toLowerCase();
     this.contexts.set(id, context);
-    await this.store.put(channelKey(id), JSON.stringify(context), PRIVATE_PUT_OPTS);
+    await this.store.put(channelKey(this.tokenAddress, id), JSON.stringify(context), PRIVATE_PUT_OPTS);
   }
 
   async delete(key: string): Promise<void> {
     const id = key.toLowerCase();
     this.contexts.delete(id);
-    await this.store.delete(channelKey(id));
+    await this.store.delete(channelKey(this.tokenAddress, id));
   }
 
-  /** Lifetime charge across all channels, USDC atomic — the ledger's source of truth. */
+  /** Lifetime charge across this token's channels, in its atomic units — the ledger's source of truth. */
   chargedTotalAtomic(): bigint {
     let total = 0n;
     for (const ctx of this.contexts.values()) {
@@ -100,6 +138,8 @@ export interface Buyer {
   fetchWithPayment: PaidFetch;
   /** The buyer wallet's address — logged at run start so the paying wallet is identifiable. */
   address: string;
+  /** The token this run pays in (EURe preferred, USDC fallback). */
+  token: SettlementTokenInfo;
   storage: StoreChannelStorage;
 }
 
@@ -110,12 +150,39 @@ export interface BuyerOpts {
   rpcUrl?: string;
 }
 
+/** Prefers the chosen token among the 402's offers, structurally typed like the website's
+ *  `preferCurrency` — `PaymentRequirements` is @x402/core's, only a transitive dependency here. */
+function preferAsset(token: SettlementTokenInfo) {
+  return <T extends { network: string; asset: string }>(_version: number, accepts: T[]): T =>
+    accepts.find((entry) => entry.asset.toLowerCase() === token.address.toLowerCase()) ?? accepts[0];
+}
+
 export async function createBuyer(opts: BuyerOpts): Promise<Buyer> {
   const account = privateKeyToAccount(`0x${opts.privateKey.replace(/^0x/, "")}`);
   const rpcUrl = opts.rpcUrl ?? "https://base-rpc.publicnode.com";
   // No type annotation: `base` carries formatters, and viem's `PublicClient` default generic
   // is `Chain` — an annotation makes the two nominally-unrelated `Chain` types collide.
   const publicClient = createPublicClient({ chain: base, transport: http(rpcUrl) });
+
+  const tokens = getSettlementTokens(NETWORK);
+  const balances: Record<string, bigint> = {};
+  for (const token of tokens) {
+    balances[token.address.toLowerCase()] = (await publicClient.readContract({
+      address: token.address,
+      abi: [
+        {
+          inputs: [{ name: "account", type: "address" }],
+          name: "balanceOf",
+          outputs: [{ name: "", type: "uint256" }],
+          stateMutability: "view",
+          type: "function",
+        },
+      ],
+      functionName: "balanceOf",
+      args: [account.address],
+    }));
+  }
+  const token = selectBuyerToken(tokens, balances);
 
   // toClientEvmSigner composes a full client signer (readContract included — batch-settlement's
   // corrective-402 recovery needs it); see website/utils/x402PaidFetch.ts for the reasoning.
@@ -125,47 +192,69 @@ export async function createBuyer(opts: BuyerOpts): Promise<Buyer> {
     publicClient,
   );
 
-  const storage = new StoreChannelStorage(opts.store);
+  const storage = new StoreChannelStorage(opts.store, token.address);
   await storage.hydrate();
 
-  const scheme = new BatchSettlementEvmScheme(signer, { storage, depositStrategy });
-  const client = new x402Client();
+  const scheme = new BatchSettlementEvmScheme(signer, {
+    storage,
+    depositStrategy: depositStrategyFor(token),
+  });
+  const client = new x402Client(preferAsset(token));
+  // Allowlist every settlement token on Base, one whole token per payment in its own decimals
+  // — same pattern as website's x402SpendControls. EURe is not one of the SDK's default assets,
+  // so without this the offer is vetoed.
+  client.setSpendControls({
+    allowedAssets: tokens.map((t) => ({
+      network: NETWORK,
+      asset: t.address,
+      maxAmountPerPayment: String(10n ** BigInt(t.decimals)),
+    })),
+  });
   client.register(NETWORK, scheme);
-  return { fetchWithPayment: wrapFetchWithPayment(fetch, client), address: account.address, storage };
+  return {
+    fetchWithPayment: wrapFetchWithPayment(fetch, client),
+    address: account.address,
+    token,
+    storage,
+  };
 }
 
 /**
- * Per-run spend accounting against the channel's lifetime cumulative. The cap is a wrap-up
- * signal, not an error: the loop treats `spendCapped()` as "answer now from your notes"
- * (the assistant's Stop & answer pattern), and a single metered wrap-up call may overshoot
- * by its own price — bounded, deliberate.
+ * Per-run spend accounting against the channel's lifetime cumulative, in the run's token.
+ * The cap is a wrap-up signal, not an error: the loop treats `spendCapped()` as "answer now
+ * from your notes" (the assistant's Stop & answer pattern), and a single metered wrap-up
+ * call may overshoot by its own price — bounded, deliberate.
  */
 export class SpendLedger {
   private readonly baseline: bigint;
   private last: bigint;
   paidCalls = 0;
 
-  constructor(private readonly storage: StoreChannelStorage) {
+  constructor(
+    private readonly storage: StoreChannelStorage,
+    private readonly token: SettlementTokenInfo,
+  ) {
     this.baseline = storage.chargedTotalAtomic();
     this.last = this.baseline;
   }
 
-  runSpendUsd(): number {
-    return Number(this.storage.chargedTotalAtomic() - this.baseline) / 10 ** USDC_DECIMALS;
+  /** This run's charges in whole units of the token (escrow deposit excluded). */
+  runSpend(): number {
+    return Number(this.storage.chargedTotalAtomic() - this.baseline) / 10 ** this.token.decimals;
   }
 
   spendCapped(): boolean {
-    return this.runSpendUsd() >= SPEND_CAP_USD;
+    return this.runSpend() >= SPEND_CAP;
   }
 
   /** Records one paid call's charge and logs the run's one-line cost line. */
   record(kind: string): void {
     const cum = this.storage.chargedTotalAtomic();
-    const deltaUsd = Number(cum - this.last) / 10 ** USDC_DECIMALS;
+    const delta = Number(cum - this.last) / 10 ** this.token.decimals;
     this.last = cum;
     this.paidCalls++;
     console.log(
-      `[${this.paidCalls}] ${kind}  +$${deltaUsd.toFixed(4)}  (run $${this.runSpendUsd().toFixed(4)} / $${SPEND_CAP_USD})`,
+      `[${this.paidCalls}] ${kind}  +${delta.toFixed(4)} ${this.token.symbol}  (run ${this.runSpend().toFixed(4)} / ${SPEND_CAP} ${this.token.symbol})`,
     );
   }
 }

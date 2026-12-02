@@ -30,7 +30,7 @@ describe("key helpers", () => {
   });
 
   it("lowercases channel ids into the private prefix", () => {
-    expect(channelKey("0xABCdef")).toBe("ot-internal/channels/0xabcdef.json");
+    expect(channelKey("0xTokenC0de", "0xABCdef")).toBe("ot-internal/channels/0xtokenc0de/0xabcdef.json");
   });
 });
 

@@ -1,0 +1,20 @@
+---
+title: "A wallet for my AI agent"
+publishing_date: "2026-12-01"
+category: "blockchain"
+secondaryCategory: "ai"
+description: "A five-line note on the key my paying agents get: a fresh EOA funded with the blast radius I accept, with the spend cap in the code."
+---
+
+Every agent that pays for its own resources needs a private key, and every time I build one I re-decide how much to do it.
+ The answer is always the same, so here is the note.
+
+
+1. **Generate a fresh EOA.** One line with viem, no seed phrase. It is a hot wallet from birth.
+
+   ```bash
+   node -e "const { generatePrivateKey, privateKeyToAccount } = require('viem/accounts'); const pk = generatePrivateKey(); console.log('WALLET_PRIVATE_KEY=' + pk); console.log('address: ' + privateKeyToAccount(pk).address)"
+   ```
+
+2. **Fund it with the blast radius you accept.** A few EURe on Base is often enough.
+3. **Store it where the agent runs.** A serverless secret in production, a gitignored `.env` for local runs, nowhere else.

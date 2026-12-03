@@ -281,16 +281,24 @@ export class SpendLedger {
     // `last` tracks the context on EVERY record, header or fallback, so a fallback delta
     // never spans calls the header already counted.
     const cum = this.storage.chargedTotalAtomic();
+    // The seller's own report of what it settled — the primary source. Unusable header
+    // (absent, malformed, non-numeric amount) degrades to the delta, never crashes: this
+    // runs AFTER the call was paid for, and a format quirk must not lose the run.
+    let amount: bigint | undefined;
     const header = res.headers.get("x-payment-response");
-    let amount: bigint;
-    let basis: "settlement" | "fallback";
-    const settled = header ? (JSON.parse(header) as { amount?: string }) : undefined;
-    if (settled !== undefined && settled.amount !== undefined && settled.amount !== "") {
-      amount = BigInt(settled.amount);
-      basis = "settlement";
-    } else {
+    if (header) {
+      try {
+        const settled = JSON.parse(header) as { amount?: string };
+        if (settled.amount !== undefined && settled.amount !== "") {
+          amount = BigInt(settled.amount);
+        }
+      } catch (err) {
+        console.warn(`X-Payment-Response not usable (${(err as Error).message}) — falling back to the context delta`);
+      }
+    }
+    const basis = amount !== undefined ? "settlement" : "fallback";
+    if (amount === undefined) {
       amount = cum > this.last ? cum - this.last : 0n;
-      basis = "fallback";
     }
     this.last = cum;
     this.spentAtomic += amount;

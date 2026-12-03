@@ -57,7 +57,11 @@ describe("OT digest page", () => {
   });
 
   it("shows the fleet note only for a conceivable coordinated scenario", () => {
-    mockUseOtFindings.mockReturnValue({ data: store([finding({ fleetScenario: true })]), isPending: false, error: null });
+    mockUseOtFindings.mockReturnValue({
+      data: store([finding({ fleetScenario: true })]),
+      isPending: false,
+      error: null,
+    });
     render(<Page />);
     expect(screen.getByText(/coordinated fleet scenario conceivable/)).toBeInTheDocument();
   });
@@ -74,6 +78,19 @@ describe("OT digest page", () => {
     expect(screen.getByText(/Citation is an index page, not the exact entry/)).toBeInTheDocument();
   });
 
+  it("never renders a non-http citation as a link (stored-XSS guard)", () => {
+    mockUseOtFindings.mockReturnValue({
+      data: store([finding({ url: "javascript:alert(1)" })]),
+      isPending: false,
+      error: null,
+    });
+    render(<Page />);
+
+    expect(screen.queryByRole("link", { name: "Sungrow iSolarCloud admin bypass" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Sungrow iSolarCloud admin bypass")).toBeInTheDocument();
+    expect(screen.getByText(/Citation is not a web link/)).toBeInTheDocument();
+  });
+
   it("renders the empty state when the catalog holds nothing", () => {
     mockUseOtFindings.mockReturnValue({ data: store([]), isPending: false, error: null });
     render(<Page />);
@@ -83,7 +100,11 @@ describe("OT digest page", () => {
   });
 
   it("shows the error banner on a failed store request", () => {
-    mockUseOtFindings.mockReturnValue({ data: undefined, isPending: false, error: new Error("Digest store request failed (403)") });
+    mockUseOtFindings.mockReturnValue({
+      data: undefined,
+      isPending: false,
+      error: new Error("Digest store request failed (403)"),
+    });
     render(<Page />);
 
     expect(screen.getByText(/Digest store request failed \(403\)/)).toBeInTheDocument();

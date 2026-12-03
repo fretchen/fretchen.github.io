@@ -137,6 +137,28 @@ describe("SpendLedger in an 18-decimal token", () => {
     expect(ledger.runSpend()).toBeCloseTo(0.01, 10);
   });
 
+  it("degrades to the delta on a malformed settlement header instead of crashing", async () => {
+    const token = eure();
+    const store = new MemoryStore();
+    const storage = new StoreChannelStorage(store, token.address);
+    await storage.set("0xchannel", { chargedCumulativeAmount: "0" } as never);
+    const ledger = new SpendLedger(storage, token);
+
+    // a paid call must not be lost to a format quirk: garbage header → delta basis
+    await storage.set("0xchannel", { chargedCumulativeAmount: String(10n ** 16n) } as never);
+    const garbage = new Response("{}", { headers: { "X-Payment-Response": "{not json" } });
+    expect(() => ledger.record("llm hop", garbage)).not.toThrow();
+    expect(ledger.runSpend()).toBeCloseTo(0.01, 10);
+
+    // same for a header whose amount is not a numeric string
+    await storage.set("0xchannel", { chargedCumulativeAmount: String(2n * 10n ** 16n) } as never);
+    const nonNumeric = new Response("{}", {
+      headers: { "X-Payment-Response": JSON.stringify({ amount: "fifty cents" }) },
+    });
+    expect(() => ledger.record("search_web", nonNumeric)).not.toThrow();
+    expect(ledger.runSpend()).toBeCloseTo(0.02, 10);
+  });
+
   it("does not double-count a header-counted call in a later fallback delta", async () => {
     const token = eure();
     const store = new MemoryStore();

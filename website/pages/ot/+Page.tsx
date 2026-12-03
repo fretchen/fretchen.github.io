@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from "react";
+import React from "react";
 import { css } from "../../styled-system/css";
 import { titleBar } from "../../layouts/shared";
 import { Link } from "../../components/Link";
+import { useIsMounted } from "../../hooks/useIsMounted";
 import { useOtFindings } from "../../hooks/useOtFindings";
 import type { OtFinding, OtWeakness } from "../../utils/otApi";
 
@@ -71,20 +72,29 @@ const WEAKNESS_LABELS: Record<OtWeakness, string> = {
   unknown: "Unknown",
 };
 
+/** Only web links render as anchors — a finding url is model output shaped by fetched web
+ *  content (prompt injection), and a `javascript:`-style href would be stored XSS. */
+const isHttpUrl = (url: string): boolean => /^https?:\/\//.test(url);
+
 function Finding({ finding }: { finding: OtFinding }) {
+  const linkable = !finding.urlIsListing && isHttpUrl(finding.url);
   return (
     <article className={item}>
-      {finding.urlIsListing ? (
-        // The digest's listing-URL gate: the citation is an index page, so there is no
-        // exact entry to link to — the title stays plain and the caveat names it.
-        <>
-          <div className={itemTitle}>{finding.title}</div>
-          <div className={caveat}>Citation is an index page, not the exact entry.</div>
-        </>
-      ) : (
+      {linkable ? (
         <a className={itemTitle} href={finding.url}>
           {finding.title}
         </a>
+      ) : (
+        <>
+          <div className={itemTitle}>{finding.title}</div>
+          <div className={caveat}>
+            {finding.urlIsListing
+              ? // The digest's listing-URL gate: the citation is an index page, so there
+                // is no exact entry to link to.
+                "Citation is an index page, not the exact entry."
+              : "Citation is not a web link and is shown unlinked."}
+          </div>
+        </>
       )}
       <div className={meta}>
         <span className={chip}>{finding.date}</span>
@@ -101,8 +111,7 @@ export default function Page() {
   // The page is prerendered statically; the store is fetched in the browser only.
   // The mounted guard keeps the prerendered HTML and the first client render
   // identical instead of flashing the fetched state (analytics-page pattern).
-  const [hasMounted, setHasMounted] = useState(false);
-  useEffect(() => setHasMounted(true), []);
+  const hasMounted = useIsMounted();
   const { data: store, isPending, error } = useOtFindings();
 
   const findings = store?.findings ?? [];
@@ -112,8 +121,8 @@ export default function Page() {
       <h1 className={titleBar.title}>OT Security Digest</h1>
       <div className={headline}>PV-inverter security findings</div>
       <p className={subline}>
-        A bi-weekly digest of new CVEs, advisories and lab reports around solar inverters, storage and
-        monitoring clouds — researched and written by an autonomous agent that{" "}
+        A bi-weekly digest of new CVEs, advisories and lab reports around solar inverters, storage and monitoring clouds
+        — researched and written by an autonomous agent that{" "}
         <Link href="/blog/40/">pays for its own LLM and web-search calls</Link>.
       </p>
 
@@ -121,7 +130,11 @@ export default function Page() {
         <p className={infoBox}>Loading...</p>
       ) : (
         <>
-          {error && <div className={errorBanner}>{error instanceof Error ? error.message : "Failed to load the digest store"}</div>}
+          {error && (
+            <div className={errorBanner}>
+              {error instanceof Error ? error.message : "Failed to load the digest store"}
+            </div>
+          )}
 
           {isPending ? (
             <p className={infoBox}>Loading digest...</p>

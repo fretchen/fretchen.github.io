@@ -20,7 +20,7 @@ import {
   getPageTool,
 } from "../tools/page";
 import { TOOL_REGISTRY } from "../components/AssistantChat";
-import { noteFindingsTool } from "../tools/notes";
+import { noteFindingsTool } from "@fretchen/notes";
 
 afterEach(() => {
   vi.unstubAllGlobals();

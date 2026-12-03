@@ -6,12 +6,14 @@ on:
     paths:
       - "website/**"
       - "eth/**"
+      - "shared/notes/**"
       - ".github/workflows/ci.yml"
   pull_request:
     branches: ["main"]
     paths:
       - "website/**"
       - "eth/**"
+      - "shared/notes/**"
       - ".github/workflows/ci.yml"
 
 permissions:
@@ -34,6 +36,14 @@ jobs:
       - name: Build chain-utils
         run: |
           cd shared/chain-utils
+          npm ci
+          npm run build
+
+      # Build shared notes the same way — the website imports @fretchen/notes (file: dep,
+      # types resolve to dist/), which is gitignored and therefore absent on a fresh checkout.
+      - name: Build notes
+        run: |
+          cd shared/notes
           npm ci
           npm run build
 

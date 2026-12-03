@@ -1,0 +1,48 @@
+service: ot-digest-service
+
+# Read environment variables from a .env file
+useDotenv: true
+
+configValidationMode: off
+provider:
+  name: scaleway
+  runtime: node22
+  secret:
+    SCW_SECRET_KEY: ${env:SCW_SECRET_KEY}
+    SCW_ACCESS_KEY: ${env:SCW_ACCESS_KEY}
+    # The buyer wallet that pays the llm/web sellers (x402 batch-settlement on Base, EURe
+    # preferred / USDC fallback). A dedicated wallet funded with >= 0.50 of either (escrow)
+    # — never the agent wallet.
+    OT_DIGEST_BUYER_PRIVATE_KEY: ${env:OT_DIGEST_BUYER_PRIVATE_KEY}
+
+plugins:
+  - serverless-scaleway-functions
+
+package:
+  patterns:
+    # Exclude everything by default, then re-include only what the deployed
+    # function needs. Without the leading "!**" the Scaleway plugin zips the
+    # whole service directory — same bug, same fix, as analytics/serverless.yml.
+    - "!**"
+    - "dist/**"
+    - "!dist/**/*.map"
+
+functions:
+  # Cron-only: no HTTP endpoint, so no CORS headers (same as analytics' rollup).
+  # The repo's first backend x402 buyer: runs the digest agent against
+  # llm-agent/web-agent.fretchen.eu and writes ot/findings.json plus
+  # ot/digests/<runAt>.{json,md} as public-read objects.
+  otdigest:
+    handler: dist/digest.handle
+    description: "Bi-weekly agentic OT security digest: x402 buyer (llm + web sellers) -> S3 (ot/findings.json + ot/digests/)"
+    events:
+      - schedule:
+          # Two literal events instead of "0 8 1,15 * *": Scaleway's cron
+          # validator (serverless-scaleway-functions/shared/validate.js)
+          # rejects the standard */N step syntax — same constraint documented
+          # in scw_js/serverless.yml. 1st of the month, 08:00 UTC
+          # (09:00/10:00 Europe/Berlin depending on DST).
+          rate: "0 8 1 * *"
+      - schedule:
+          # 15th of the month, 08:00 UTC.
+          rate: "0 8 15 * *"

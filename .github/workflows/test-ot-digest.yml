@@ -1,0 +1,67 @@
+name: Test OT Digest
+
+permissions:
+  contents: read
+
+on:
+  pull_request:
+    paths:
+      - "ot_digest/**"
+      - "shared/chain-utils/**"
+      - "shared/notes/**"
+      - "shared/s3-utils/**"
+      - ".github/workflows/test-ot-digest.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "ot_digest/**"
+      - "shared/chain-utils/**"
+      - "shared/notes/**"
+      - "shared/s3-utils/**"
+      - ".github/workflows/test-ot-digest.yml"
+
+jobs:
+  test-ot-digest:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          cache: "npm"
+          cache-dependency-path: |
+            ot_digest/package-lock.json
+            shared/chain-utils/package-lock.json
+            shared/notes/package-lock.json
+            shared/s3-utils/package-lock.json
+
+      # The shared packages must exist with a built dist/ before ot_digest's
+      # npm ci — the file: dependency snapshots them into node_modules at
+      # install time, so building after would leave node_modules without dist.
+      - name: Build shared dependencies
+        working-directory: ./shared
+        run: |
+          (cd chain-utils && npm ci && npm run build)
+          (cd notes && npm ci && npm run build)
+          (cd s3-utils && npm ci && npm run build)
+
+      - name: Install dependencies
+        working-directory: ./ot_digest
+        run: npm ci
+
+      # npm run check = lint + format:check + typecheck + test:coverage. The
+      # coverage run includes test/bundle.test.ts, which rebuilds dist/ with
+      # the real tsdown.config.ts and loads the handler in a child process
+      # without node_modules — the failure mode that shipped a broken
+      # function to production once in analytics/.
+      - name: Run quality checks (lint + format + test with coverage)
+        working-directory: ./ot_digest
+        run: npm run check
+        env:
+          NODE_ENV: test
+          CI: true

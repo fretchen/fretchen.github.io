@@ -36,6 +36,13 @@ await putS3Object("images/pic.jpg", buffer, {
 getS3BaseUrl(); // "https://<bucket>.s3.<region>.scw.cloud/" — the canonical public base URL
 ```
 
+**ACL policy: private is the default.** Omit `acl` and the object stays owner-only (no
+`x-amz-acl` header is sent, the bucket default applies). `public-read` is the only explicit
+value — making an object public is a visible opt-in at the call site, never this library's
+choice. Every consumer in this monorepo follows it: private state (growth, comments, the
+x402 channel contexts, analytics counts) is written without `acl`; only the genuinely
+public artifacts (NFT images, the `ot/` digest objects) opt into `public-read`.
+
 ## Configuration
 
 | Variable         | Default         | Purpose                                |

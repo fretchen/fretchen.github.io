@@ -1,0 +1,227 @@
+/**
+ * Integration test of runDigest with a fake buyer: the sellers are stubbed at the paid fetch,
+ * the channel context lives in the MemoryStore — no network, no money. Verifies the wiring the
+ * unit tests cannot see: the chat retry, the spend ledger, the merge, and the three artifacts.
+ */
+import { describe, it, expect } from "vitest";
+import { runDigest } from "../digest.js";
+import { StoreChannelStorage, type Buyer } from "../buyer.js";
+import type { SettlementTokenInfo } from "@fretchen/chain-utils";
+import { channelKey, digestJsonKey, digestMdKey, loadStore, STORE_KEY, type OtStore } from "../store.js";
+import { MemoryStore } from "./memoryStore.js";
+
+const CHANNEL_ID = "0xabc123";
+/** USDC on Base — the fake buyer pays in the fallback token; its 6 decimals keep the charged
+ * figures in the tests readable. The EURe path (18 decimals) is covered in buyer.test.ts. */
+const USDC: SettlementTokenInfo = {
+  symbol: "USDC",
+  address: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+  name: "USD Coin",
+  version: "2",
+  decimals: 6,
+  transferMethod: "eip3009",
+};
+const now = new Date("2026-11-28T13:45:15.628Z");
+
+/** A buyer whose paid fetch is scripted per seller; charges $0.01 per call into the channel. */
+function makeBuyer(
+  store: MemoryStore,
+  llmResponses: unknown[],
+  onLlm?: (body: Record<string, unknown>) => void,
+): Buyer {
+  const storage = new StoreChannelStorage(store, USDC.address);
+  let llmCall = 0;
+  const fetchWithPayment = async (input: string, init?: RequestInit): Promise<Response> => {
+    if (input.startsWith("https://llm-agent")) {
+      onLlm?.(JSON.parse(init!.body as string) as Record<string, unknown>);
+      const next = llmResponses[llmCall++];
+      if (next instanceof Response) {
+        return next;
+      }
+      if (next instanceof Error) {
+        throw next;
+      }
+      return new Response(JSON.stringify({ choices: [{ message: next }] }), {
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    // web seller: a search/fetch result, $0.01
+    await storage.set(CHANNEL_ID, { chargedCumulativeAmount: "10000" } as never);
+    return new Response(JSON.stringify({ status: "ok", results: [{ title: "page", url: "https://example.org" }] }), {
+      headers: { "Content-Type": "application/json" },
+    });
+  };
+  return { fetchWithPayment, address: "0xbuyer", token: USDC, storage };
+}
+
+const completeMsg = {
+  role: "assistant" as const,
+  content: JSON.stringify({
+    narrative: "One new advisory.",
+    findings: [
+      {
+        title: "Sungrow iSolarCloud admin bypass",
+        source: "NVD",
+        url: "https://nvd.nist.gov/vuln/detail/CVE-2026-107194",
+        date: "2026-11-20",
+        weakness: "identity",
+        fleetScenario: "unclear",
+        summary: "Admin bypass in the cloud platform.",
+      },
+    ],
+  }),
+};
+
+describe("runDigest (fake buyer)", () => {
+  it("writes store, JSON artifact and markdown for a complete one-hop run", async () => {
+    const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
+    let charged = 0n;
+    const buyer = makeBuyer(store, [completeMsg], () => {
+      charged += 10000n; // $0.01 per metered LLM hop
+      void buyer.storage.set(CHANNEL_ID, { chargedCumulativeAmount: charged.toString() } as never);
+    });
+    const prev: OtStore = { updatedAt: "", findings: [] };
+    const { artifact, added } = await runDigest(prev, { buyer, store, now });
+
+    expect(artifact.status).toBe("complete");
+    expect(artifact.stoppedAt).toBe("done");
+    expect(artifact.paidCalls).toBe(1);
+    expect(artifact.spend).toBeCloseTo(0.01, 6);
+    expect(artifact.token).toBe("USDC");
+    expect(added).toBe(1);
+
+    const persisted = await loadStore(store);
+    expect(persisted.findings).toHaveLength(1);
+    expect(persisted.findings[0].firstSeen).toBe(now.toISOString());
+    expect(persisted.updatedAt).toBe(now.toISOString());
+
+    const digestJson = JSON.parse(store.objects.get(digestJsonKey(now.toISOString()))!);
+    expect(digestJson.findings[0].weakness).toBe("identity");
+
+    const md = store.objects.get(digestMdKey(now.toISOString()))!;
+    expect(md).toContain("# PV Inverter Security Digest 2026-11-28");
+    expect(md).toContain("CVE-2026-107194");
+
+    // ACL policy: the ot/ artifacts opt into public-read; the channel context stays private
+    // by omission (no acl header at all)
+    for (const { key, opts } of store.puts) {
+      if (key.startsWith("ot/")) {
+        expect(opts.acl).toBe("public-read");
+      }
+      if (key.startsWith("ot-internal/")) {
+        expect(opts.acl).toBeUndefined();
+      }
+    }
+  });
+
+  it("dedupes across runs and stamps firstSeen only once", async () => {
+    const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
+    const buyer = makeBuyer(store, [completeMsg, completeMsg]);
+    const first = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now });
+    const second = await runDigest(first.store, { buyer, store, now: new Date("2026-12-12T08:00:00Z") });
+    expect(second.added).toBe(0);
+    expect((await loadStore(store)).findings).toHaveLength(1);
+  });
+
+  it("marks findings that cite a listing page", async () => {
+    const listingMsg = {
+      role: "assistant" as const,
+      content: JSON.stringify({
+        narrative: "One report.",
+        findings: [
+          {
+            title: "Forescout on TCP/IP stacks",
+            source: "Forescout Vedere Labs",
+            url: "https://www.forescout.com/blog/",
+            date: "2026-11-19",
+            weakness: "local",
+            fleetScenario: "unclear",
+            summary: "Embedded stack bugs.",
+          },
+        ],
+      }),
+    };
+    const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
+    const buyer = makeBuyer(store, [listingMsg]);
+    const { artifact } = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now });
+    expect(artifact.findings[0].urlIsListing).toBe(true);
+  });
+
+  it("keeps the research notes and stop reason of an incomplete run", async () => {
+    const toolMsg = {
+      role: "assistant" as const,
+      content: null,
+      tool_calls: [
+        {
+          id: "n1",
+          function: {
+            name: "note_findings",
+            arguments: JSON.stringify({ findings: [{ claim: "a claim", status: "open" }] }),
+          },
+        },
+      ],
+    };
+    const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
+    const buyer = makeBuyer(store, [toolMsg, completeMsg]);
+    const { artifact } = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now });
+    expect(artifact.status).toBe("complete");
+    expect(artifact.notes).toEqual([{ claim: "a claim" }]);
+  });
+
+  it("retries a 40 s-bound 500 once, and turns the 402 cumulative error into a clear message", async () => {
+    const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
+    const bound500 = new Response(JSON.stringify({ error: "LLM completion exceeded the twin's 40 s bound" }), {
+      status: 500,
+    });
+    const buyer = makeBuyer(store, [bound500, completeMsg]);
+    const { artifact } = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now });
+    expect(artifact.status).toBe("complete"); // retry succeeded
+
+    const store2 = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
+    const err402 = new Response(JSON.stringify({ error: "invalid_batch_settlement_evm_cumulative_exceeds_balance" }), {
+      status: 402,
+    });
+    const buyer2 = makeBuyer(store2, [err402]);
+    await expect(runDigest({ updatedAt: "", findings: [] }, { buyer: buyer2, store: store2, now })).rejects.toThrow(
+      /cumulative_exceeds_balance.*fund the buyer wallet/s,
+    );
+    // nothing was written — the run failed before the merge
+    expect(store2.objects.has(STORE_KEY)).toBe(false);
+  });
+
+  it("throws on a wrongly-shaped final answer without writing artifacts", async () => {
+    const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
+    const wrongShape = { role: "assistant" as const, content: JSON.stringify({ prose: "not the contract" }) };
+    const buyer = makeBuyer(store, [wrongShape]);
+    await expect(runDigest({ updatedAt: "", findings: [] }, { buyer, store, now })).rejects.toThrow(/wrong shape/);
+    expect(store.objects.has(STORE_KEY)).toBe(false);
+  });
+
+  it("floors a non-JSON final answer into an incomplete artifact, keeping the notes", async () => {
+    const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
+    const toolMsg = {
+      role: "assistant" as const,
+      content: null,
+      tool_calls: [
+        {
+          id: "n1",
+          function: {
+            name: "note_findings",
+            arguments: JSON.stringify({ findings: [{ claim: "a claim", status: "open" }] }),
+          },
+        },
+      ],
+    };
+    const proseMsg = { role: "assistant" as const, content: "Nothing new this fortnight — see my notes." };
+    const buyer = makeBuyer(store, [toolMsg, proseMsg]);
+    const { artifact, added } = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now });
+    expect(artifact.status).toBe("incomplete");
+    expect(artifact.stoppedAt).toBe("unparseable-answer");
+    expect(artifact.notes).toEqual([{ claim: "a claim" }]);
+    expect(added).toBe(0);
+    // the floor is an artifact, not an error: all three outputs were written
+    expect(store.objects.has(STORE_KEY)).toBe(true);
+    expect(store.objects.has(digestJsonKey(now.toISOString()))).toBe(true);
+    expect(store.objects.get(digestMdKey(now.toISOString()))!).toContain("incomplete: unparseable-answer");
+  });
+});

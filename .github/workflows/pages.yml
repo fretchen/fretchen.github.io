@@ -28,6 +28,12 @@ jobs:
           npm ci
           npm run build
           cd ../..
+          # Build shared notes the same way — the website imports @fretchen/notes (file: dep,
+          # types resolve to dist/), which is gitignored and absent on a fresh checkout.
+          cd shared/notes
+          npm ci
+          npm run build
+          cd ../..
           # Build website
           cd website
           npm ci

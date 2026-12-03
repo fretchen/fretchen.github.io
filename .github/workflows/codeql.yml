@@ -40,11 +40,20 @@ jobs:
           cache: "npm"
           cache-dependency-path: |
             shared/chain-utils/package-lock.json
+            shared/notes/package-lock.json
             website/package-lock.json
             scw_js/package-lock.json
 
       - name: Build chain-utils (local dependency)
         working-directory: ./shared/chain-utils
+        run: |
+          npm ci
+          npm run build
+
+      # @fretchen/notes is a file: dependency of the website; its dist/ is gitignored,
+      # so it must be built before the website build can resolve the import.
+      - name: Build notes (local dependency)
+        working-directory: ./shared/notes
         run: |
           npm ci
           npm run build

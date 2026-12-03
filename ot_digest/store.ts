@@ -1,0 +1,203 @@
+/**
+ * Data model + storage for the OT digest.
+ *
+ * Three layers in the shared bucket (see @fretchen/s3-utils):
+ *
+ * - `ot/findings.json` — the full cumulative store, overwritten every run. This is the object
+ *   the website (and later llms.txt / an assistant tool) reads. Public-read by design.
+ * - `ot/digests/<runAt>.json` and `.md` — append-only, one object per run: the rendered digest
+ *   and the machine-readable run artifact (status, stop reason, spend, narrative, findings,
+ *   research notes). The audit trail of what each run did, and a readable digest link.
+ * - `ot-internal/channels/` — the buyer's x402 channel context. Private by the ACL policy
+ *   (no `acl` header, bucket default): it is client state, not a digest artifact.
+ *
+ * The store grows unboundedly by design — it is a catalog, nothing is deleted.
+ */
+import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { deleteS3Object, getS3Object, listObjects, putS3Object } from "@fretchen/s3-utils";
+import type { Finding as NoteFinding } from "@fretchen/notes";
+
+/** One finding as the digest agent reports it (strict-JSON final answer shape). */
+export interface DigestFinding {
+  title: string;
+  source: string;
+  url: string;
+  date: string; // YYYY-MM-DD of the publication
+  weakness: "identity" | "ota" | "cloud" | "local" | "exposure" | "unknown";
+  fleetScenario: boolean | "unclear";
+  summary: string;
+  /** Set by the listing-URL gate (agent.ts) when the cited url is an index page. */
+  urlIsListing?: boolean;
+  /** ISO timestamp of the run that first added this url. Stamped on merge, never by the model. */
+  firstSeen?: string;
+}
+
+export interface OtStore {
+  updatedAt: string; // visible data stand, rendered by the reader
+  findings: DigestFinding[];
+}
+
+export type RunStatus = "complete" | "incomplete";
+export type StopReason = "done" | "spend-cap" | "tool-cap" | "max-hops" | "wrap-up-timeout" | "unparseable-answer";
+
+/** The per-run artifact written to ot/digests/<runAt>.json. */
+export interface DigestArtifact {
+  runAt: string;
+  windowDays: number;
+  status: RunStatus;
+  stoppedAt: StopReason;
+  /** This run's charges in whole units of `token` (escrow deposit excluded). */
+  spend: number;
+  /** The token the run paid in, e.g. "EURe" or "USDC". */
+  token: string;
+  paidCalls: number;
+  narrative: string;
+  findings: DigestFinding[];
+  notes: NoteFinding[];
+}
+
+export interface PutOpts {
+  contentType: string;
+  /** Same policy as @fretchen/s3-utils: omit `acl` and the object stays private (bucket
+   *  default). `public-read` is the only explicit value — a visible opt-in. */
+  acl?: "public-read";
+  cacheControl?: string;
+}
+
+export interface KeyValueStore {
+  get(key: string): Promise<string | null>;
+  put(key: string, body: string, opts: PutOpts): Promise<void>;
+  delete(key: string): Promise<void>;
+  list(prefix: string): Promise<string[]>;
+}
+
+export const STORE_KEY = "ot/findings.json";
+/** Channel context is client state, not a digest artifact — private, under its own prefix.
+ *  Namespaced by the token address: EURe (18 decimals) and USDC (6) must never share a
+ *  ledger, and a channel's identity derives from the token — so records cannot mix. */
+export const CHANNEL_PREFIX = "ot-internal/channels/";
+
+/** Colons are legal in S3 keys but awkward in URLs — sanitize the run timestamp. */
+export const runStamp = (runAt: string): string => runAt.replaceAll(":", "-");
+export const digestJsonKey = (runAt: string): string => `ot/digests/${runStamp(runAt)}.json`;
+export const digestMdKey = (runAt: string): string => `ot/digests/${runStamp(runAt)}.md`;
+export const channelKey = (tokenAddress: string, channelId: string): string =>
+  `${CHANNEL_PREFIX}${tokenAddress.toLowerCase()}/${channelId.toLowerCase()}.json`;
+
+/** Changes bi-weekly: short browser/edge cache is enough. */
+export const STORE_PUT_OPTS: PutOpts = {
+  contentType: "application/json",
+  acl: "public-read",
+  cacheControl: "public, max-age=300",
+};
+
+/** Append-only: cache forever. */
+export const DIGEST_PUT_OPTS: PutOpts = {
+  contentType: "application/json",
+  acl: "public-read",
+  cacheControl: "public, max-age=31536000, immutable",
+};
+
+export const DIGEST_MD_PUT_OPTS: PutOpts = {
+  contentType: "text/markdown",
+  acl: "public-read",
+  cacheControl: "public, max-age=31536000, immutable",
+};
+
+/** Private by omission: no `acl` header, the bucket default applies. */
+export const PRIVATE_PUT_OPTS: PutOpts = {
+  contentType: "application/json",
+};
+
+class S3Store implements KeyValueStore {
+  async get(key: string): Promise<string | null> {
+    return getS3Object(key);
+  }
+
+  async put(key: string, body: string, opts: PutOpts): Promise<void> {
+    await putS3Object(key, body, opts);
+  }
+
+  async delete(key: string): Promise<void> {
+    await deleteS3Object(key);
+  }
+
+  async list(prefix: string): Promise<string[]> {
+    return listObjects(prefix);
+  }
+}
+
+/** Local stand-in for dev runs (`OT_STORAGE=file`): same keys under state/. */
+class FileStore implements KeyValueStore {
+  constructor(private readonly root: string) {}
+
+  private file(key: string): string {
+    return path.join(this.root, key);
+  }
+
+  async get(key: string): Promise<string | null> {
+    try {
+      return await readFile(this.file(key), "utf-8");
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+        return null;
+      }
+      throw err;
+    }
+  }
+
+  async put(key: string, body: string): Promise<void> {
+    const file = this.file(key);
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, body);
+  }
+
+  async delete(key: string): Promise<void> {
+    await rm(this.file(key), { force: true });
+  }
+
+  async list(prefix: string): Promise<string[]> {
+    const dir = path.join(this.root, path.dirname(prefix));
+    let entries: string[];
+    try {
+      entries = await readdir(dir);
+    } catch {
+      return [];
+    }
+    const base = path.basename(prefix);
+    return entries.filter((name) => name.startsWith(base)).map((name) => path.join(path.dirname(prefix), name));
+  }
+}
+
+/**
+ * The one store the deployed function uses. `OT_STORAGE=file` selects the
+ * local variant for `npm run dev` — same switch as analytics' ANALYTICS_STORAGE.
+ */
+export const defaultStore: KeyValueStore = process.env.OT_STORAGE === "file" ? new FileStore("state") : new S3Store();
+
+export async function loadStore(store: KeyValueStore): Promise<OtStore> {
+  const raw = await store.get(STORE_KEY);
+  if (!raw) {
+    return { updatedAt: "", findings: [] };
+  }
+  return JSON.parse(raw) as OtStore;
+}
+
+/**
+ * Merges a run's findings into the store, deduped by url — the digest window overlaps
+ * (a CVE stays newsworthy for more than one run), and a repeated url is not a new finding.
+ * `firstSeen` is stamped here, never trusted from the run.
+ */
+export function mergeFindings(
+  prev: OtStore,
+  runFindings: DigestFinding[],
+  runAt: string,
+): { next: OtStore; added: DigestFinding[] } {
+  const known = new Set(prev.findings.map((f) => f.url));
+  const added = runFindings.filter((f) => !known.has(f.url)).map((f) => ({ ...f, firstSeen: runAt }));
+  return {
+    next: { updatedAt: runAt, findings: [...prev.findings, ...added] },
+    added,
+  };
+}

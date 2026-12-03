@@ -1,0 +1,14 @@
+node_modules/
+.env
+.env.local
+coverage/
+dist/
+*.log
+.DS_Store
+.serverless/
+
+# Local file-storage runs (OT_STORAGE=file, npm run dev)
+state/
+
+# Notebook run artifacts (ot_digest/notebooks/output/)
+notebooks/output/

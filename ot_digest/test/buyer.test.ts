@@ -94,8 +94,17 @@ describe("selectBuyerToken", () => {
   });
 });
 
+/** A paid response whose seller reports the settlement: the ledger's primary source. */
+const settled = (amountAtomic: bigint): Response =>
+  new Response("{}", {
+    headers: { "X-Payment-Response": JSON.stringify({ success: true, amount: amountAtomic.toString() }) },
+  });
+
+/** A paid response with no settlement header — the ledger falls back to the context delta. */
+const bare = (): Response => new Response("{}");
+
 describe("SpendLedger in an 18-decimal token", () => {
-  it("converts atomic charges with the token's decimals, not an assumed 6", async () => {
+  it("converts seller-reported settle amounts with the token's decimals, not an assumed 6", async () => {
     const token = eure();
     const store = new MemoryStore();
     const storage = new StoreChannelStorage(store, token.address);
@@ -103,16 +112,84 @@ describe("SpendLedger in an 18-decimal token", () => {
     const ledger = new SpendLedger(storage, token);
 
     // one 0.01 EURe charge: 10^16 atomic — under a 6-decimal assumption this would read as ~$10,000
-    await storage.set("0xchannel", { chargedCumulativeAmount: String(10n ** 16n) } as never);
+    ledger.record("llm hop", settled(10n ** 16n));
     expect(ledger.runSpend()).toBeCloseTo(0.01, 10);
     expect(ledger.spendCapped()).toBe(false);
 
     // charges up to the cap read as capped in the token's own units
-    await storage.set("0xchannel", { chargedCumulativeAmount: String(floor(token) / 2n) } as never);
+    ledger.record("llm hop", settled(floor(token) / 2n - 10n ** 16n));
     expect(ledger.runSpend()).toBeCloseTo(SPEND_CAP, 10);
     expect(ledger.spendCapped()).toBe(true);
     expect(SPEND_CAP).toBe(0.25);
     expect(DEPOSIT_FLOOR).toBe(0.5);
+  });
+
+  it("falls back to the context delta when the seller reports no settlement header", async () => {
+    const token = eure();
+    const store = new MemoryStore();
+    const storage = new StoreChannelStorage(store, token.address);
+    await storage.set("0xchannel", { chargedCumulativeAmount: "0" } as never);
+    const ledger = new SpendLedger(storage, token);
+
+    // the context's charge lands before record() reads it — the delta is this call's price
+    await storage.set("0xchannel", { chargedCumulativeAmount: String(10n ** 16n) } as never);
+    ledger.record("search_web", bare());
+    expect(ledger.runSpend()).toBeCloseTo(0.01, 10);
+  });
+
+  it("degrades to the delta on a malformed settlement header instead of crashing", async () => {
+    const token = eure();
+    const store = new MemoryStore();
+    const storage = new StoreChannelStorage(store, token.address);
+    await storage.set("0xchannel", { chargedCumulativeAmount: "0" } as never);
+    const ledger = new SpendLedger(storage, token);
+
+    // a paid call must not be lost to a format quirk: garbage header → delta basis
+    await storage.set("0xchannel", { chargedCumulativeAmount: String(10n ** 16n) } as never);
+    const garbage = new Response("{}", { headers: { "X-Payment-Response": "{not json" } });
+    expect(() => ledger.record("llm hop", garbage)).not.toThrow();
+    expect(ledger.runSpend()).toBeCloseTo(0.01, 10);
+
+    // same for a header whose amount is not a numeric string
+    await storage.set("0xchannel", { chargedCumulativeAmount: String(2n * 10n ** 16n) } as never);
+    const nonNumeric = new Response("{}", {
+      headers: { "X-Payment-Response": JSON.stringify({ amount: "fifty cents" }) },
+    });
+    expect(() => ledger.record("search_web", nonNumeric)).not.toThrow();
+    expect(ledger.runSpend()).toBeCloseTo(0.02, 10);
+  });
+
+  it("does not double-count a header-counted call in a later fallback delta", async () => {
+    const token = eure();
+    const store = new MemoryStore();
+    const storage = new StoreChannelStorage(store, token.address);
+    await storage.set("0xchannel", { chargedCumulativeAmount: "0" } as never);
+    const ledger = new SpendLedger(storage, token);
+
+    // the SDK writes the settle back to the context before record() reads it
+    await storage.set("0xchannel", { chargedCumulativeAmount: String(10n ** 15n) } as never);
+    ledger.record("llm hop", settled(10n ** 15n)); // 0.001 EURe, reported by the seller
+    await storage.set("0xchannel", { chargedCumulativeAmount: String(10n ** 15n + 10n ** 16n) } as never);
+    ledger.record("search_web", bare()); // fallback: delta must be 0.01, not 0.011
+    expect(ledger.runSpend()).toBeCloseTo(0.011, 10);
+  });
+
+  it("ignores a corrective jump of the channel's lifetime cumulative (2026-12-03 phantom cap)", async () => {
+    const token = eure();
+    const store = new MemoryStore();
+    const storage = new StoreChannelStorage(store, token.address);
+    // a fresh context against a channel with history: local cumulative 0, but the first
+    // paid call corrective-syncs the context to the channel's LIFETIME charges — here the
+    // 0.2534 EURe a previous run charged into the same server-side channel.
+    await storage.set("0xchannel", { chargedCumulativeAmount: "0" } as never);
+    const ledger = new SpendLedger(storage, token);
+
+    const lifetime = 253402n * 10n ** 12n; // 0.253402 EURe, the foreign history
+    await storage.set("0xchannel", { chargedCumulativeAmount: String(lifetime + 10n ** 15n) } as never);
+    ledger.record("llm hop", settled(10n ** 15n)); // this run's real charge: 0.001 EURe
+
+    expect(ledger.runSpend()).toBeCloseTo(0.001, 10);
+    expect(ledger.spendCapped()).toBe(false); // the phantom cap: lifetime >= 0.25 would have hit here
   });
 
   it("reads only this token's channel records — a USDC record never pollutes an EURe ledger", async () => {

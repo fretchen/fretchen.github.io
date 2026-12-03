@@ -57,5 +57,8 @@
   },
   "engines": {
     "node": ">=18.0.0"
+  },
+  "allowScripts": {
+    "argon2@0.30.3": true
   }
 }

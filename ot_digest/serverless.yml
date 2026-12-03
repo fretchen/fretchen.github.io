@@ -10,8 +10,9 @@ provider:
   secret:
     SCW_SECRET_KEY: ${env:SCW_SECRET_KEY}
     SCW_ACCESS_KEY: ${env:SCW_ACCESS_KEY}
-    # The buyer wallet that pays the llm/web sellers (x402 batch-settlement, USDC on Base).
-    # A dedicated wallet funded with >= $0.50 USDC (escrow) — never the agent wallet.
+    # The buyer wallet that pays the llm/web sellers (x402 batch-settlement on Base, EURe
+    # preferred / USDC fallback). A dedicated wallet funded with >= 0.50 of either (escrow)
+    # — never the agent wallet.
     OT_DIGEST_BUYER_PRIVATE_KEY: ${env:OT_DIGEST_BUYER_PRIVATE_KEY}
 
 plugins:

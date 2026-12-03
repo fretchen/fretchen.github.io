@@ -39,7 +39,7 @@ export interface OtStore {
 }
 
 export type RunStatus = "complete" | "incomplete";
-export type StopReason = "done" | "spend-cap" | "tool-cap" | "max-hops" | "wrap-up-timeout";
+export type StopReason = "done" | "spend-cap" | "tool-cap" | "max-hops" | "wrap-up-timeout" | "unparseable-answer";
 
 /** The per-run artifact written to ot/digests/<runAt>.json. */
 export interface DigestArtifact {

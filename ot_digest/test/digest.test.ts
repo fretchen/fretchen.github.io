@@ -196,4 +196,32 @@ describe("runDigest (fake buyer)", () => {
     await expect(runDigest({ updatedAt: "", findings: [] }, { buyer, store, now })).rejects.toThrow(/wrong shape/);
     expect(store.objects.has(STORE_KEY)).toBe(false);
   });
+
+  it("floors a non-JSON final answer into an incomplete artifact, keeping the notes", async () => {
+    const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
+    const toolMsg = {
+      role: "assistant" as const,
+      content: null,
+      tool_calls: [
+        {
+          id: "n1",
+          function: {
+            name: "note_findings",
+            arguments: JSON.stringify({ findings: [{ claim: "a claim", status: "open" }] }),
+          },
+        },
+      ],
+    };
+    const proseMsg = { role: "assistant" as const, content: "Nothing new this fortnight — see my notes." };
+    const buyer = makeBuyer(store, [toolMsg, proseMsg]);
+    const { artifact, added } = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now });
+    expect(artifact.status).toBe("incomplete");
+    expect(artifact.stoppedAt).toBe("unparseable-answer");
+    expect(artifact.notes).toEqual([{ claim: "a claim" }]);
+    expect(added).toBe(0);
+    // the floor is an artifact, not an error: all three outputs were written
+    expect(store.objects.has(STORE_KEY)).toBe(true);
+    expect(store.objects.has(digestJsonKey(now.toISOString()))).toBe(true);
+    expect(store.objects.get(digestMdKey(now.toISOString()))!).toContain("incomplete: unparseable-answer");
+  });
 });

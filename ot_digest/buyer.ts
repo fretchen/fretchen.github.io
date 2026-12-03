@@ -68,7 +68,13 @@ const unitsToAtomic = (units: number, decimals: number): bigint =>
  */
 export function selectBuyerToken(tokens: SettlementTokenInfo[], balances: Record<string, bigint>): SettlementTokenInfo {
   const preference = ["EURe", "USDC"];
-  const ordered = [...tokens].sort((a, b) => preference.indexOf(a.symbol) - preference.indexOf(b.symbol));
+  // Tokens outside the preference (e.g. EURC) sort last — indexOf's -1 would otherwise
+  // put them ahead of EURe.
+  const rank = (symbol: string): number => {
+    const i = preference.indexOf(symbol);
+    return i === -1 ? preference.length : i;
+  };
+  const ordered = [...tokens].sort((a, b) => rank(a.symbol) - rank(b.symbol));
   for (const token of ordered) {
     if ((balances[token.address.toLowerCase()] ?? 0n) >= unitsToAtomic(DEPOSIT_FLOOR, token.decimals)) {
       return token;

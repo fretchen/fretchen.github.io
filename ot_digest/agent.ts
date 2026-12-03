@@ -229,6 +229,11 @@ async function wrapUp(
     if (String((err as Error).message).includes("40 s bound")) {
       return { digest: WRAP_UP_TIMEOUT_FLOOR, stoppedAt: "wrap-up-timeout" };
     }
+    if (err instanceof SyntaxError) {
+      // A paid-for wrap-up that answers in prose must not crash the run — floor it like a
+      // wrap-up timeout: notes kept, nothing further charged.
+      return { digest: unparseableFloor(err), stoppedAt: "unparseable-answer" };
+    }
     throw err;
   }
 }
@@ -241,6 +246,18 @@ export const WRAP_UP_TIMEOUT_FLOOR: DigestResult = {
     "The research notes are preserved in this run artifact; re-run the digest.",
   findings: [],
 };
+
+/** Floor for a final answer that is not valid JSON (nothing further charged): same contract —
+ *  the run ends in an artifact with the notes, instead of crashing and losing them. */
+function unparseableFloor(err: unknown): DigestResult {
+  const detail = String((err as Error).message).slice(0, 200);
+  return {
+    narrative:
+      `The model's final answer was not valid JSON (${detail}). Nothing further was charged. ` +
+      "The research notes are preserved in this run artifact; re-run the digest.",
+    findings: [],
+  };
+}
 
 export async function runAgent(deps: AgentDeps): Promise<RunResult> {
   const maxHops = MAX_HOPS;
@@ -272,8 +289,18 @@ export async function runAgent(deps: AgentDeps): Promise<RunResult> {
     messages.push(msg);
     const toolCalls = msg.tool_calls ?? [];
     if (toolCalls.length === 0) {
+      let digest: DigestResult;
+      try {
+        digest = parseFinal(msg.content);
+      } catch (err) {
+        // Prose instead of the contracted JSON: floor the run (notes kept), do not crash.
+        if (!(err instanceof SyntaxError)) {
+          throw err;
+        }
+        return { digest: unparseableFloor(err), status: "incomplete", stoppedAt: "unparseable-answer", notes };
+      }
       return {
-        digest: parseFinal(msg.content),
+        digest,
         status: cutOff ? "incomplete" : "complete",
         stoppedAt: cutOff ? "tool-cap" : "done",
         notes,

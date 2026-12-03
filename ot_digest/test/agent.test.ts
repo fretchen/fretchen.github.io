@@ -224,4 +224,40 @@ describe("runAgent", () => {
     expect(run.digest.narrative).toContain("40-second limit");
     expect(run.notes).toEqual([{ claim: "a claim" }]);
   });
+
+  it("floors a non-JSON final answer instead of throwing, keeping the notes", async () => {
+    const noteCall = call("n1", "note_findings", { findings: [{ claim: "a claim", status: "open" }] });
+    const { deps } = makeDeps([assistant(null, [noteCall]), assistant("Nothing new — summary in prose.")]);
+    const run = await runAgent(deps);
+    expect(run.status).toBe("incomplete");
+    expect(run.stoppedAt).toBe("unparseable-answer");
+    expect(run.digest.findings).toEqual([]);
+    expect(run.digest.narrative).toContain("not valid JSON");
+    expect(run.notes).toEqual([{ claim: "a claim" }]);
+  });
+
+  it("floors a wrap-up that answers in prose, keeping the notes", async () => {
+    const noteCall = call("n1", "note_findings", { findings: [{ claim: "a claim", status: "open" }] });
+    let capped = false;
+    let hop = 0;
+    const deps: AgentDeps = {
+      today,
+      spendCapped: () => capped,
+      execPaid: async () => JSON.stringify({ status: "ok" }),
+      // hop 1 takes a note and trips the cap; the wrap-up hop answers in prose, not JSON
+      chat: async () => {
+        hop++;
+        if (hop === 1) {
+          capped = true;
+          return assistant(null, [noteCall]);
+        }
+        return assistant("Nothing new — summary in prose.");
+      },
+    };
+    const run = await runAgent(deps);
+    expect(run.status).toBe("incomplete");
+    expect(run.stoppedAt).toBe("unparseable-answer");
+    expect(run.digest.narrative).toContain("not valid JSON");
+    expect(run.notes).toEqual([{ claim: "a claim" }]);
+  });
 });

@@ -35,10 +35,11 @@ and rendered digest). `npm run dev:live` runs the same against real S3 (needs
 
 Every run ends in an artifact. A run stopped by the spend cap or the hop budget is
 `status: "incomplete"` with the stop reason (`spend-cap`, `tool-cap`, `max-hops`,
-`wrap-up-timeout`) recorded — only hard failures (no buyer key, seller down, unparseable
-final answer) exit 500. The finding shape (`DigestFinding` in `store.ts`): title, source,
-permalink url, date, weakness class, fleet/blackout flag, summary; findings citing a listing
-page instead of the exact entry are marked `urlIsListing`.
+`wrap-up-timeout`, `unparseable-answer`) recorded — only hard failures (no buyer key, seller
+down, a final answer that is valid JSON but the wrong shape) exit 500. The finding shape
+(`DigestFinding` in `store.ts`): title, source, permalink url, date, weakness class,
+fleet/blackout flag, summary; findings citing a listing page instead of the exact entry are
+marked `urlIsListing`.
 
 ## Data layout (bucket `my-imagestore`, region `nl-ams`)
 

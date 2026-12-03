@@ -27,6 +27,16 @@ const usdc = (address = "0x" + "u".repeat(40)): SettlementTokenInfo => ({
   transferMethod: "eip3009",
 });
 
+/** EURC is in the Base registry but outside the preference — it must sort last, not first. */
+const eurc = (address = "0x" + "c".repeat(40)): SettlementTokenInfo => ({
+  symbol: "EURC",
+  address: address as `0x${string}`,
+  name: "Circle EURC",
+  version: "2",
+  decimals: 6,
+  transferMethod: "eip3009",
+});
+
 /** 0.50 of a token in its own decimals — the deposit floor the choice is tested against. */
 const floor = (token: SettlementTokenInfo): bigint => 50n * 10n ** BigInt(token.decimals - 2);
 
@@ -62,6 +72,25 @@ describe("selectBuyerToken", () => {
 
   it("fails with a funding hint when neither token covers the deposit", () => {
     expect(() => selectBuyerToken([eure(), usdc()], {})).toThrow(/0\.5 EURe/);
+  });
+
+  it("prefers EURe over EURC even when both are funded (EURC is outside the preference)", () => {
+    const [e, c] = [eure(), eurc()];
+    const chosen = selectBuyerToken([c, e], {
+      [e.address.toLowerCase()]: floor(e),
+      [c.address.toLowerCase()]: floor(c),
+    });
+    expect(chosen.symbol).toBe("EURe");
+  });
+
+  it("picks EURC only when neither EURe nor USDC is funded", () => {
+    const [e, u, c] = [eure(), usdc(), eurc()];
+    const chosen = selectBuyerToken([e, u, c], {
+      [e.address.toLowerCase()]: floor(e) - 1n,
+      [u.address.toLowerCase()]: floor(u) - 1n,
+      [c.address.toLowerCase()]: floor(c),
+    });
+    expect(chosen.symbol).toBe("EURC");
   });
 });
 

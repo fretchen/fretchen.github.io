@@ -95,7 +95,7 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts): Promise<Run
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
-      ledger.record("llm hop");
+      ledger.record("llm hop", res);
       if (!res.ok) {
         const text = (await res.text()).slice(0, 400);
         if (res.status === 500 && text.includes("40 s bound") && attempt < 2) {
@@ -134,7 +134,7 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts): Promise<Run
     } else {
       return JSON.stringify({ error: `unknown tool ${tc.function.name}` });
     }
-    ledger.record(kind);
+    ledger.record(kind, res);
     if (!res.ok) {
       return JSON.stringify({ error: `HTTP ${res.status}: ${(await res.text()).slice(0, 300)}` });
     }

@@ -237,13 +237,25 @@ export async function createBuyer(opts: BuyerOpts): Promise<Buyer> {
 }
 
 /**
- * Per-run spend accounting against the channel's lifetime cumulative, in the run's token.
- * The cap is a wrap-up signal, not an error: the loop treats `spendCapped()` as "answer now
- * from your notes" (the assistant's Stop & answer pattern), and a single metered wrap-up
- * call may overshoot by its own price — bounded, deliberate.
+ * Per-run spend accounting. The amount of truth is what the SELLER settled for each paid
+ * call, read from the paid response's `X-Payment-Response` header (our sellers put the
+ * settlement there on every settled response; its `amount` is the metered charge in the
+ * token's atomic units).
+ *
+ * Why not diff the channel's cumulative (the first version): the channel is server-side and
+ * shared across storage backends — a dev run (state/) and a live run (S3) charge the same
+ * channel. A run whose local context starts empty is corrective-synced to the channel's
+ * LIFETIME cumulative on its first paid call, and a cumulative-diff ledger then attributes
+ * the whole channel history to that run: the 2026-12-03 run was spend-capped after a single
+ * call this way, before it could research anything. Seller-reported per-call amounts are
+ * immune to that divergence.
+ *
+ * Fallback: a response without a usable settlement header falls back to the cumulative
+ * delta (the old semantics). Correct for a seller on a channel without foreign history,
+ * wrong in exactly the divergent case above — logged, so it cannot pass unnoticed.
  */
 export class SpendLedger {
-  private readonly baseline: bigint;
+  private spentAtomic = 0n;
   private last: bigint;
   paidCalls = 0;
 
@@ -251,13 +263,12 @@ export class SpendLedger {
     private readonly storage: StoreChannelStorage,
     private readonly token: SettlementTokenInfo,
   ) {
-    this.baseline = storage.chargedTotalAtomic();
-    this.last = this.baseline;
+    this.last = storage.chargedTotalAtomic();
   }
 
   /** This run's charges in whole units of the token (escrow deposit excluded). */
   runSpend(): number {
-    return Number(this.storage.chargedTotalAtomic() - this.baseline) / 10 ** this.token.decimals;
+    return Number(this.spentAtomic) / 10 ** this.token.decimals;
   }
 
   spendCapped(): boolean {
@@ -265,13 +276,27 @@ export class SpendLedger {
   }
 
   /** Records one paid call's charge and logs the run's one-line cost line. */
-  record(kind: string): void {
-    const cum = this.storage.chargedTotalAtomic();
-    const delta = Number(cum - this.last) / 10 ** this.token.decimals;
-    this.last = cum;
+  record(kind: string, res: Response): void {
     this.paidCalls++;
+    // `last` tracks the context on EVERY record, header or fallback, so a fallback delta
+    // never spans calls the header already counted.
+    const cum = this.storage.chargedTotalAtomic();
+    const header = res.headers.get("x-payment-response");
+    let amount: bigint;
+    let basis: "settlement" | "fallback";
+    const settled = header ? (JSON.parse(header) as { amount?: string }) : undefined;
+    if (settled !== undefined && settled.amount !== undefined && settled.amount !== "") {
+      amount = BigInt(settled.amount);
+      basis = "settlement";
+    } else {
+      amount = cum > this.last ? cum - this.last : 0n;
+      basis = "fallback";
+    }
+    this.last = cum;
+    this.spentAtomic += amount;
+    const charge = Number(amount) / 10 ** this.token.decimals;
     console.log(
-      `[${this.paidCalls}] ${kind}  +${delta.toFixed(4)} ${this.token.symbol}  (run ${this.runSpend().toFixed(4)} / ${SPEND_CAP} ${this.token.symbol})`,
+      `[${this.paidCalls}] ${kind}  +${charge.toFixed(4)} ${this.token.symbol} (${basis})  (run ${this.runSpend().toFixed(4)} / ${SPEND_CAP} ${this.token.symbol})`,
     );
   }
 }

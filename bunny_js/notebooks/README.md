@@ -12,5 +12,3 @@ run without touching the parent `bunny_js` npm project — subfolders inherit th
   endpoints). While trialing, point a notebook's `SERVER` at the trial hostnames the same
   way — the documented pattern there is the origin of the facilitator folder's
   `FACILITATOR_URL` knob.
-- ~~`ot_digest_buyer.ipynb`~~ — moved to [`ot_digest/notebooks/`](../../ot_digest/notebooks/):
-  the notebook became the production `ot_digest` cron package and lives with it now.

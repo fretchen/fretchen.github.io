@@ -122,7 +122,8 @@ Answer EXCLUSIVELY with a JSON object (no markdown, no code fences), in English:
       "date": "YYYY-MM-DD",
       "weakness": "identity | ota | cloud | local | exposure | unknown",
       "fleetScenario": "true | false | \\"unclear\\" — whether a coordinated fleet/blackout scenario is conceivable",
-      "summary": "2-3 sentence assessment"
+      "summary": "2-3 sentence assessment",
+      "impact": "one plain sentence, no jargon — what an attacker could do and who it affects (e.g. 'anyone on the internet can log into the logger and run commands on it'). Optional; omit when the summary already says it plainly."
     }
   ]
 }

@@ -27,6 +27,9 @@ export interface DigestFinding {
   weakness: "identity" | "ota" | "cloud" | "local" | "exposure" | "unknown";
   fleetScenario: boolean | "unclear";
   summary: string;
+  /** One plain-language sentence (no jargon) — what an attacker could do and who it affects.
+   *  Optional: findings from before the field existed simply don't have it. */
+  impact?: string;
   /** Set by the listing-URL gate (agent.ts) when the cited url is an index page. */
   urlIsListing?: boolean;
   /** ISO timestamp of the run that first added this url. Stamped on merge, never by the model. */
@@ -36,6 +39,17 @@ export interface DigestFinding {
 export interface OtStore {
   updatedAt: string; // visible data stand, rendered by the reader
   findings: DigestFinding[];
+}
+
+/** The ot/latest.json pointer: the newest run's summary plus the keys of its full artifacts. */
+export interface OtLatest {
+  runAt: string;
+  status: RunStatus;
+  stoppedAt: StopReason;
+  narrative: string;
+  /** Artifact keys relative to the bucket root, e.g. "ot/digests/2026-12-03T10-27-09.002Z.json". */
+  digestJson: string;
+  digestMd: string;
 }
 
 export type RunStatus = "complete" | "incomplete";
@@ -73,6 +87,9 @@ export interface KeyValueStore {
 }
 
 export const STORE_KEY = "ot/findings.json";
+/** Pointer to the newest run's digest, rewritten every run — lets a reader find the latest
+ *  narrative without bucket listing (anonymous listing is disabled on the bucket). */
+export const LATEST_KEY = "ot/latest.json";
 /** Channel context is client state, not a digest artifact — private, under its own prefix.
  *  Namespaced by the token address: EURe (18 decimals) and USDC (6) must never share a
  *  ledger, and a channel's identity derives from the token — so records cannot mix. */

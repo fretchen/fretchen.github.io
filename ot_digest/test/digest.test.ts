@@ -7,7 +7,7 @@ import { describe, it, expect } from "vitest";
 import { runDigest } from "../digest.js";
 import { StoreChannelStorage, type Buyer } from "../buyer.js";
 import type { SettlementTokenInfo } from "@fretchen/chain-utils";
-import { channelKey, digestJsonKey, digestMdKey, loadStore, STORE_KEY, type OtStore } from "../store.js";
+import { channelKey, digestJsonKey, digestMdKey, LATEST_KEY, loadStore, STORE_KEY, type OtStore } from "../store.js";
 import { MemoryStore } from "./memoryStore.js";
 
 const CHANNEL_ID = "0xabc123";
@@ -102,6 +102,13 @@ describe("runDigest (fake buyer)", () => {
     expect(md).toContain("# PV Inverter Security Digest 2026-11-28");
     expect(md).toContain("CVE-2026-107194");
 
+    // the latest pointer is written too — the reader's entry point without bucket listing
+    const latest = JSON.parse(store.objects.get(LATEST_KEY)!);
+    expect(latest.runAt).toBe(now.toISOString());
+    expect(latest.narrative).toBe("One new advisory.");
+    expect(latest.digestJson).toBe(digestJsonKey(now.toISOString()));
+    expect(latest.digestMd).toBe(digestMdKey(now.toISOString()));
+
     // ACL policy: the ot/ artifacts opt into public-read; the channel context stays private
     // by omission (no acl header at all)
     for (const { key, opts } of store.puts) {
@@ -112,6 +119,34 @@ describe("runDigest (fake buyer)", () => {
         expect(opts.acl).toBeUndefined();
       }
     }
+  });
+
+  it("coerces string fleetScenario to boolean and keeps an optional impact line", async () => {
+    const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
+    const msg = {
+      role: "assistant" as const,
+      content: JSON.stringify({
+        narrative: "One logger vendor disclosed five issues.",
+        findings: [
+          {
+            title: "CVE-2026-80304: Sungrow logger auth bypass (CVSS 9.3 Critical)",
+            source: "NVD",
+            url: "https://nvd.nist.gov/vuln/detail/CVE-2026-80304",
+            date: "2026-11-30",
+            weakness: "identity",
+            fleetScenario: "true", // models emit the string — the artifact must honor its type
+            summary: "Auth bypass in the logger webserver.",
+            impact: "Anyone on the internet can log into the logger and run commands on it.",
+          },
+        ],
+      }),
+    };
+    const buyer = makeBuyer(store, [msg]);
+    const { artifact } = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now });
+    expect(artifact.findings[0].fleetScenario).toBe(true);
+    expect(artifact.findings[0].impact).toBe("Anyone on the internet can log into the logger and run commands on it.");
+    // and the coercion lands in the cumulative store too
+    expect((await loadStore(store)).findings[0].fleetScenario).toBe(true);
   });
 
   it("dedupes across runs and stamps firstSeen only once", async () => {
@@ -168,7 +203,7 @@ describe("runDigest (fake buyer)", () => {
     expect(artifact.notes).toEqual([{ claim: "a claim" }]);
   });
 
-  it("retries a 40 s-bound 500 once, and turns the 402 cumulative error into a clear message", async () => {
+  it("retries a 40 s-bound 500 once, and turns a repeated 402 cumulative error into a clear message", async () => {
     const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
     const bound500 = new Response(JSON.stringify({ error: "LLM completion exceeded the twin's 40 s bound" }), {
       status: 500,
@@ -177,16 +212,49 @@ describe("runDigest (fake buyer)", () => {
     const { artifact } = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now });
     expect(artifact.status).toBe("complete"); // retry succeeded
 
+    // a 402 cumulative_exceeds_balance resets the stale channel record and retries ONCE;
+    // when the retry fails with the same error, the run fails with the clear funding message
     const store2 = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
-    const err402 = new Response(JSON.stringify({ error: "invalid_batch_settlement_evm_cumulative_exceeds_balance" }), {
-      status: 402,
-    });
-    const buyer2 = makeBuyer(store2, [err402]);
+    const err402 = () =>
+      new Response(JSON.stringify({ error: "invalid_batch_settlement_evm_cumulative_exceeds_balance" }), {
+        status: 402,
+      });
+    const buyer2 = makeBuyer(store2, [err402(), err402()]);
     await expect(runDigest({ updatedAt: "", findings: [] }, { buyer: buyer2, store: store2, now })).rejects.toThrow(
       /cumulative_exceeds_balance.*fund the buyer wallet/s,
     );
-    // nothing was written — the run failed before the merge
+    // the stale record was reset exactly once (deleted), and nothing was written — the run failed before the merge
+    expect(store2.deletes).toEqual([channelKey(USDC.address, CHANNEL_ID)]);
     expect(store2.objects.has(STORE_KEY)).toBe(false);
+  });
+
+  it("self-heals a stale channel record: 402 cumulative_exceeds_balance -> reset -> retry succeeds", async () => {
+    const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "999999" } });
+    const err402 = new Response(JSON.stringify({ error: "invalid_batch_settlement_evm_cumulative_exceeds_balance" }), {
+      status: 402,
+    });
+    // first paid call hits the stale record, the retry (after the reset) succeeds
+    const buyer = makeBuyer(store, [err402, completeMsg]);
+    const { artifact, added } = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now });
+
+    expect(artifact.status).toBe("complete");
+    expect(added).toBe(1);
+    // the stale channel record was deleted (reset) — and the artifact was written normally
+    expect(store.deletes).toEqual([channelKey(USDC.address, CHANNEL_ID)]);
+    expect(store.objects.has(STORE_KEY)).toBe(true);
+  });
+
+  it("counts spend from the seller-reported settlement header (the typical paid flow)", async () => {
+    const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
+    // 0.01 USDC = 10_000 atomic at 6 decimals, reported by the seller in X-Payment-Response
+    const paid = new Response(JSON.stringify({ choices: [{ message: completeMsg }] }), {
+      headers: { "X-Payment-Response": JSON.stringify({ success: true, amount: "10000" }) },
+    });
+    const buyer = makeBuyer(store, [paid]);
+    const { artifact } = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now });
+    expect(artifact.status).toBe("complete");
+    expect(artifact.paidCalls).toBe(1);
+    expect(artifact.spend).toBeCloseTo(0.01, 6);
   });
 
   it("throws on a wrongly-shaped final answer without writing artifacts", async () => {

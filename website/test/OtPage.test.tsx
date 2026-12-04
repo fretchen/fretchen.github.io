@@ -1,12 +1,14 @@
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup } from "@testing-library/react";
-import type { OtFinding, OtStore } from "../utils/otApi";
+import type { OtFinding, OtLatest, OtStore } from "../utils/otApi";
 
 const mockUseOtFindings = vi.fn();
+const mockUseOtLatest = vi.fn();
 
 vi.mock("../hooks/useOtFindings", () => ({
   useOtFindings: () => mockUseOtFindings(),
+  useOtLatest: () => mockUseOtLatest(),
 }));
 
 vi.mock("../styled-system/css", () => ({
@@ -16,83 +18,138 @@ vi.mock("../styled-system/css", () => ({
 import Page from "../pages/ot/+Page";
 
 const finding = (over: Partial<OtFinding> = {}): OtFinding => ({
-  title: "Sungrow iSolarCloud admin bypass",
-  source: "NVD",
-  url: "https://nvd.nist.gov/vuln/detail/CVE-2026-107194",
-  date: "2026-11-20",
+  title: "CVE-2026-80304: Sungrow EYE-SV600 logger auth bypass (CVSS 9.3 Critical)",
+  source: "NVD (CNA: DIVD)",
+  url: "https://nvd.nist.gov/vuln/detail/CVE-2026-80304",
+  date: "2026-11-30",
   weakness: "identity",
   fleetScenario: "unclear",
-  summary: "Admin bypass in the cloud platform.",
+  summary: "Auth bypass in the logger webserver.",
   ...over,
 });
 
 const store = (findings: OtFinding[]): OtStore => ({
-  updatedAt: "2026-12-03T04:55:41.592Z",
+  updatedAt: "2026-12-03T10:27:09.002Z",
   findings,
+});
+
+const latest: OtLatest = {
+  runAt: "2026-12-03T10:27:09.002Z",
+  status: "incomplete",
+  stoppedAt: "spend-cap", // stays in the JSON, never rendered
+  narrative: "The dominant event was DIVD's coordinated disclosure of five CVEs in Sungrow's logger.",
+  digestJson: "ot/digests/2026-12-03T10-27-09.002Z.json",
+  digestMd: "ot/digests/2026-12-03T10-27-09.002Z.md",
+};
+
+const findingsResult = (data: OtStore | undefined, over: Record<string, unknown> = {}) => ({
+  data,
+  isPending: false,
+  error: null,
+  ...over,
 });
 
 describe("OT digest page", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockUseOtFindings.mockReturnValue(findingsResult(store([finding()])));
+    mockUseOtLatest.mockReturnValue({ data: latest, isPending: false, error: null });
   });
 
   afterEach(() => {
     cleanup();
   });
 
-  it("renders the findings with their chips, links and summaries", () => {
-    mockUseOtFindings.mockReturnValue({ data: store([finding()]), isPending: false, error: null });
+  it("leads with the AI-agent snapshot line and the latest run's narrative", () => {
     render(<Page />);
-
-    const link = screen.getByRole("link", { name: "Sungrow iSolarCloud admin bypass" });
-    expect(link).toHaveAttribute("href", "https://nvd.nist.gov/vuln/detail/CVE-2026-107194");
-    expect(screen.getByText("2026-11-20")).toBeInTheDocument();
-    expect(screen.getByText("NVD")).toBeInTheDocument();
-    expect(screen.getByText("Identity / Auth")).toBeInTheDocument();
-    expect(screen.getByText("Admin bypass in the cloud platform.")).toBeInTheDocument();
-    // unclear is not a fleet scenario — the note stays hidden
-    expect(screen.queryByText(/coordinated fleet scenario/)).not.toBeInTheDocument();
-    expect(screen.getByText(/1 finding in the catalog/)).toBeInTheDocument();
-    expect(screen.getByText(/updated 2026-12-03/)).toBeInTheDocument();
+    expect(screen.getByText(/Compiled by an autonomous AI agent/)).toBeInTheDocument();
+    expect(screen.getByText(/not a complete picture/)).toBeInTheDocument();
+    expect(screen.getByText(/Stand: 2026-12-03/)).toBeInTheDocument();
+    // the technical stop reason is never rendered
+    expect(screen.queryByText(/spend-cap/)).not.toBeInTheDocument();
+    // latest digest section: narrative + artifact links
+    expect(screen.getByText(/DIVD's coordinated disclosure/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Full run (JSON)" })).toHaveAttribute(
+      "href",
+      "https://my-imagestore.s3.nl-ams.scw.cloud/ot/digests/2026-12-03T10-27-09.002Z.json",
+    );
+    expect(screen.getByRole("link", { name: "Markdown" })).toHaveAttribute(
+      "href",
+      "https://my-imagestore.s3.nl-ams.scw.cloud/ot/digests/2026-12-03T10-27-09.002Z.md",
+    );
   });
 
-  it("shows the fleet note only for a conceivable coordinated scenario", () => {
-    mockUseOtFindings.mockReturnValue({
-      data: store([finding({ fleetScenario: true })]),
-      isPending: false,
-      error: null,
-    });
+  it("shows the vendor chip and the catalog-wide vendor count", () => {
+    mockUseOtFindings.mockReturnValue(
+      findingsResult(
+        store([
+          finding(),
+          finding({
+            title: "CVE-2026-80307: Sungrow EYE-SV600 command injection",
+            url: "https://nvd.nist.gov/vuln/detail/CVE-2026-80307",
+          }),
+        ]),
+      ),
+    );
     render(<Page />);
-    expect(screen.getByText(/coordinated fleet scenario conceivable/)).toBeInTheDocument();
+    expect(screen.getAllByText("Sungrow").length).toBeGreaterThan(0); // chip(s)
+    expect(screen.getByText(/Sungrow ×2/)).toBeInTheDocument();
+    expect(screen.getByText(/2 findings in the catalog/)).toBeInTheDocument();
+  });
+
+  it("strips the CVSS parenthetical from the displayed title but keeps the CVE id", () => {
+    render(<Page />);
+    const link = screen.getByRole("link", { name: "CVE-2026-80304: Sungrow EYE-SV600 logger auth bypass" });
+    expect(link).toHaveAttribute("href", "https://nvd.nist.gov/vuln/detail/CVE-2026-80304");
+    expect(screen.queryByText(/CVSS 9\.3/)).not.toBeInTheDocument();
+  });
+
+  it('shows the fleet badge for a boolean true and for the legacy string "true"', () => {
+    mockUseOtFindings.mockReturnValue(findingsResult(store([finding({ fleetScenario: true })])));
+    const { unmount } = render(<Page />);
+    expect(screen.getByText(/fleet-scale risk possible/)).toBeInTheDocument();
+    unmount();
+
+    mockUseOtFindings.mockReturnValue(
+      findingsResult(store([finding({ fleetScenario: "true" as unknown as boolean })])),
+    );
+    render(<Page />);
+    expect(screen.getByText(/fleet-scale risk possible/)).toBeInTheDocument();
+  });
+
+  it("renders the plain-language impact below the summary", () => {
+    mockUseOtFindings.mockReturnValue(
+      findingsResult(
+        store([finding({ impact: "Anyone on the internet can log into the logger and run commands on it." })]),
+      ),
+    );
+    render(<Page />);
+    const summary = screen.getByText("Auth bypass in the logger webserver.");
+    const impact = screen.getByText(/Anyone on the internet can log into the logger/);
+    expect(summary.compareDocumentPosition(impact)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
   it("marks listing-page citations with the caveat instead of a link", () => {
     mockUseOtFindings.mockReturnValue({
-      data: store([finding({ urlIsListing: true, url: "https://www.forescout.com/blog/" })]),
-      isPending: false,
-      error: null,
+      ...findingsResult(store([finding({ urlIsListing: true, url: "https://www.forescout.com/blog/" })])),
     });
     render(<Page />);
 
-    expect(screen.queryByRole("link", { name: "Sungrow iSolarCloud admin bypass" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /CVE-2026-80304/ })).not.toBeInTheDocument();
     expect(screen.getByText(/Citation is an index page, not the exact entry/)).toBeInTheDocument();
   });
 
   it("never renders a non-http citation as a link (stored-XSS guard)", () => {
-    mockUseOtFindings.mockReturnValue({
-      data: store([finding({ url: "javascript:alert(1)" })]),
-      isPending: false,
-      error: null,
-    });
+    mockUseOtFindings.mockReturnValue(findingsResult(store([finding({ url: "javascript:alert(1)" })])));
     render(<Page />);
 
-    expect(screen.queryByRole("link", { name: "Sungrow iSolarCloud admin bypass" })).not.toBeInTheDocument();
-    expect(screen.queryByText("Sungrow iSolarCloud admin bypass")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /CVE-2026-80304/ })).not.toBeInTheDocument();
+    expect(screen.getByText(/CVE-2026-80304/)).toBeInTheDocument();
     expect(screen.getByText(/Citation is not a web link/)).toBeInTheDocument();
   });
 
   it("renders the empty state when the catalog holds nothing", () => {
-    mockUseOtFindings.mockReturnValue({ data: store([]), isPending: false, error: null });
+    mockUseOtFindings.mockReturnValue(findingsResult(store([])));
     render(<Page />);
 
     expect(screen.getByText(/No findings yet — the digest runs on the 1st and 15th/)).toBeInTheDocument();
@@ -100,18 +157,16 @@ describe("OT digest page", () => {
   });
 
   it("shows the error banner on a failed store request", () => {
-    mockUseOtFindings.mockReturnValue({
-      data: undefined,
-      isPending: false,
-      error: new Error("Digest store request failed (403)"),
-    });
+    mockUseOtFindings.mockReturnValue(
+      findingsResult(undefined, { error: new Error("Digest store request failed (403)") }),
+    );
     render(<Page />);
 
     expect(screen.getByText(/Digest store request failed \(403\)/)).toBeInTheDocument();
   });
 
   it("shows the loading state while the store is being fetched", () => {
-    mockUseOtFindings.mockReturnValue({ data: undefined, isPending: true, error: null });
+    mockUseOtFindings.mockReturnValue(findingsResult(undefined, { isPending: true }));
     render(<Page />);
 
     expect(screen.getByText(/Loading digest/)).toBeInTheDocument();

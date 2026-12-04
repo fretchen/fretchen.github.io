@@ -8,7 +8,11 @@
  * The store's shape mirrors `ot_digest/src/store.ts` (`DigestFinding`, `OtStore`)
  * and is kept in sync manually — no cross-package import by design.
  */
-export const OT_FINDINGS_URL = "https://my-imagestore.s3.nl-ams.scw.cloud/ot/findings.json";
+export const OT_BASE_URL = "https://my-imagestore.s3.nl-ams.scw.cloud/";
+export const OT_FINDINGS_URL = `${OT_BASE_URL}ot/findings.json`;
+/** Pointer to the newest digest run — anonymous bucket listing is disabled, so this is how
+ *  a reader finds the latest narrative. */
+export const OT_LATEST_URL = `${OT_BASE_URL}ot/latest.json`;
 
 /** Weakness class of a finding — the bounded enum ot_digest's prompt contracts on. */
 export type OtWeakness = "identity" | "ota" | "cloud" | "local" | "exposure" | "unknown";
@@ -24,6 +28,9 @@ export interface OtFinding {
   /** Whether a coordinated fleet/blackout scenario is conceivable. */
   fleetScenario: boolean | "unclear";
   summary: string;
+  /** One plain-language sentence (no jargon) — what an attacker could do and who it affects.
+   *  Optional: findings from before the field existed simply don't have it. */
+  impact?: string;
   /** Set by the digest's listing-URL gate: the url is an index page, not the exact entry. */
   urlIsListing?: boolean;
   /** ISO timestamp of the run that added this url to the catalog. */
@@ -33,4 +40,15 @@ export interface OtFinding {
 export interface OtStore {
   updatedAt: string;
   findings: OtFinding[];
+}
+
+/** The ot/latest.json pointer: the newest run's summary plus the keys of its full artifacts. */
+export interface OtLatest {
+  runAt: string;
+  status: "complete" | "incomplete";
+  stoppedAt: string;
+  narrative: string;
+  /** Artifact keys relative to the bucket root. */
+  digestJson: string;
+  digestMd: string;
 }

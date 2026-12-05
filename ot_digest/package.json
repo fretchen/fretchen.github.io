@@ -6,6 +6,7 @@
   "main": "dist/digest.js",
   "scripts": {
     "build": "tsdown",
+    "compile-prompt": "tsx scripts/compile-prompt.mts",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",

@@ -30,11 +30,16 @@ export function vendorFromTitle(title: string): string | null {
   return null;
 }
 
+/** The finding's vendor: schema-v2 field first, title heuristic as fallback for older entries. */
+export function vendorOf(f: { vendor?: string; title: string }): string | null {
+  return f.vendor ?? vendorFromTitle(f.title);
+}
+
 /** Vendor → count over the catalog, for the "which vendor to watch" summary line. */
-export function vendorCounts(titles: string[]): [string, number][] {
+export function vendorCounts(findings: { vendor?: string; title: string }[]): [string, number][] {
   const counts = new Map<string, number>();
-  for (const title of titles) {
-    const vendor = vendorFromTitle(title);
+  for (const f of findings) {
+    const vendor = vendorOf(f);
     if (vendor) {
       counts.set(vendor, (counts.get(vendor) ?? 0) + 1);
     }

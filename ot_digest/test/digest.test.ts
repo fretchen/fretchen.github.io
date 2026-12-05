@@ -130,11 +130,14 @@ describe("runDigest (fake buyer)", () => {
         findings: [
           {
             title: "CVE-2026-80304: Sungrow logger auth bypass (CVSS 9.3 Critical)",
+            vendor: "Sungrow",
+            product: "EYE-SV600 data logger",
             source: "NVD",
             url: "https://nvd.nist.gov/vuln/detail/CVE-2026-80304",
             date: "2026-11-30",
             weakness: "identity",
             fleetScenario: "true", // models emit the string — the artifact must honor its type
+            exploited: "no",
             summary: "Auth bypass in the logger webserver.",
             impact: "Anyone on the internet can log into the logger and run commands on it.",
           },
@@ -145,7 +148,10 @@ describe("runDigest (fake buyer)", () => {
     const { artifact } = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now });
     expect(artifact.findings[0].fleetScenario).toBe(true);
     expect(artifact.findings[0].impact).toBe("Anyone on the internet can log into the logger and run commands on it.");
-    // and the coercion lands in the cumulative store too
+    // schema v2 fields land in the artifact and the store
+    expect(artifact.findings[0].vendor).toBe("Sungrow");
+    expect(artifact.findings[0].product).toBe("EYE-SV600 data logger");
+    expect(artifact.findings[0].exploited).toBe("no");
     expect((await loadStore(store)).findings[0].fleetScenario).toBe(true);
   });
 

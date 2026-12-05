@@ -97,6 +97,41 @@ describe("OT digest page", () => {
     expect(screen.getByText(/2 findings in the catalog/)).toBeInTheDocument();
   });
 
+  it("prefers the schema-v2 vendor field over the title heuristic and shows the product", () => {
+    mockUseOtFindings.mockReturnValue(
+      findingsResult(store([finding({ vendor: "Sungrow", product: "EYE-SV600 data logger" })])),
+    );
+    render(<Page />);
+    expect(screen.getByText("Sungrow")).toBeInTheDocument();
+    expect(screen.getByText("EYE-SV600 data logger")).toBeInTheDocument();
+    expect(screen.getByText(/Sungrow ×1/)).toBeInTheDocument();
+  });
+
+  it("badges actively exploited findings and sorts them first even when older", () => {
+    const disclosed = finding({
+      title: "CVE-2026-99999: Huawei SUN2000 issue",
+      url: "https://nvd.nist.gov/vuln/detail/CVE-2026-99999",
+      date: "2026-12-01",
+      vendor: "Huawei",
+      exploited: "no",
+    });
+    const exploited = finding({
+      title: "CVE-2026-80304: Sungrow logger auth bypass",
+      url: "https://nvd.nist.gov/vuln/detail/CVE-2026-80304",
+      date: "2026-11-20", // older, but exploited — must sort first
+      vendor: "Sungrow",
+      exploited: "yes",
+    });
+    mockUseOtFindings.mockReturnValue(findingsResult(store([disclosed, exploited])));
+    render(<Page />);
+
+    expect(screen.getByText(/actively exploited/)).toBeInTheDocument();
+    const articles = screen.getAllByRole("article");
+    expect(articles).toHaveLength(2);
+    expect(articles[0].textContent).toContain("CVE-2026-80304");
+    expect(articles[1].textContent).toContain("CVE-2026-99999");
+  });
+
   it("strips the CVSS parenthetical from the displayed title but keeps the CVE id", () => {
     render(<Page />);
     const link = screen.getByRole("link", { name: "CVE-2026-80304: Sungrow EYE-SV600 logger auth bypass" });

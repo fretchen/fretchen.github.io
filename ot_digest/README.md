@@ -46,12 +46,15 @@ marked `urlIsListing`.
 | Key                           | ACL         | Written   | Contents                                                   |
 | ----------------------------- | ----------- | --------- | ---------------------------------------------------------- |
 | `ot/findings.json`            | public-read | every run | cumulative store `{ updatedAt, findings[] }`               |
+| `ot/latest.json`              | public-read | every run | pointer to the newest run: narrative + artifact keys       |
 | `ot/digests/<runAt>.json`     | public-read | every run | append-only run artifact: status, spend, findings, notes   |
 | `ot/digests/<runAt>.md`       | public-read | every run | append-only rendered digest — the readable link            |
 | `ot-internal/channels/*.json` | private     | on change | buyer channel context, so an open channel survives deploys |
 
-The store grows unboundedly by design — it is a catalog, nothing is deleted. Reader URL:
-`getS3BaseUrl() + "ot/findings.json"` from `@fretchen/s3-utils`.
+The store grows unboundedly by design — it is a catalog, nothing is deleted. Reader URLs:
+`getS3BaseUrl() + "ot/findings.json"` and `getS3BaseUrl() + "ot/latest.json"` from
+`@fretchen/s3-utils` (anonymous bucket listing is disabled, so `ot/latest.json` is how a
+reader finds the newest run).
 
 ## Development
 

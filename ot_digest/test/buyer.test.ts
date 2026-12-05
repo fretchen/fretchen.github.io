@@ -7,6 +7,7 @@
 import { describe, it, expect } from "vitest";
 import { getSettlementTokens, type SettlementTokenInfo } from "@fretchen/chain-utils";
 import { selectBuyerToken, SpendLedger, StoreChannelStorage, DEPOSIT_FLOOR, SPEND_CAP, NETWORK } from "../buyer.js";
+import { channelKey } from "../store.js";
 import { MemoryStore } from "./memoryStore.js";
 
 const eure = (address = "0x" + "e".repeat(40)): SettlementTokenInfo => ({
@@ -200,5 +201,20 @@ describe("SpendLedger in an 18-decimal token", () => {
     await usdcStorage.set("0xusdcchannel", { chargedCumulativeAmount: "999999" } as never);
     await eureStorage.hydrate();
     expect(eureStorage.chargedTotalAtomic()).toBe(0n); // the USDC record stays out
+  });
+
+  it("reset() deletes every persisted context of the token and clears the memory copy", async () => {
+    const token = eure();
+    const store = new MemoryStore();
+    const storage = new StoreChannelStorage(store, token.address);
+    await storage.set("0xaaa", { chargedCumulativeAmount: "100" } as never);
+    await storage.set("0xbbb", { chargedCumulativeAmount: "200" } as never);
+    expect(storage.chargedTotalAtomic()).toBe(300n);
+
+    await storage.reset();
+
+    expect(storage.chargedTotalAtomic()).toBe(0n);
+    expect(await store.list("ot-internal/channels/")).toEqual([]);
+    expect(store.deletes).toEqual([channelKey(token.address, "0xaaa"), channelKey(token.address, "0xbbb")]);
   });
 });

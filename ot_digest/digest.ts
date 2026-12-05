@@ -23,19 +23,21 @@ import {
   type ChatMessage,
   type ToolCall,
 } from "./agent.js";
-import { createBuyer, SpendLedger, type Buyer } from "./buyer.js";
+import { createBuyer, SpendLedger, type Buyer, type PaidFetch } from "./buyer.js";
 import {
   defaultStore,
   DIGEST_MD_PUT_OPTS,
   DIGEST_PUT_OPTS,
   digestJsonKey,
   digestMdKey,
+  LATEST_KEY,
   loadStore,
   mergeFindings,
   STORE_KEY,
   STORE_PUT_OPTS,
   type DigestArtifact,
   type KeyValueStore,
+  type OtLatest,
   type OtStore,
 } from "./store.js";
 
@@ -83,6 +85,31 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts): Promise<Run
   const buyer = opts.buyer ?? (await createBuyer({ privateKey: opts.privateKey!, store }));
   const ledger = new SpendLedger(buyer.storage, buyer.token);
 
+  // Self-healing channel recovery. A 402 cumulative_exceeds_balance means the persisted
+  // channel record over-claims escrow: seller-side sweeps claim vouchers and refund the
+  // leftover escrow on-chain, and the client record never sees that. The record then blocks
+  // every new voucher (maxClaimable > on-chain balance) while the client believes it has
+  // enough and never re-deposits. Reset the records once and retry — the SDK re-deposits
+  // (deposit floor 0.50, wallet-funded) and the corrective-402 flow re-syncs the true
+  // cumulative. Harmless with the seller-reported ledger: the corrective jump no longer
+  // counts as run spend. A second failure with the same error reaches the caller's existing
+  // "fund the buyer wallet" message, which is then honest.
+  let channelResetDone = false;
+  const fetchWithPayment: PaidFetch = async (input, init) => {
+    const res = await buyer.fetchWithPayment(input, init);
+    const isStaleRecord402 = res.status === 402 && (await res.clone().text()).includes("cumulative_exceeds_balance");
+    if (isStaleRecord402 && !channelResetDone) {
+      channelResetDone = true;
+      console.warn(
+        "402 cumulative_exceeds_balance: channel record over-claims escrow (seller-side claim/refund invisible locally) — resetting channel records, retrying once",
+      );
+      await buyer.storage.reset();
+      await buyer.storage.hydrate();
+      return buyer.fetchWithPayment(input, init);
+    }
+    return res;
+  };
+
   // One paid chat hop, retried once on the twin's 40 s timeout: the bunny edge kills requests at
   // ~59 s, so the twin races the upstream completion at 40 s and answers this 500 with the lock
   // released and NOTHING SETTLED (llm_routes.ts) — a timed-out hop is free, a retry is safe.
@@ -90,7 +117,7 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts): Promise<Run
   const chat = async (messages: ChatMessage[], tools: AgentTool[] | undefined): Promise<AssistantMsg> => {
     for (let attempt = 1; ; attempt++) {
       const body = tools ? { model: MODEL, messages, tools } : { model: MODEL, messages };
-      const res = await buyer.fetchWithPayment(LLM_SELLER, {
+      const res = await fetchWithPayment(LLM_SELLER, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
@@ -127,10 +154,10 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts): Promise<Run
     let kind: string;
     if (tc.function.name === "search_web") {
       kind = `search_web "${(args.q ?? "").slice(0, 60)}"`;
-      res = await buyer.fetchWithPayment(`${WEB_SELLER}/search?q=${encodeURIComponent(args.q ?? "")}`);
+      res = await fetchWithPayment(`${WEB_SELLER}/search?q=${encodeURIComponent(args.q ?? "")}`);
     } else if (tc.function.name === "fetch_url") {
       kind = `fetch_url ${(args.url ?? "").slice(0, 80)}`;
-      res = await buyer.fetchWithPayment(`${WEB_SELLER}/fetch?url=${encodeURIComponent(args.url ?? "")}`);
+      res = await fetchWithPayment(`${WEB_SELLER}/fetch?url=${encodeURIComponent(args.url ?? "")}`);
     } else {
       return JSON.stringify({ error: `unknown tool ${tc.function.name}` });
     }
@@ -152,6 +179,13 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts): Promise<Run
   for (const f of digest.findings) {
     if (!f.title || !f.url || !f.date || !f.weakness) {
       throw new Error("finding missing fields: " + JSON.stringify(f).slice(0, 200));
+    }
+    // The prompt contracts `true | false | "unclear"`, but models emit the strings "true"/
+    // "false" — coerce here so the artifact honors its own type (a 2026-12-03 run stored "true").
+    if (f.fleetScenario === ("true" as unknown)) {
+      f.fleetScenario = true;
+    } else if (f.fleetScenario === ("false" as unknown)) {
+      f.fleetScenario = false;
     }
   }
   // Cap defensively too — the prompt bounds the model, this bounds the artifact.
@@ -180,6 +214,16 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts): Promise<Run
   await store.put(STORE_KEY, JSON.stringify(next, null, 2) + "\n", STORE_PUT_OPTS);
   await store.put(digestJsonKey(runAt), JSON.stringify(artifact, null, 2) + "\n", DIGEST_PUT_OPTS);
   await store.put(digestMdKey(runAt), renderMarkdown(artifact), DIGEST_MD_PUT_OPTS);
+  // Reader entry point: the newest run's summary without bucket listing.
+  const latest: OtLatest = {
+    runAt,
+    status: artifact.status,
+    stoppedAt: artifact.stoppedAt,
+    narrative: artifact.narrative,
+    digestJson: digestJsonKey(runAt),
+    digestMd: digestMdKey(runAt),
+  };
+  await store.put(LATEST_KEY, JSON.stringify(latest, null, 2) + "\n", STORE_PUT_OPTS);
 
   return { artifact, store: next, added: added.length };
 }

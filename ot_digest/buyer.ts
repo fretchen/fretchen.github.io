@@ -140,6 +140,18 @@ export class StoreChannelStorage implements ClientChannelStorage {
     await this.store.delete(channelKey(this.tokenAddress, id));
   }
 
+  /** Deletes all persisted channel contexts for this token and clears the memory copy.
+   *  Used when a 402 cumulative_exceeds_balance proves the record stale: seller-side
+   *  claims/refunds are not pushed to the client, so the record can over-claim escrow.
+   *  After a reset the SDK re-deposits and the corrective flow re-syncs the true cumulative. */
+  async reset(): Promise<void> {
+    const prefix = `${CHANNEL_PREFIX}${this.tokenAddress.toLowerCase()}/`;
+    for (const key of await this.store.list(prefix)) {
+      await this.store.delete(key);
+    }
+    this.contexts.clear();
+  }
+
   /** Lifetime charge across this token's channels, in its atomic units — the ledger's source of truth. */
   chargedTotalAtomic(): bigint {
     let total = 0n;

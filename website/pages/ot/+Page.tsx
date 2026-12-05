@@ -3,8 +3,9 @@ import { css } from "../../styled-system/css";
 import { titleBar } from "../../layouts/shared";
 import { Link } from "../../components/Link";
 import { useIsMounted } from "../../hooks/useIsMounted";
-import { useOtFindings } from "../../hooks/useOtFindings";
-import type { OtFinding, OtWeakness } from "../../utils/otApi";
+import { useOtFindings, useOtLatest } from "../../hooks/useOtFindings";
+import { OT_BASE_URL, type OtFinding } from "../../utils/otApi";
+import { vendorCounts, vendorFromTitle } from "../../utils/otVendor";
 
 // ===== Styles =====
 
@@ -21,11 +22,23 @@ const errorBanner = css({
   fontSize: "sm",
 });
 
-const headline = css({ fontSize: "3xl", fontWeight: "bold", color: "text", lineHeight: "tight" });
+const subline = css({ fontSize: "sm", color: "textMuted", marginBottom: "lg" });
 
-const subline = css({ fontSize: "sm", color: "textMuted", marginBottom: "md" });
+const sectionTitle = css({ fontSize: "xl", fontWeight: "bold", color: "text", marginBottom: "sm" });
 
-const statusLine = css({ fontSize: "sm", color: "textMuted", marginBottom: "lg" });
+const latestBox = css({
+  padding: "lg",
+  marginBottom: "xl",
+  border: "1px solid token(colors.border)",
+  borderRadius: "sm",
+  backgroundColor: "surface",
+});
+
+const narrative = css({ fontSize: "md", color: "text", lineHeight: "relaxed", whiteSpace: "pre-line" });
+
+const artifactLinks = css({ fontSize: "xs", color: "textMuted", marginTop: "sm" });
+
+const statusLine = css({ fontSize: "sm", color: "textMuted", marginBottom: "md" });
 
 const list = css({ display: "flex", flexDirection: "column", gap: "md" });
 
@@ -55,38 +68,50 @@ const chip = css({
   fontSize: "xs",
 });
 
-const fleetNote = css({ color: "brand", fontSize: "xs" });
+const vendorChip = css({
+  paddingX: "sm",
+  paddingY: "xs",
+  borderRadius: "sm",
+  backgroundColor: "surface",
+  border: "1px solid token(colors.brand)",
+  color: "brand",
+  fontSize: "xs",
+  fontWeight: "semibold",
+});
+
+const fleetNote = css({ color: "danger", fontSize: "xs", fontWeight: "semibold" });
 
 const caveat = css({ color: "warning", fontSize: "xs", fontStyle: "italic" });
 
 const summary = css({ fontSize: "sm", color: "gray.600" });
 
-// ===== Content =====
+const impact = css({ fontSize: "sm", color: "text", marginTop: "xs" });
 
-const WEAKNESS_LABELS: Record<OtWeakness, string> = {
-  identity: "Identity / Auth",
-  ota: "Update path",
-  cloud: "Cloud platform",
-  local: "Local interfaces",
-  exposure: "Internet exposure",
-  unknown: "Unknown",
-};
+// ===== Content helpers =====
 
 /** Only web links render as anchors — a finding url is model output shaped by fetched web
  *  content (prompt injection), and a `javascript:`-style href would be stored XSS. */
 const isHttpUrl = (url: string): boolean => /^https?:\/\//.test(url);
 
+/** CVSS scores are jargon for the audience — strip the parenthetical from the displayed
+ *  title; the full title with the score stays on the linked source page. */
+const displayTitle = (title: string): string => title.replace(/\s*\(CVSS[^)]*\)/i, "").trim();
+
+/** The store contract says boolean, but early runs stored the string "true" — tolerate both. */
+const isFleetRisk = (f: OtFinding): boolean => f.fleetScenario === true || (f.fleetScenario as unknown) === "true";
+
 function Finding({ finding }: { finding: OtFinding }) {
   const linkable = !finding.urlIsListing && isHttpUrl(finding.url);
+  const vendor = vendorFromTitle(finding.title);
   return (
     <article className={item}>
       {linkable ? (
         <a className={itemTitle} href={finding.url}>
-          {finding.title}
+          {displayTitle(finding.title)}
         </a>
       ) : (
         <>
-          <div className={itemTitle}>{finding.title}</div>
+          <div className={itemTitle}>{displayTitle(finding.title)}</div>
           <div className={caveat}>
             {finding.urlIsListing
               ? // The digest's listing-URL gate: the citation is an index page, so there
@@ -97,12 +122,13 @@ function Finding({ finding }: { finding: OtFinding }) {
         </>
       )}
       <div className={meta}>
+        {vendor && <span className={vendorChip}>{vendor}</span>}
         <span className={chip}>{finding.date}</span>
         <span className={chip}>{finding.source}</span>
-        <span className={chip}>{WEAKNESS_LABELS[finding.weakness]}</span>
-        {finding.fleetScenario === true && <span className={fleetNote}>coordinated fleet scenario conceivable</span>}
+        {isFleetRisk(finding) && <span className={fleetNote}>fleet-scale risk possible</span>}
       </div>
       <p className={summary}>{finding.summary}</p>
+      {finding.impact && <p className={impact}>{finding.impact}</p>}
     </article>
   );
 }
@@ -112,18 +138,19 @@ export default function Page() {
   // The mounted guard keeps the prerendered HTML and the first client render
   // identical instead of flashing the fetched state (analytics-page pattern).
   const hasMounted = useIsMounted();
+  const latest = useOtLatest();
   const { data: store, isPending, error } = useOtFindings();
 
   const findings = store?.findings ?? [];
+  const counts = vendorCounts(findings.map((f) => f.title));
 
   return (
     <div className={container}>
       <h1 className={titleBar.title}>OT Security Digest</h1>
-      <div className={headline}>PV-inverter security findings</div>
       <p className={subline}>
-        A bi-weekly digest of new CVEs, advisories and lab reports around solar inverters, storage and monitoring clouds
-        — researched and written by an autonomous agent that{" "}
-        <Link href="/blog/40/">pays for its own LLM and web-search calls</Link>.
+        Compiled by an autonomous AI agent — a snapshot of the last 14 days, not a complete picture.
+        {latest.data && <> Stand: {latest.data.runAt.slice(0, 10)}.</>} <Link href="/blog/40/">How this is made</Link>:
+        the agent pays for its own LLM and web-search calls.
       </p>
 
       {!hasMounted ? (
@@ -136,13 +163,37 @@ export default function Page() {
             </div>
           )}
 
+          {latest.data && (
+            <section className={latestBox}>
+              <h2 className={sectionTitle}>Latest digest — {latest.data.runAt.slice(0, 10)}</h2>
+              <p className={narrative}>{latest.data.narrative}</p>
+              <p className={artifactLinks}>
+                <a href={OT_BASE_URL + latest.data.digestJson}>Full run (JSON)</a>
+                {" · "}
+                <a href={OT_BASE_URL + latest.data.digestMd}>Markdown</a>
+              </p>
+            </section>
+          )}
+
+          <h2 className={sectionTitle}>All findings</h2>
+
           {isPending ? (
             <p className={infoBox}>Loading digest...</p>
           ) : (
             <>
               <div className={statusLine}>
-                {findings.length} {findings.length === 1 ? "finding" : "findings"} in the catalog · updated{" "}
+                {findings.length} {findings.length === 1 ? "finding" : "findings"} in the catalog · store updated{" "}
                 {store?.updatedAt.slice(0, 10) ?? "—"}
+                {counts.length > 0 && (
+                  <>
+                    {" · "}
+                    {counts.map(([vendor, n]) => (
+                      <span key={vendor} className={chip}>
+                        {vendor} ×{n}
+                      </span>
+                    ))}
+                  </>
+                )}
               </div>
 
               {findings.length === 0 ? (

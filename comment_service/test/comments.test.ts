@@ -675,6 +675,23 @@ describe("comments.ts", () => {
       const res = await handle(mk("198.51.100.77, 10.0.0.99"), {});
       expect(res.statusCode).toBe(429);
     });
+
+    test("rate limit keys on x-envoy-external-address — XFF rotation cannot bypass it", async () => {
+      const mk = (xff: string) => ({
+        httpMethod: "POST",
+        headers: { "X-Forwarded-For": xff, "X-Envoy-External-Address": "64.118.143.19" },
+        body: JSON.stringify({ text: "Hello", page: "/blog/test" }),
+      });
+
+      // A bot rotating fake first entries (as the real ones did: 203.0.113.21/.22/.23)
+      for (let i = 0; i < 3; i++) {
+        const res = await handle(mk(`203.0.113.2${i}`), {});
+        expect(res.statusCode).toBe(201);
+      }
+
+      const res = await handle(mk("203.0.113.99"), {});
+      expect(res.statusCode).toBe(429);
+    });
   });
 
   // ===== EMAIL NOTIFICATION =====
@@ -876,13 +893,14 @@ describe("comments.ts", () => {
       );
 
       const stored = JSON.parse(mockPutS3Object.mock.calls[0][1] as string);
-      expect(stored.agentMeta.ip).toBe("203.0.113.21");
+      // agentMeta.ip is the unspoofable gateway address, not the injected XFF entry
+      expect(stored.agentMeta.ip).toBe("64.118.143.19");
       expect(stored.agentMeta.userAgent).toBe("BotUA/1.0");
       expect(stored.agentMeta.headers["x-forwarded-for"]).toBe("203.0.113.21");
       expect(stored.agentMeta.headers["x-envoy-external-address"]).toBe("64.118.143.19");
     });
 
-    test("agentMeta.ip is the first XFF entry even when the LB appends internal hops", async () => {
+    test("agentMeta.ip falls back to the first XFF entry without an envoy address", async () => {
       await handle(
         {
           httpMethod: "POST",

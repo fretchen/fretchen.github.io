@@ -137,11 +137,18 @@ function pageHash(page: string): string {
   return crypto.createHash("sha256").update(page).digest("hex").slice(0, 16);
 }
 
-// The LB appends per-request-varying internal hops to X-Forwarded-For
-// ("client, gateway, 100.96.x.y" — the tail differs on every request), so the
-// full chain must not be used as a key: only the first entry is stable per client.
-function clientIp(xff?: string): string {
-  const first = xff?.split(",")[0].trim();
+// Client IP for rate limiting and agentMeta. The gateway sets x-envoy-external-address
+// (== x-real-ip) to the unspoofable connecting client IP — verified live: it stays the
+// real source IP even when the client injects a fake X-Forwarded-For chain (the bots
+// rotate TEST-NET addresses in XFF; their envoy address never changed). XFF's first
+// entry is only the fallback: it is client-controlled, and the LB appends per-request
+// internal hops, so neither the full chain nor any single XFF entry is trustworthy.
+function clientIp(headers: Record<string, string>): string {
+  const envoy = headers["x-envoy-external-address"]?.trim();
+  if (envoy) {
+    return envoy;
+  }
+  const first = headers["x-forwarded-for"]?.split(",")[0].trim();
   return first || "unknown";
 }
 
@@ -234,7 +241,7 @@ function buildAgentMeta(event: ScalewayEvent, honeypot: string, rawBytes: number
   }
   const meta: AgentMeta = {
     userAgent: String(headers["user-agent"] ?? "").slice(0, AGENT_HEADER_VALUE_MAX),
-    ip: clientIp(headers["x-forwarded-for"]).slice(0, AGENT_HEADER_VALUE_MAX),
+    ip: clientIp(headers).slice(0, AGENT_HEADER_VALUE_MAX),
     headers: selected,
     honeypot: honeypot.slice(0, HONEYPOT_MAX_LENGTH),
     bytes: rawBytes,
@@ -403,8 +410,8 @@ async function handlePostComment(event: ScalewayEvent, corsHeaders: Record<strin
     };
   }
 
-  // Rate limiting by source IP — first X-Forwarded-For entry (client-visible part)
-  const ip = clientIp(event.headers?.["x-forwarded-for"]);
+  // Rate limiting by source IP — unspoofable gateway address, XFF first entry fallback
+  const ip = clientIp(event.headers ?? {});
   if (isRateLimited(ip)) {
     return {
       statusCode: 429,

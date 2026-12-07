@@ -659,6 +659,22 @@ describe("comments.ts", () => {
       const res = await handle(mk("203.0.113.22"), {});
       expect(res.statusCode).toBe(201);
     });
+
+    test("rate limit keys on the first XFF entry — the LB appends varying hops to the chain", async () => {
+      const mk = (xff: string) => ({
+        httpMethod: "POST",
+        headers: { "X-Forwarded-For": xff },
+        body: JSON.stringify({ text: "Hello", page: "/blog/test" }),
+      });
+
+      for (let i = 0; i < 3; i++) {
+        await handle(mk(`198.51.100.77, 10.0.0.${i}`), {});
+      }
+
+      // Same client entry, different appended hops: must still hit the limit.
+      const res = await handle(mk("198.51.100.77, 10.0.0.99"), {});
+      expect(res.statusCode).toBe(429);
+    });
   });
 
   // ===== EMAIL NOTIFICATION =====
@@ -864,6 +880,20 @@ describe("comments.ts", () => {
       expect(stored.agentMeta.userAgent).toBe("BotUA/1.0");
       expect(stored.agentMeta.headers["x-forwarded-for"]).toBe("203.0.113.21");
       expect(stored.agentMeta.headers["x-envoy-external-address"]).toBe("64.118.143.19");
+    });
+
+    test("agentMeta.ip is the first XFF entry even when the LB appends internal hops", async () => {
+      await handle(
+        {
+          httpMethod: "POST",
+          headers: { "X-Forwarded-For": "198.51.100.77, 64.118.143.19, 100.96.4.183" },
+          body: JSON.stringify({ text: "hi", page: "/blog/test", website: "http://spam.example" }),
+        },
+        {},
+      );
+
+      const stored = JSON.parse(mockPutS3Object.mock.calls[0][1] as string);
+      expect(stored.agentMeta.ip).toBe("198.51.100.77");
     });
 
     test("normal comments carry no agentMeta", async () => {

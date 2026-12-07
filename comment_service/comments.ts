@@ -137,6 +137,14 @@ function pageHash(page: string): string {
   return crypto.createHash("sha256").update(page).digest("hex").slice(0, 16);
 }
 
+// The LB appends per-request-varying internal hops to X-Forwarded-For
+// ("client, gateway, 100.96.x.y" — the tail differs on every request), so the
+// full chain must not be used as a key: only the first entry is stable per client.
+function clientIp(xff?: string): string {
+  const first = xff?.split(",")[0].trim();
+  return first || "unknown";
+}
+
 function sanitize(input: string, maxLength: number): string {
   return input
     .replace(/<[^>]*>/g, "")
@@ -226,7 +234,7 @@ function buildAgentMeta(event: ScalewayEvent, honeypot: string, rawBytes: number
   }
   const meta: AgentMeta = {
     userAgent: String(headers["user-agent"] ?? "").slice(0, AGENT_HEADER_VALUE_MAX),
-    ip: String(headers["x-forwarded-for"] ?? "unknown").slice(0, AGENT_HEADER_VALUE_MAX),
+    ip: clientIp(headers["x-forwarded-for"]).slice(0, AGENT_HEADER_VALUE_MAX),
     headers: selected,
     honeypot: honeypot.slice(0, HONEYPOT_MAX_LENGTH),
     bytes: rawBytes,
@@ -395,8 +403,8 @@ async function handlePostComment(event: ScalewayEvent, corsHeaders: Record<strin
     };
   }
 
-  // Rate limiting by source IP
-  const ip = event.headers?.["x-forwarded-for"] ?? "unknown";
+  // Rate limiting by source IP — first X-Forwarded-For entry (client-visible part)
+  const ip = clientIp(event.headers?.["x-forwarded-for"]);
   if (isRateLimited(ip)) {
     return {
       statusCode: 429,

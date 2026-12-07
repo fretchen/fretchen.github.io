@@ -35,8 +35,11 @@ and rendered digest). `npm run dev:live` runs the same against real S3 (needs
 
 Every run ends in an artifact. A run stopped by the spend cap or the hop budget is
 `status: "incomplete"` with the stop reason (`spend-cap`, `tool-cap`, `max-hops`,
-`wrap-up-timeout`, `unparseable-answer`) recorded — only hard failures (no buyer key, seller
-down, a final answer that is valid JSON but the wrong shape) exit 500. The finding shape
+`wrap-up-timeout`, `wrap-up-failed`, `unparseable-answer`) recorded — only hard failures (no
+buyer key, a mid-loop seller outage, a final answer that is valid JSON but the wrong shape)
+exit 500. LLM-seller 5xx responses settle nothing (settlement happens only after a completed
+answer), so each hop retries any 5xx once for free, and a failed wrap-up is floored with the
+notes kept instead of crashing the run. The finding shape
 (`DigestFinding` in `store.ts`): title, source, permalink url, date, weakness class,
 fleet/blackout flag, summary; findings citing a listing page instead of the exact entry are
 marked `urlIsListing`.

@@ -125,8 +125,14 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts): Promise<Run
       ledger.record("llm hop", res);
       if (!res.ok) {
         const text = (await res.text()).slice(0, 400);
-        if (res.status === 500 && text.includes("40 s bound") && attempt < 2) {
-          console.log("llm hop hit the twin's 40 s bound (settled nothing, free) — retrying once");
+        // Any 5xx from the llm seller settles nothing — settlement happens only after a
+        // completed answer; the twin's 40 s bound and upstream errors ("Could not reach
+        // Mistral: 520") both release the channel lock without charging — so one free retry
+        // per hop is safe for all of them, not just the 40 s bound.
+        if (res.status >= 500 && attempt < 2) {
+          console.log(
+            `llm hop failed with HTTP ${res.status} (settled nothing, free) — retrying once: ${text.slice(0, 120)}`,
+          );
           continue;
         }
         if (res.status === 402 && text.includes("cumulative_exceeds_balance")) {

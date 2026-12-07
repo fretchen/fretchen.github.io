@@ -263,6 +263,40 @@ describe("runDigest (fake buyer)", () => {
     expect(artifact.spend).toBeCloseTo(0.01, 6);
   });
 
+  it("retries any llm-seller 5xx once for free, then completes", async () => {
+    const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
+    const upstream520 = new Response(JSON.stringify({ error: "Could not reach Mistral: 520" }), { status: 500 });
+    const buyer = makeBuyer(store, [upstream520, completeMsg]);
+    const { artifact } = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now });
+    expect(artifact.status).toBe("complete"); // the free retry succeeded
+  });
+
+  it("floors a wrap-up whose seller calls keep failing (520) — artifact written, not crashed", async () => {
+    const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
+    const upstream520 = () => new Response(JSON.stringify({ error: "Could not reach Mistral: 520" }), { status: 500 });
+    const toolMsg = {
+      role: "assistant" as const,
+      content: null,
+      tool_calls: [
+        {
+          id: "n1",
+          function: { name: "note_findings", arguments: JSON.stringify({ findings: [{ claim: "a claim" }] }) },
+        },
+      ],
+    };
+    // hop 1 takes a note and pushes the run over the cap (0.26 > 0.25 USDC) → the next hop is
+    // the wrap-up, whose two attempts both fail upstream
+    const buyer = makeBuyer(store, [toolMsg, upstream520(), upstream520()], () => {
+      void buyer.storage.set(CHANNEL_ID, { chargedCumulativeAmount: "260000" } as never);
+    });
+    const { artifact } = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now });
+    expect(artifact.status).toBe("incomplete");
+    expect(artifact.stoppedAt).toBe("wrap-up-failed");
+    expect(artifact.narrative).toContain("seller side");
+    expect(artifact.notes).toEqual([{ claim: "a claim" }]);
+    expect(store.objects.has(STORE_KEY)).toBe(true); // the run ended in an artifact, not a crash
+  });
+
   it("throws on a wrongly-shaped final answer without writing artifacts", async () => {
     const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
     const wrongShape = { role: "assistant" as const, content: JSON.stringify({ prose: "not the contract" }) };

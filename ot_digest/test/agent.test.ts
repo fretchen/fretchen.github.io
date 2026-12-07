@@ -225,6 +225,33 @@ describe("runAgent", () => {
     expect(run.notes).toEqual([{ claim: "a claim" }]);
   });
 
+  it("floors a wrap-up whose seller call fails upstream (520), keeping the notes", async () => {
+    const noteCall = call("n1", "note_findings", { findings: [{ claim: "a claim", status: "open" }] });
+    let capped = false;
+    let hop = 0;
+    const deps: AgentDeps = {
+      today,
+      spendCapped: () => capped,
+      execPaid: async () => JSON.stringify({ status: "ok" }),
+      // hop 1 takes a note and trips the cap; the wrap-up hop fails on the seller's upstream
+      // ("Could not reach Mistral: 520") — nothing settles, and the run must still end in an artifact
+      chat: async () => {
+        hop++;
+        if (hop === 1) {
+          capped = true;
+          return assistant(null, [noteCall]);
+        }
+        throw new Error('llm seller HTTP 500: {"error":"Could not reach Mistral: 520 "}');
+      },
+    };
+    const run = await runAgent(deps);
+    expect(run.status).toBe("incomplete");
+    expect(run.stoppedAt).toBe("wrap-up-failed");
+    expect(run.digest.findings).toEqual([]);
+    expect(run.digest.narrative).toContain("seller side");
+    expect(run.notes).toEqual([{ claim: "a claim" }]);
+  });
+
   it("floors a non-JSON final answer instead of throwing, keeping the notes", async () => {
     const noteCall = call("n1", "note_findings", { findings: [{ claim: "a claim", status: "open" }] });
     const { deps } = makeDeps([assistant(null, [noteCall]), assistant("Nothing new — summary in prose.")]);

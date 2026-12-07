@@ -183,7 +183,8 @@ interface PaidResultRef {
  * Deliberately allowed past the spend cap — overshoot bounded by one metered call. The raw paid
  * results are all compacted first (the model answers from its notes, and the smaller input is
  * faster and cheaper); the output is bounded by the prompt's MAX_FINDINGS. If the wrap-up hop
- * still fails on the twin's 40 s bound, the caller's floor keeps the notes instead of crashing.
+ * fails at all (twin's 40 s bound, upstream 5xx, …), the caller's floor keeps the notes instead
+ * of crashing — a failed wrap-up settles nothing.
  */
 async function wrapUp(
   deps: AgentDeps,
@@ -210,7 +211,10 @@ async function wrapUp(
       // wrap-up timeout: notes kept, nothing further charged.
       return { digest: unparseableFloor(err), stoppedAt: "unparseable-answer" };
     }
-    throw err;
+    // Any other wrap-up failure (e.g. the seller's upstream 5xx, "Could not reach Mistral") also
+    // settles nothing and must not crash the run: the notes are the valuable part of a
+    // budget-exhausted run, so floor it the same way.
+    return { digest: wrapUpFailedFloor(err), stoppedAt: "wrap-up-failed" };
   }
 }
 
@@ -230,6 +234,18 @@ function unparseableFloor(err: unknown): DigestResult {
   return {
     narrative:
       `The model's final answer was not valid JSON (${detail}). Nothing further was charged. ` +
+      "The research notes are preserved in this run artifact; re-run the digest.",
+    findings: [],
+  };
+}
+
+/** Floor for a wrap-up hop that failed on the seller side (e.g. upstream 5xx): nothing was
+ *  settled, and the notes are kept instead of crashing the run. */
+function wrapUpFailedFloor(err: unknown): DigestResult {
+  const detail = String((err as Error).message).slice(0, 200);
+  return {
+    narrative:
+      `The final wrap-up call failed on the seller side (${detail}). Nothing further was charged. ` +
       "The research notes are preserved in this run artifact; re-run the digest.",
     findings: [],
   };

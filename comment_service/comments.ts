@@ -93,8 +93,17 @@ function getCorsHeaders(origin?: string): Record<string, string> {
 // returned by the API, and the POST 201 response must not disclose suspectedAgent
 // either — the bot should believe its post went through unflagged. GET keeps the
 // flag so the UI can render the 🤖 badge on other users' flagged comments.
-function toPublicComment(c: Comment, includeAgentFlag: boolean): Omit<Comment, "agentMeta"> {
-  const pub: Omit<Comment, "agentMeta"> = {
+interface PublicComment {
+  id: string;
+  name: string;
+  text: string;
+  page: string;
+  timestamp: string;
+  suspectedAgent?: boolean;
+}
+
+function toPublicComment(c: Comment, includeAgentFlag: boolean): PublicComment {
+  const pub: PublicComment = {
     id: c.id,
     name: c.name,
     text: c.text,
@@ -105,6 +114,23 @@ function toPublicComment(c: Comment, includeAgentFlag: boolean): Omit<Comment, "
     pub.suspectedAgent = c.suspectedAgent;
   }
   return pub;
+}
+
+// HTTP header names are case-insensitive, but the Scaleway gateway delivers them
+// capitalized (X-Forwarded-For, User-Agent, Origin) while every lookup here is
+// lowercase. Normalize once at handler entry so lookups cannot silently miss.
+function normalizeHeaders(headers?: Record<string, string>): Record<string, string> | undefined {
+  if (!headers) {
+    return headers;
+  }
+  const lower: Record<string, string> = {};
+  for (const [k, v] of Object.entries(headers)) {
+    const lk = k.toLowerCase();
+    if (!(lk in lower)) {
+      lower[lk] = v;
+    }
+  }
+  return lower;
 }
 
 function pageHash(page: string): string {
@@ -199,7 +225,7 @@ function buildAgentMeta(event: ScalewayEvent, honeypot: string, rawBytes: number
     }
   }
   const meta: AgentMeta = {
-    userAgent: String(headers["user-agent"] ?? headers["User-Agent"] ?? "").slice(0, AGENT_HEADER_VALUE_MAX),
+    userAgent: String(headers["user-agent"] ?? "").slice(0, AGENT_HEADER_VALUE_MAX),
     ip: String(headers["x-forwarded-for"] ?? "unknown").slice(0, AGENT_HEADER_VALUE_MAX),
     headers: selected,
     honeypot: honeypot.slice(0, HONEYPOT_MAX_LENGTH),
@@ -444,7 +470,8 @@ async function handlePostComment(event: ScalewayEvent, corsHeaders: Record<strin
 // ── Main handler ────────────────────────────────────────────────────────
 
 export async function handle(event: ScalewayEvent, _context: unknown): Promise<HandlerResponse> {
-  const origin = event.headers?.origin ?? event.headers?.Origin;
+  event = { ...event, headers: normalizeHeaders(event.headers) };
+  const origin = event.headers?.origin;
   const corsHeaders = getCorsHeaders(origin);
 
   if (event.httpMethod === "OPTIONS") {

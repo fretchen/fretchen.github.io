@@ -3,3 +3,6 @@
 # raw GSHHG download for box_dimension_coastlines.py — multi-hundred MB, re-downloaded on demand
 .data/
 
+
+# generated report artifacts (tracked box_dimension_coasts.json predates this)
+output/

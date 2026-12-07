@@ -628,6 +628,37 @@ describe("comments.ts", () => {
       const res = await handle(event2, {});
       expect(res.statusCode).toBe(201);
     });
+
+    test("rate limit keys on a capitalized X-Forwarded-For header (the LB sends capitalized names)", async () => {
+      const event = {
+        httpMethod: "POST",
+        headers: { "X-Forwarded-For": "203.0.113.21" },
+        body: JSON.stringify({ text: "Hello", page: "/blog/test" }),
+      };
+
+      for (let i = 0; i < 3; i++) {
+        const res = await handle(event, {});
+        expect(res.statusCode).toBe(201);
+      }
+
+      const res = await handle(event, {});
+      expect(res.statusCode).toBe(429);
+    });
+
+    test("different capitalized X-Forwarded-For values have separate rate limits", async () => {
+      const mk = (ip: string) => ({
+        httpMethod: "POST",
+        headers: { "X-Forwarded-For": ip },
+        body: JSON.stringify({ text: "Hello", page: "/blog/test" }),
+      });
+
+      for (let i = 0; i < 3; i++) {
+        await handle(mk("203.0.113.21"), {});
+      }
+
+      const res = await handle(mk("203.0.113.22"), {});
+      expect(res.statusCode).toBe(201);
+    });
   });
 
   // ===== EMAIL NOTIFICATION =====
@@ -812,6 +843,27 @@ describe("comments.ts", () => {
       expect(stored.agentMeta.honeypot).toBe("http://spam.example");
       expect(stored.agentMeta.bytes).toBeGreaterThan(0);
       expect(JSON.stringify(stored.agentMeta).length).toBeLessThanOrEqual(1024);
+    });
+
+    test("captures capitalized request headers (HTTP header names are case-insensitive)", async () => {
+      await handle(
+        {
+          httpMethod: "POST",
+          headers: {
+            "X-Forwarded-For": "203.0.113.21",
+            "User-Agent": "BotUA/1.0",
+            "X-Envoy-External-Address": "64.118.143.19",
+          },
+          body: JSON.stringify({ text: "hi", page: "/blog/test", website: "http://spam.example" }),
+        },
+        {},
+      );
+
+      const stored = JSON.parse(mockPutS3Object.mock.calls[0][1] as string);
+      expect(stored.agentMeta.ip).toBe("203.0.113.21");
+      expect(stored.agentMeta.userAgent).toBe("BotUA/1.0");
+      expect(stored.agentMeta.headers["x-forwarded-for"]).toBe("203.0.113.21");
+      expect(stored.agentMeta.headers["x-envoy-external-address"]).toBe("64.118.143.19");
     });
 
     test("normal comments carry no agentMeta", async () => {

@@ -2,7 +2,7 @@
  * Tests for comments.ts – blog comment system
  */
 
-import { describe, test, expect, beforeAll, beforeEach, afterEach, vi } from "vitest";
+import { describe, test, expect, beforeEach, afterEach, vi } from "vitest";
 import type { ScalewayEvent, HandlerResponse } from "../comments";
 
 // Mock the shared S3 client
@@ -19,25 +19,46 @@ vi.mock("@fretchen/s3-utils", () => ({
 // Mock global fetch for email notifications
 global.fetch = vi.fn() as any;
 
+const SITEMAP_XML = [
+  '<?xml version="1.0" encoding="UTF-8"?>',
+  '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+  "<url><loc>https://www.fretchen.eu/</loc></url>",
+  "<url><loc>https://www.fretchen.eu/blog/test/</loc></url>",
+  "</urlset>",
+].join("");
+
+function mockFetchWithSitemap(sitemapXml: string | null): void {
+  (global.fetch as any).mockImplementation((url: string) => {
+    if (url.includes("sitemap.xml")) {
+      return sitemapXml === null
+        ? Promise.reject(new Error("sitemap unavailable"))
+        : Promise.resolve({ ok: true, text: async () => sitemapXml });
+    }
+    return Promise.resolve({ ok: true });
+  });
+}
+
+function fetchCallsTo(fragment: string): any[][] {
+  return (global.fetch as any).mock.calls.filter(([url]: [string]) => url.includes(fragment));
+}
+
 describe("comments.ts", () => {
   let handle: (event: ScalewayEvent, context: unknown) => Promise<HandlerResponse>;
 
-  beforeAll(async () => {
-    const module = await import("../comments");
-    handle = module.handle;
-  });
-
-  beforeEach(() => {
+  beforeEach(async () => {
     process.env.SCW_ACCESS_KEY = "test-access-key";
     process.env.SCW_SECRET_KEY = "test-secret-key";
     process.env.NOTIFICATION_EMAIL = "test@example.com";
     process.env.TEM_PROJECT_ID = "test-project-id";
 
     vi.clearAllMocks();
+    // Fresh module per test: resets the in-memory rate-limit store and sitemap cache.
+    vi.resetModules();
+    handle = (await import("../comments")).handle;
     mockListObjects.mockResolvedValue([]);
     mockGetS3Object.mockResolvedValue(null);
     mockPutS3Object.mockResolvedValue(undefined);
-    (global.fetch as any).mockResolvedValue({ ok: true });
+    mockFetchWithSitemap(SITEMAP_XML);
   });
 
   afterEach(() => {
@@ -571,8 +592,9 @@ describe("comments.ts", () => {
         {},
       );
 
-      expect(global.fetch).toHaveBeenCalledTimes(1);
-      const [url, options] = (global.fetch as any).mock.calls[0];
+      const temCalls = fetchCallsTo("transactional-email");
+      expect(temCalls).toHaveLength(1);
+      const [url, options] = temCalls[0];
       expect(url).toContain("transactional-email");
       const emailBody = JSON.parse(options.body);
       expect(emailBody.to[0].email).toBe("test@example.com");
@@ -581,7 +603,7 @@ describe("comments.ts", () => {
       expect(emailBody.text).toContain("Great post!");
     });
 
-    test("includes agent warning in email for suspected agents", async () => {
+    test("does not send an email for suspected agents", async () => {
       await handle(
         {
           httpMethod: "POST",
@@ -595,12 +617,15 @@ describe("comments.ts", () => {
         {},
       );
 
-      const emailBody = JSON.parse((global.fetch as any).mock.calls[0][1].body);
-      expect(emailBody.text).toContain("SUSPECTED AGENT");
+      expect(fetchCallsTo("transactional-email")).toHaveLength(0);
     });
 
     test("comment is stored even if email fails", async () => {
-      (global.fetch as any).mockRejectedValueOnce(new Error("Network error"));
+      (global.fetch as any).mockImplementation((url: string) =>
+        url.includes("transactional-email")
+          ? Promise.reject(new Error("Network error"))
+          : Promise.resolve({ ok: true, text: async () => SITEMAP_XML }),
+      );
 
       const res = await handle(
         {
@@ -613,6 +638,174 @@ describe("comments.ts", () => {
         },
         {},
       );
+
+      expect(res.statusCode).toBe(201);
+      expect(mockPutS3Object).toHaveBeenCalled();
+    });
+  });
+
+  // ===== SITEMAP CANARY =====
+
+  describe("sitemap canary", () => {
+    test("flags posts to pages not listed in the sitemap", async () => {
+      const res = await handle(
+        {
+          httpMethod: "POST",
+          headers: { "x-forwarded-for": "9.9.9.1" },
+          body: JSON.stringify({ name: "t1", text: "rate test 1", page: "/i2421-rl-214087571" }),
+        },
+        {},
+      );
+
+      expect(res.statusCode).toBe(201);
+      expect(JSON.parse(res.body).comment.suspectedAgent).toBe(true);
+    });
+
+    test("does not flag pages listed in the sitemap (trailing slash normalized)", async () => {
+      const res = await handle(
+        {
+          httpMethod: "POST",
+          headers: { "x-forwarded-for": "9.9.9.2" },
+          body: JSON.stringify({ text: "Hello", page: "/blog/test" }),
+        },
+        {},
+      );
+
+      expect(res.statusCode).toBe(201);
+      expect(JSON.parse(res.body).comment.suspectedAgent).toBe(false);
+    });
+
+    test("fails open when the sitemap cannot be fetched", async () => {
+      mockFetchWithSitemap(null);
+      const res = await handle(
+        {
+          httpMethod: "POST",
+          headers: { "x-forwarded-for": "9.9.9.3" },
+          body: JSON.stringify({ text: "Hello", page: "/unknown-page" }),
+        },
+        {},
+      );
+
+      expect(res.statusCode).toBe(201);
+      expect(JSON.parse(res.body).comment.suspectedAgent).toBe(false);
+    });
+
+    test("fetches the sitemap only once across posts (cache)", async () => {
+      const mk = (ip: string) => ({
+        httpMethod: "POST",
+        headers: { "x-forwarded-for": ip },
+        body: JSON.stringify({ text: "Hello", page: "/blog/test" }),
+      });
+      await handle(mk("9.9.9.4"), {});
+      await handle(mk("9.9.9.5"), {});
+
+      expect(fetchCallsTo("sitemap.xml")).toHaveLength(1);
+    });
+  });
+
+  // ===== AGENT META =====
+
+  describe("agentMeta on suspected agents", () => {
+    test("stores capped agentMeta on flagged comments, omits it on normal ones", async () => {
+      const res = await handle(
+        {
+          httpMethod: "POST",
+          headers: {
+            "x-forwarded-for": "8.8.8.8",
+            "user-agent": "BotUA/1.0",
+            "x-custom": "abc",
+            cookie: "session=xyz",
+          },
+          body: JSON.stringify({ text: "hi", page: "/blog/test", website: "http://spam.example" }),
+        },
+        {},
+      );
+
+      const comment = JSON.parse(res.body).comment;
+      expect(comment.suspectedAgent).toBe(true);
+      expect(comment.agentMeta).toBeDefined();
+      expect(comment.agentMeta.ip).toBe("8.8.8.8");
+      expect(comment.agentMeta.userAgent).toBe("BotUA/1.0");
+      expect(comment.agentMeta.headers["x-custom"]).toBe("abc");
+      expect(comment.agentMeta.headers["cookie"]).toBeUndefined();
+      expect(comment.agentMeta.honeypot).toBe("http://spam.example");
+      expect(comment.agentMeta.bytes).toBeGreaterThan(0);
+      expect(JSON.stringify(comment.agentMeta).length).toBeLessThanOrEqual(1024);
+
+      const stored = JSON.parse(mockPutS3Object.mock.calls[0][1] as string);
+      expect(stored.agentMeta.ip).toBe("8.8.8.8");
+    });
+
+    test("normal comments carry no agentMeta", async () => {
+      const res = await handle(
+        {
+          httpMethod: "POST",
+          headers: { "x-forwarded-for": "8.8.8.9", "user-agent": "Human/1.0" },
+          body: JSON.stringify({ text: "hi", page: "/blog/test" }),
+        },
+        {},
+      );
+
+      expect(JSON.parse(res.body).comment.agentMeta).toBeUndefined();
+    });
+
+    test("logs the full header set for suspected agents", async () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        await handle(
+          {
+            httpMethod: "POST",
+            headers: { "x-forwarded-for": "8.8.8.10", cookie: "session=xyz" },
+            body: JSON.stringify({ text: "hi", page: "/blog/test", website: "http://spam.example" }),
+          },
+          {},
+        );
+
+        expect(warn).toHaveBeenCalled();
+        const logged = JSON.parse(warn.mock.calls[0][0] as string);
+        expect(logged.msg).toBe("suspected-agent");
+        expect(logged.headers.cookie).toBe("session=xyz");
+        expect(logged.headers["x-forwarded-for"]).toBe("8.8.8.10");
+      } finally {
+        warn.mockRestore();
+      }
+    });
+  });
+
+  // ===== WRITE-SIDE CAP =====
+
+  describe("write-side cap for agent comments", () => {
+    const flaggedEvent = (ip: string) => ({
+      httpMethod: "POST",
+      headers: { "x-forwarded-for": ip },
+      body: JSON.stringify({ text: "spam", page: "/blog/test", website: "http://spam.example" }),
+    });
+
+    test("stores flagged comments under an agent- marked key", async () => {
+      await handle(flaggedEvent("7.7.7.1"), {});
+      expect(mockPutS3Object).toHaveBeenCalled();
+      const [key] = mockPutS3Object.mock.calls[0] as [string, string, any];
+      expect(key).toContain("/agent-");
+    });
+
+    test("acknowledges 201 but stops storing beyond 10 agent comments per page", async () => {
+      mockListObjects.mockResolvedValue(
+        Array.from({ length: 10 }, (_, i) => `comments/abc/agent-2026-01-0${i}T00:00:00.000Z-id.json`),
+      );
+
+      const res = await handle(flaggedEvent("7.7.7.2"), {});
+
+      expect(res.statusCode).toBe(201);
+      expect(mockPutS3Object).not.toHaveBeenCalled();
+      expect(fetchCallsTo("transactional-email")).toHaveLength(0);
+    });
+
+    test("stores the 10th agent comment", async () => {
+      mockListObjects.mockResolvedValue(
+        Array.from({ length: 9 }, (_, i) => `comments/abc/agent-2026-01-0${i}T00:00:00.000Z-id.json`),
+      );
+
+      const res = await handle(flaggedEvent("7.7.7.3"), {});
 
       expect(res.statusCode).toBe(201);
       expect(mockPutS3Object).toHaveBeenCalled();

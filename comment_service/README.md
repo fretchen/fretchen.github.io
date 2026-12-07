@@ -8,9 +8,10 @@ Deployed as a **Scaleway Function** (Node 22) – comments are stored as JSON ob
 | Feature                     | Details                                                                                                      |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------ |
 | **Anonymous comments**      | No login required; optional display name (default "Anonymous")                                               |
-| **Honeypot spam detection** | Hidden `website` field – filled submissions are stored with `suspectedAgent: true` and capped at 10 per page |
+| **Honeypot spam detection** | Hidden `website` field **plus sitemap canary** – submissions to pages not in the official `sitemap.xml` (or with the hidden field filled) are stored with `suspectedAgent: true` under an `agent-` key marker, capped at 10 stored per page (further ones get 201 but are not stored) and shown capped at 10 per page. Fails open if the sitemap cannot be fetched |
+| **Agent intel**             | Flagged comments carry a capped `agentMeta` block (user-agent, IP header, selected request headers, honeypot value, ≤ 1 KB) and emit a full-header `suspected-agent` log line — queryable via `observability/scripts/logs.ts` |
 | **Rate limiting**           | 3 comments / minute / IP (in-memory, resets on cold start)                                                   |
-| **Email notification**      | Via Scaleway Transactional Email; includes 🤖 warning for suspected agents                                   |
+| **Email notification**      | Via Scaleway Transactional Email for human comments only; suspected-agent posts are logged, not emailed      |
 | **Input sanitisation**      | HTML tag stripping, length limits (name 100, text 2 000 chars)                                               |
 
 ## API

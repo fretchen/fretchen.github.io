@@ -28,7 +28,10 @@ Returns `{ comments: Comment[] }` sorted oldest-first.
 { "name": "Alice", "text": "Great post!", "page": "/blog/my-post" }
 ```
 
-Returns `201` with `{ comment: Comment }`.
+Returns `201` with `{ comment: Comment }`. The response exposes only the public fields
+(`id`, `name`, `text`, `page`, `timestamp`) — `suspectedAgent` and `agentMeta` are stored
+server-side only, so a flagged poster cannot tell from the response that it was flagged.
+`GET` returns `suspectedAgent` (for the 🤖 badge) but never `agentMeta`.
 
 ### `OPTIONS /`
 

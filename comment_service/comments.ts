@@ -62,6 +62,7 @@ const MAX_AGENT_COMMENTS = 10;
 const SITEMAP_URL = "https://www.fretchen.eu/sitemap.xml";
 const SITEMAP_TTL_MS = 60 * 60 * 1000;
 const SITEMAP_FAILURE_TTL_MS = 60 * 1000;
+const SITEMAP_FETCH_TIMEOUT_MS = 5_000;
 
 // agentMeta size caps (the stored JSON object must stay small)
 const AGENT_META_MAX_BYTES = 1024;
@@ -87,6 +88,24 @@ function getCorsHeaders(origin?: string): Record<string, string> {
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────
+
+// Public projection: agentMeta (request metadata of flagged posters) is never
+// returned by the API, and the POST 201 response must not disclose suspectedAgent
+// either — the bot should believe its post went through unflagged. GET keeps the
+// flag so the UI can render the 🤖 badge on other users' flagged comments.
+function toPublicComment(c: Comment, includeAgentFlag: boolean): Omit<Comment, "agentMeta"> {
+  const pub: Omit<Comment, "agentMeta"> = {
+    id: c.id,
+    name: c.name,
+    text: c.text,
+    page: c.page,
+    timestamp: c.timestamp,
+  };
+  if (includeAgentFlag) {
+    pub.suspectedAgent = c.suspectedAgent;
+  }
+  return pub;
+}
 
 function pageHash(page: string): string {
   return crypto.createHash("sha256").update(page).digest("hex").slice(0, 16);
@@ -139,7 +158,7 @@ async function loadSitemapPages(): Promise<Set<string> | null> {
     }
   }
   try {
-    const res = await fetch(SITEMAP_URL);
+    const res = await fetch(SITEMAP_URL, { signal: AbortSignal.timeout(SITEMAP_FETCH_TIMEOUT_MS) });
     if (!res.ok) {
       throw new Error(`sitemap fetch returned ${res.status}`);
     }
@@ -181,19 +200,27 @@ function buildAgentMeta(event: ScalewayEvent, honeypot: string, rawBytes: number
   }
   const meta: AgentMeta = {
     userAgent: String(headers["user-agent"] ?? headers["User-Agent"] ?? "").slice(0, AGENT_HEADER_VALUE_MAX),
-    ip: String(headers["x-forwarded-for"] ?? "unknown"),
+    ip: String(headers["x-forwarded-for"] ?? "unknown").slice(0, AGENT_HEADER_VALUE_MAX),
     headers: selected,
     honeypot: honeypot.slice(0, HONEYPOT_MAX_LENGTH),
     bytes: rawBytes,
   };
-  // Cap the serialized size by dropping selected headers (last in, first out).
+  // Cap the serialized size: drop selected headers (last in, first out), then halve
+  // the remaining string fields, so the cap holds even for hostile header values.
   let truncated = false;
   while (JSON.stringify(meta).length > AGENT_META_MAX_BYTES) {
     const keys = Object.keys(meta.headers);
-    if (keys.length === 0) {
+    if (keys.length > 0) {
+      delete meta.headers[keys[keys.length - 1]];
+    } else if (meta.userAgent.length > 0) {
+      meta.userAgent = meta.userAgent.slice(0, Math.floor(meta.userAgent.length / 2));
+    } else if (meta.honeypot.length > 0) {
+      meta.honeypot = meta.honeypot.slice(0, Math.floor(meta.honeypot.length / 2));
+    } else if (meta.ip.length > 0) {
+      meta.ip = meta.ip.slice(0, Math.floor(meta.ip.length / 2));
+    } else {
       break;
     }
-    delete meta.headers[keys[keys.length - 1]];
     truncated = true;
   }
   if (truncated) {
@@ -286,7 +313,7 @@ async function handleGetComments(event: ScalewayEvent, corsHeaders: Record<strin
   return {
     statusCode: 200,
     headers: corsHeaders,
-    body: JSON.stringify({ comments: result }),
+    body: JSON.stringify({ comments: result.map((c) => toPublicComment(c, true)) }),
   };
 }
 
@@ -408,7 +435,9 @@ async function handlePostComment(event: ScalewayEvent, corsHeaders: Record<strin
   return {
     statusCode: 201,
     headers: corsHeaders,
-    body: JSON.stringify({ comment }),
+    // Public projection only: no suspectedAgent, no agentMeta — the response must
+    // not reveal to the poster that the honeypot flagged the comment.
+    body: JSON.stringify({ comment: toPublicComment(comment, false) }),
   };
 }
 

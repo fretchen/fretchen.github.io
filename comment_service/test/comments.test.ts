@@ -242,6 +242,53 @@ describe("comments.ts", () => {
       const normalCount = data.comments.filter((c: any) => !c.suspectedAgent).length;
       expect(normalCount).toBe(2);
     });
+
+    test("GET response strips agentMeta but keeps suspectedAgent", async () => {
+      const stored: Record<string, string> = {
+        "comments/abc/a.json": JSON.stringify({
+          id: "a",
+          name: "Bot",
+          text: "spam",
+          page: "/blog/test",
+          timestamp: "2026-03-20T10:00:00.000Z",
+          suspectedAgent: true,
+          agentMeta: {
+            userAgent: "BotUA/1.0",
+            ip: "1.2.3.4",
+            headers: { "x-forwarded-for": "1.2.3.4" },
+            honeypot: "",
+            bytes: 42,
+          },
+        }),
+        "comments/abc/b.json": JSON.stringify({
+          id: "b",
+          name: "Human",
+          text: "hi",
+          page: "/blog/test",
+          timestamp: "2026-03-21T10:00:00.000Z",
+          suspectedAgent: false,
+        }),
+      };
+      mockListObjects.mockResolvedValueOnce(Object.keys(stored));
+      mockGetS3Object.mockImplementation((key: string) => Promise.resolve(stored[key] ?? null));
+
+      const res = await handle(
+        {
+          httpMethod: "GET",
+          queryStringParameters: { page: "/blog/test" },
+        },
+        {},
+      );
+
+      expect(res.statusCode).toBe(200);
+      const data = JSON.parse(res.body);
+      const bot = data.comments.find((c: any) => c.id === "a");
+      const human = data.comments.find((c: any) => c.id === "b");
+      expect(bot.suspectedAgent).toBe(true);
+      expect(bot.agentMeta).toBeUndefined();
+      expect(human.suspectedAgent).toBe(false);
+      expect(human.agentMeta).toBeUndefined();
+    });
   });
 
   // ===== POST =====
@@ -266,7 +313,8 @@ describe("comments.ts", () => {
       expect(data.comment.name).toBe("Alice");
       expect(data.comment.text).toBe("Great article!");
       expect(data.comment.page).toBe("/blog/test");
-      expect(data.comment.suspectedAgent).toBe(false);
+      // The 201 response exposes only the public shape — never suspectedAgent/agentMeta.
+      expect(Object.keys(data.comment).sort()).toEqual(["id", "name", "page", "text", "timestamp"]);
       expect(data.comment.id).toBeDefined();
       expect(data.comment.timestamp).toBeDefined();
     });
@@ -477,8 +525,11 @@ describe("comments.ts", () => {
       );
 
       expect(res.statusCode).toBe(201);
-      const comment = JSON.parse(res.body).comment;
-      expect(comment.suspectedAgent).toBe(true);
+      // The 201 response must not disclose the detection to the poster…
+      expect(JSON.parse(res.body).comment.suspectedAgent).toBeUndefined();
+      // …but the stored object is flagged.
+      const stored = JSON.parse(mockPutS3Object.mock.calls[0][1] as string);
+      expect(stored.suspectedAgent).toBe(true);
     });
 
     test("stores honeypot comment in S3", async () => {
@@ -513,7 +564,9 @@ describe("comments.ts", () => {
         {},
       );
 
-      expect(JSON.parse(res.body).comment.suspectedAgent).toBe(false);
+      expect(JSON.parse(res.body).comment.suspectedAgent).toBeUndefined();
+      const stored = JSON.parse(mockPutS3Object.mock.calls[0][1] as string);
+      expect(stored.suspectedAgent).toBe(false);
     });
 
     test("empty website field is not flagged", async () => {
@@ -530,7 +583,9 @@ describe("comments.ts", () => {
         {},
       );
 
-      expect(JSON.parse(res.body).comment.suspectedAgent).toBe(false);
+      expect(JSON.parse(res.body).comment.suspectedAgent).toBeUndefined();
+      const stored = JSON.parse(mockPutS3Object.mock.calls[0][1] as string);
+      expect(stored.suspectedAgent).toBe(false);
     });
   });
 
@@ -658,7 +713,9 @@ describe("comments.ts", () => {
       );
 
       expect(res.statusCode).toBe(201);
-      expect(JSON.parse(res.body).comment.suspectedAgent).toBe(true);
+      expect(JSON.parse(res.body).comment.suspectedAgent).toBeUndefined();
+      const stored = JSON.parse(mockPutS3Object.mock.calls[0][1] as string);
+      expect(stored.suspectedAgent).toBe(true);
     });
 
     test("does not flag pages listed in the sitemap (trailing slash normalized)", async () => {
@@ -672,7 +729,9 @@ describe("comments.ts", () => {
       );
 
       expect(res.statusCode).toBe(201);
-      expect(JSON.parse(res.body).comment.suspectedAgent).toBe(false);
+      expect(JSON.parse(res.body).comment.suspectedAgent).toBeUndefined();
+      const stored = JSON.parse(mockPutS3Object.mock.calls[0][1] as string);
+      expect(stored.suspectedAgent).toBe(false);
     });
 
     test("fails open when the sitemap cannot be fetched", async () => {
@@ -687,7 +746,9 @@ describe("comments.ts", () => {
       );
 
       expect(res.statusCode).toBe(201);
-      expect(JSON.parse(res.body).comment.suspectedAgent).toBe(false);
+      expect(JSON.parse(res.body).comment.suspectedAgent).toBeUndefined();
+      const stored = JSON.parse(mockPutS3Object.mock.calls[0][1] as string);
+      expect(stored.suspectedAgent).toBe(false);
     });
 
     test("fetches the sitemap only once across posts (cache)", async () => {
@@ -700,6 +761,21 @@ describe("comments.ts", () => {
       await handle(mk("9.9.9.5"), {});
 
       expect(fetchCallsTo("sitemap.xml")).toHaveLength(1);
+    });
+
+    test("sitemap fetch carries an abort signal (timeout)", async () => {
+      await handle(
+        {
+          httpMethod: "POST",
+          headers: { "x-forwarded-for": "9.9.9.6" },
+          body: JSON.stringify({ text: "Hello", page: "/blog/test" }),
+        },
+        {},
+      );
+
+      const sitemapCalls = fetchCallsTo("sitemap.xml");
+      expect(sitemapCalls).toHaveLength(1);
+      expect(sitemapCalls[0][1]?.signal).toBeInstanceOf(AbortSignal);
     });
   });
 
@@ -721,19 +797,21 @@ describe("comments.ts", () => {
         {},
       );
 
+      // The response must not expose the detection or the metadata…
       const comment = JSON.parse(res.body).comment;
-      expect(comment.suspectedAgent).toBe(true);
-      expect(comment.agentMeta).toBeDefined();
-      expect(comment.agentMeta.ip).toBe("8.8.8.8");
-      expect(comment.agentMeta.userAgent).toBe("BotUA/1.0");
-      expect(comment.agentMeta.headers["x-custom"]).toBe("abc");
-      expect(comment.agentMeta.headers["cookie"]).toBeUndefined();
-      expect(comment.agentMeta.honeypot).toBe("http://spam.example");
-      expect(comment.agentMeta.bytes).toBeGreaterThan(0);
-      expect(JSON.stringify(comment.agentMeta).length).toBeLessThanOrEqual(1024);
-
+      expect(comment.suspectedAgent).toBeUndefined();
+      expect(comment.agentMeta).toBeUndefined();
+      // …but the stored object carries the full capped agentMeta.
       const stored = JSON.parse(mockPutS3Object.mock.calls[0][1] as string);
+      expect(stored.suspectedAgent).toBe(true);
+      expect(stored.agentMeta).toBeDefined();
       expect(stored.agentMeta.ip).toBe("8.8.8.8");
+      expect(stored.agentMeta.userAgent).toBe("BotUA/1.0");
+      expect(stored.agentMeta.headers["x-custom"]).toBe("abc");
+      expect(stored.agentMeta.headers["cookie"]).toBeUndefined();
+      expect(stored.agentMeta.honeypot).toBe("http://spam.example");
+      expect(stored.agentMeta.bytes).toBeGreaterThan(0);
+      expect(JSON.stringify(stored.agentMeta).length).toBeLessThanOrEqual(1024);
     });
 
     test("normal comments carry no agentMeta", async () => {
@@ -747,6 +825,23 @@ describe("comments.ts", () => {
       );
 
       expect(JSON.parse(res.body).comment.agentMeta).toBeUndefined();
+      const stored = JSON.parse(mockPutS3Object.mock.calls[0][1] as string);
+      expect(stored.agentMeta).toBeUndefined();
+    });
+
+    test("caps a huge x-forwarded-for in the stored agentMeta", async () => {
+      await handle(
+        {
+          httpMethod: "POST",
+          headers: { "x-forwarded-for": "1.2.3.4, ".repeat(200) },
+          body: JSON.stringify({ text: "hi", page: "/blog/test", website: "http://spam.example" }),
+        },
+        {},
+      );
+
+      const stored = JSON.parse(mockPutS3Object.mock.calls[0][1] as string);
+      expect(stored.agentMeta.ip.length).toBeLessThanOrEqual(500);
+      expect(JSON.stringify(stored.agentMeta).length).toBeLessThanOrEqual(1024);
     });
 
     test("logs the full header set for suspected agents", async () => {

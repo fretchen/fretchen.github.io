@@ -2,8 +2,9 @@
  * Blog comment system – anonymous comments stored in S3 with email notification.
  * Honeypot: comments that fill the hidden `website` field or target a page not in the
  * official sitemap are stored with `suspectedAgent: true` (under an `agent-` key marker,
- * capped at MAX_AGENT_COMMENTS stored per page), carry a capped `agentMeta` block, are
- * logged with full headers instead of emailed, and never trigger a TEM email.
+ * capped at MAX_STORED_AGENT_COMMENTS stored per page; GET fetches only the newest
+ * MAX_DISPLAY_AGENT_COMMENTS of them), carry a capped `agentMeta` block, are logged with
+ * full headers instead of emailed, and never trigger a TEM email.
  */
 import { getS3Object, listObjects, putS3Object } from "@fretchen/s3-utils";
 import crypto from "crypto";
@@ -55,7 +56,13 @@ const MAX_NAME_LENGTH = 100;
 const MAX_TEXT_LENGTH = 2000;
 const MAX_PAGE_LENGTH = 200;
 const RATE_LIMIT_PER_MIN = 3;
-const MAX_AGENT_COMMENTS = 10;
+// Write-side cap per page: bounds S3 growth from bot flooding. Cost is trivial
+// (100 stored agent comments ≈ 100 KB); posts beyond it still get a 201 and are
+// still logged with full headers, so no intel is lost — only structured samples.
+const MAX_STORED_AGENT_COMMENTS = 100;
+// GET fetches only the newest N agent objects per page (filtered by key marker),
+// so the read cost stays bounded no matter how much the write cap has stored.
+const MAX_DISPLAY_AGENT_COMMENTS = 10;
 
 // Sitemap canary: pages not listed in the official sitemap don't exist, so any comment
 // posted to one comes from a bot probing the API directly.
@@ -334,7 +341,13 @@ async function handleGetComments(event: ScalewayEvent, corsHeaders: Record<strin
     };
   }
 
-  const fetched = await Promise.all(keys.map((key) => getS3Object(key)));
+  // Keys carry the agent- marker and the S3 listing is lexicographic, so normal
+  // keys ("2…" ISO timestamps) cluster before agent keys ("a…"), which sort
+  // chronologically among themselves. Fetch all normal objects plus only the
+  // newest agent objects — bounded read cost regardless of the write cap.
+  const normalKeys = keys.filter((k) => !k.includes("/agent-"));
+  const newestAgentKeys = keys.filter((k) => k.includes("/agent-")).slice(-MAX_DISPLAY_AGENT_COMMENTS);
+  const fetched = await Promise.all([...normalKeys, ...newestAgentKeys].map((key) => getS3Object(key)));
   // A key can 404 if the object was deleted between the list and the read.
   const comments: Comment[] = fetched
     .filter((text): text is string => text !== null)
@@ -343,18 +356,10 @@ async function handleGetComments(event: ScalewayEvent, corsHeaders: Record<strin
   // Sort by timestamp ascending (oldest first)
   comments.sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
 
-  // Limit suspected agent comments to prevent spam flooding
-  const agentComments = comments.filter((c) => c.suspectedAgent);
-  const normalComments = comments.filter((c) => !c.suspectedAgent);
-  const limitedAgents = agentComments.slice(-MAX_AGENT_COMMENTS);
-  const result = [...normalComments, ...limitedAgents].sort(
-    (a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime(),
-  );
-
   return {
     statusCode: 200,
     headers: corsHeaders,
-    body: JSON.stringify({ comments: result.map((c) => toPublicComment(c, true)) }),
+    body: JSON.stringify({ comments: comments.map((c) => toPublicComment(c, true)) }),
   };
 }
 
@@ -444,13 +449,14 @@ async function handlePostComment(event: ScalewayEvent, corsHeaders: Record<strin
   const prefix = `${COMMENTS_PREFIX}${hash}/`;
   const key = `${prefix}${suspectedAgent ? "agent-" : ""}${comment.timestamp}-${comment.id.slice(0, 8)}.json`;
 
-  // Write-side cap: bound S3 growth from bot flooding. Beyond MAX_AGENT_COMMENTS
-  // stored agent comments on a page, acknowledge the post but don't store it.
+  // Write-side cap: bound S3 growth from bot flooding. Beyond MAX_STORED_AGENT_COMMENTS
+  // stored agent comments on a page, acknowledge the post but don't store it (it is
+  // still logged with full headers).
   let stored = true;
   if (suspectedAgent) {
     const keys = await listObjects(prefix);
     const agentCount = keys.filter((k) => k.includes("/agent-")).length;
-    stored = agentCount < MAX_AGENT_COMMENTS;
+    stored = agentCount < MAX_STORED_AGENT_COMMENTS;
   }
   if (stored) {
     await putS3Object(key, JSON.stringify(comment), { contentType: "application/json" });

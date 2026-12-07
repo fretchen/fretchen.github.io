@@ -200,31 +200,38 @@ describe("comments.ts", () => {
       expect(data.comments[1].name).toBe("Bob");
     });
 
-    test("limits suspected agent comments to 10 per page", async () => {
+    test("fetches only the newest 10 agent comments and all normal ones (bounded read cost)", async () => {
       const stored: Record<string, string> = {};
 
       for (let i = 0; i < 12; i++) {
-        stored[`comments/abc/agent-${i}.json`] = JSON.stringify({
+        const day = String(i + 1).padStart(2, "0");
+        const key = `comments/abc/agent-2026-03-${day}T10:00:00.000Z-${i}.json`;
+        stored[key] = JSON.stringify({
           id: `agent-${i}`,
           name: "Bot",
           text: `Spam ${i}`,
           page: "/blog/test",
-          timestamp: `2026-03-${String(i + 1).padStart(2, "0")}T10:00:00.000Z`,
+          timestamp: `2026-03-${day}T10:00:00.000Z`,
           suspectedAgent: true,
+          agentMeta: { userAgent: "x", ip: "1.2.3.4", headers: {}, honeypot: "", bytes: 1 },
         });
       }
       for (let i = 0; i < 2; i++) {
-        stored[`comments/abc/normal-${i}.json`] = JSON.stringify({
+        const day = String(i + 15).padStart(2, "0");
+        const key = `comments/abc/2026-03-${day}T10:00:00.000Z-normal-${i}.json`;
+        stored[key] = JSON.stringify({
           id: `normal-${i}`,
           name: "Human",
           text: `Real ${i}`,
           page: "/blog/test",
-          timestamp: `2026-03-${String(i + 15).padStart(2, "0")}T10:00:00.000Z`,
+          timestamp: `2026-03-${day}T10:00:00.000Z`,
           suspectedAgent: false,
         });
       }
 
-      mockListObjects.mockResolvedValueOnce(Object.keys(stored));
+      // S3 lists keys lexicographically: ISO-timestamped normal keys ("2…") sort
+      // before agent keys ("a…"), and agent keys sort chronologically among themselves.
+      mockListObjects.mockResolvedValueOnce(Object.keys(stored).sort());
       mockGetS3Object.mockImplementation((key: string) => Promise.resolve(stored[key] ?? null));
 
       const res = await handle(
@@ -237,10 +244,15 @@ describe("comments.ts", () => {
 
       const data = JSON.parse(res.body);
       expect(data.comments).toHaveLength(12);
-      const agentCount = data.comments.filter((c: any) => c.suspectedAgent).length;
-      expect(agentCount).toBe(10);
-      const normalCount = data.comments.filter((c: any) => !c.suspectedAgent).length;
-      expect(normalCount).toBe(2);
+      const agentIds = data.comments.filter((c: any) => c.suspectedAgent).map((c: any) => c.id);
+      expect(agentIds).toHaveLength(10);
+      // the two oldest agent comments are the ones dropped
+      expect(agentIds).not.toContain("agent-0");
+      expect(agentIds).not.toContain("agent-1");
+      // read cost is bounded: 10 agent + 2 normal fetches, not all 14 objects
+      expect(mockGetS3Object).toHaveBeenCalledTimes(12);
+      // agentMeta never leaves the API
+      expect(data.comments.every((c: any) => c.agentMeta === undefined)).toBe(true);
     });
 
     test("GET response strips agentMeta but keeps suspectedAgent", async () => {
@@ -983,9 +995,12 @@ describe("comments.ts", () => {
       expect(key).toContain("/agent-");
     });
 
-    test("acknowledges 201 but stops storing beyond 10 agent comments per page", async () => {
+    test("acknowledges 201 but stops storing beyond 100 agent comments per page", async () => {
       mockListObjects.mockResolvedValue(
-        Array.from({ length: 10 }, (_, i) => `comments/abc/agent-2026-01-0${i}T00:00:00.000Z-id.json`),
+        Array.from(
+          { length: 100 },
+          (_, i) => `comments/abc/agent-2026-01-${String(i).padStart(3, "0")}T00:00:00.000Z-id.json`,
+        ),
       );
 
       const res = await handle(flaggedEvent("7.7.7.2"), {});
@@ -995,9 +1010,12 @@ describe("comments.ts", () => {
       expect(fetchCallsTo("transactional-email")).toHaveLength(0);
     });
 
-    test("stores the 10th agent comment", async () => {
+    test("stores the 100th agent comment", async () => {
       mockListObjects.mockResolvedValue(
-        Array.from({ length: 9 }, (_, i) => `comments/abc/agent-2026-01-0${i}T00:00:00.000Z-id.json`),
+        Array.from(
+          { length: 99 },
+          (_, i) => `comments/abc/agent-2026-01-${String(i).padStart(3, "0")}T00:00:00.000Z-id.json`,
+        ),
       );
 
       const res = await handle(flaggedEvent("7.7.7.3"), {});

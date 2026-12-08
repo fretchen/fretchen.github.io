@@ -42,7 +42,7 @@ import {
 } from "./store.js";
 
 const LLM_SELLER = "https://llm-agent.fretchen.eu"; // POST / — Mistral chat completions, metered per request
-const WEB_SELLER = "https://web-agent.fretchen.eu"; // GET /search?q=…, GET /fetch?url=… — flat $0.01/call
+const WEB_SELLER = "https://web-agent.fretchen.eu"; // GET /search?q=…, GET /fetch?url=… — flat $0.005/call
 const MODEL = "mistral-large-latest";
 
 /** Renders the run as the public markdown digest (ot/digests/<runAt>.md). */

@@ -44,10 +44,11 @@ export type Route = (typeof ROUTES)[number];
  * Price per call, quoted separately in each token's atomic units (6 decimals) — two parallel
  * price lists, as in `genimg_x402_token.ts`, never a float and never a converted amount.
  *
- * Search is ten times fetch on purpose. Brave costs ~$0.005 a query, so $0.01 covers it twice over
- * with the invoke and a share of settlement; a fetch is egress only and priced to mean "not open"
- * rather than to recover a cost. The ratio also steers the model into the pattern that reads best:
- * search once, then read several of the results.
+ * Search is five times fetch on purpose. Brave bills ~$0.005 a query, so $0.005 prices the call at
+ * cost — the Bunny invoke and the amortized per-claim facilitator fee are not covered, which is
+ * fine at this volume; a fetch is egress only and priced to mean "not open" rather than to recover
+ * a cost. The ratio also steers the model into the pattern that reads best: search once, then
+ * read several of the results.
  *
  * It lives here, beside the schemas, rather than in `search_api.ts`, because the OpenAPI generator
  * needs it and must not import the handler: `search_api.ts` starts a local server when it is the
@@ -56,7 +57,7 @@ export type Route = (typeof ROUTES)[number];
  */
 export const PRICE_ATOMIC: Record<Route, PriceList> = {
   // USDC/EURC in 6 decimals, EURe in 18 — same nominal prices, each in its own atomic units.
-  search: { USDC: "10000", EURC: "10000", EURe: "10000000000000000" },
+  search: { USDC: "5000", EURC: "5000", EURe: "5000000000000000" },
   fetch: { USDC: "1000", EURC: "1000", EURe: "1000000000000000" },
 };
 

@@ -89,7 +89,7 @@ export default function Page() {
                 </td>
                 <td>batch-settlement</td>
                 <td>Web search with extracted page content</td>
-                <td>$0.01 / call</td>
+                <td>$0.005 / call</td>
                 <td>{agentRef("web-agent.fretchen.eu", 97600)}</td>
               </tr>
               <tr>

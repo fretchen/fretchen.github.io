@@ -220,7 +220,7 @@ export const TOOL_REGISTRY = [
     paid: false,
     source: null,
   },
-  // Open to anyone — the visitor pays $0.01 per search from the channel their chat already
+  // Open to anyone — the visitor pays $0.005 per search from the channel their chat already
   // funded — but never offered to a third-party agent, which would be spending someone else's
   // escrow on prompts of its own choosing.
   {
@@ -233,7 +233,7 @@ export const TOOL_REGISTRY = [
     paid: true,
     source: "brave",
   },
-  // Same terms as search, at a tenth the price. `source: null` because the citation *is* the url,
+  // Same terms as search, at a fifth the price. `source: null` because the citation *is* the url,
   // which the result carries and the prompt already requires the answer to link.
   {
     tool: fetchUrlTool,
@@ -1028,7 +1028,7 @@ export function AssistantChat() {
 
   /**
    * Reads one arbitrary web page, through the same paid function as search — $0.001 rather than
-   * $0.01, since no metered API sits behind it.
+   * $0.005, since no metered API sits behind it.
    *
    * Cached per turn because the intended flow reads a page and then asks for one of its sections,
    * which is the same document twice — and unlike this site's own pages, that one is a stranger's

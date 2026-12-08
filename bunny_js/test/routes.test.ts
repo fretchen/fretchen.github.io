@@ -569,7 +569,7 @@ describe("discovery", () => {
       string,
       Record<string, Record<string, Record<string, Record<string, Record<string, string>>>>>
     >;
-    expect(spec["paths"]["/search"]["get"]["x-payment-info"]["price"]["amount"]).toBe("0.01");
+    expect(spec["paths"]["/search"]["get"]["x-payment-info"]["price"]["amount"]).toBe("0.005");
     expect(spec["paths"]["/fetch"]["get"]["x-payment-info"]["price"]["amount"]).toBe("0.001");
   });
 
@@ -614,7 +614,7 @@ describe("discovery", () => {
       // own units, EURe first as the seller's preference orders it — plus the flat exact
       // alternative; never a single-token restatement.
       expect(res.body).toContain(
-        "GET /search — channel call: €0.01 in EURe, €0.01 in EURC, $0.01 in USDC; or exact: $0.01 flat (USDC, Base mainnet)",
+        "GET /search — channel call: €0.005 in EURe, €0.005 in EURC, $0.005 in USDC; or exact: $0.01 flat (USDC, Base mainnet)",
       );
       expect(res.body).toContain(
         "GET /fetch — channel call: €0.001 in EURe, €0.001 in EURC, $0.001 in USDC; or exact: $0.01 flat (USDC, Base mainnet)",
@@ -637,7 +637,7 @@ describe("discovery", () => {
 
 describe("the 402 challenge", () => {
   test.each([
-    ["search", "10000"],
+    ["search", "5000"],
     ["fetch", "1000"],
   ])("quotes %s at %s atomic units", async (route, amount) => {
     const res = await handle(makeRequest("GET", route, { auth: null }));
@@ -787,9 +787,9 @@ describe("the paid path", () => {
   describe("paid in EURC", () => {
     const BASE_EURC = EURC_ADDRESSES["eip155:8453"];
 
-    // Search costs 0.01 in both lists today, so a test with the real values could not tell which
-    // list was read. Give EURC a distinct price for the duration of the test. Imported here, after
-    // the outer beforeEach's resetModules + handler import, so it is the instance the handler reads.
+    // Give EURC a distinct price for the duration of the test so the assertion can tell which
+    // price list was read. Imported here, after the outer beforeEach's resetModules + handler
+    // import, so it is the instance the handler reads.
     beforeEach(async () => {
       const { PRICE_ATOMIC } = await import("../src/search_schemas.js");
       PRICE_ATOMIC.search.EURC = "9000";

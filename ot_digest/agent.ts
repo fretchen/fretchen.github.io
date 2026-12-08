@@ -25,6 +25,7 @@ import {
   type AgentTool,
   type Finding as NoteFinding,
 } from "@fretchen/notes";
+import { fillPrompt } from "./prompt.js";
 import type { DigestFinding, RunStatus, StopReason } from "./store.js";
 
 export const MAX_HOPS = 12; // paid LLM calls per run
@@ -97,37 +98,11 @@ const COMPACTED_RESULT = JSON.stringify({
 
 // --- Prompt ---------------------------------------------------------------------------------
 
-/** The digest prompt: the worker's PV-Sicherheitsalert in English, plus note-taking discipline,
- *  the deep-link citation rule, and a strict-JSON final-answer contract. */
-export const digestPrompt = (today: string): string =>
-  `You are a security researcher focused on the IT security of networked PV inverters.
-
-Produce the bi-weekly PV inverter security digest for the last ${WINDOW_DAYS} days (as of today ${today}). Research on the web with the tools search_web and fetch_url:
-(1) New CVEs and official security advisories for solar inverters, photovoltaic systems, battery storage and associated cloud/monitoring platforms. Keywords: inverter, solar, photovoltaic, PV, solar cloud, data logger, MQTT. Vendors: Sungrow, SMA, Huawei, Growatt, Deye, APsystems, Hoymiles, Fronius, GoodWe, Ginlong Solis, Solarman. Sources: NVD (nvd.nist.gov), CISA ICS Advisories (Energy Sector), the CISA KEV catalog, BSI/CERT-Bund, vendor PSIRTs.
-(2) New research reports on inverter IT security published in the last ${WINDOW_DAYS} days — especially Forescout Research - Vedere Labs, Bitdefender Labs, and Jakkaru. Find the actual report pages by searching; do not assume a section or index URL for any source.
-Only include publications from the last ${WINDOW_DAYS} days.
-
-Note what you learn with the note_findings tool while researching — in the same step as your next search or page fetch, never alone. Raw search and page results disappear from the context one step later; only your notes remain and are the basis of the answer.
-
-Citation rule: every finding's url must be the permalink of the exact entry — the specific CVE record, advisory, PSIRT notice, or research report page. A listing or index page is not a valid source. Before a finding goes into the final JSON, verify it with fetch_url: confirm the permalink and the publication date. If you cannot pin the exact entry, drop the finding.
-
-Answer EXCLUSIVELY with a JSON object (no markdown, no code fences), in English:
-{
-  "narrative": "2-4 sentences: what happened in these ${WINDOW_DAYS} days (or: no new findings — then list the sources checked)",
-  "findings": [
-    {
-      "title": "string",
-      "source": "string (the source, e.g. NVD / CISA / Forescout Vedere Labs)",
-      "url": "string (permalink of the exact entry)",
-      "date": "YYYY-MM-DD",
-      "weakness": "identity | ota | cloud | local | exposure | unknown",
-      "fleetScenario": "true | false | \\"unclear\\" — whether a coordinated fleet/blackout scenario is conceivable",
-      "summary": "2-3 sentence assessment",
-      "impact": "one plain sentence, no jargon — what an attacker could do and who it affects (e.g. 'anyone on the internet can log into the logger and run commands on it'). Optional; omit when the summary already says it plainly."
-    }
-  ]
-}
-Weakness classes: identity = identity/authentication, ota = update/firmware path, cloud = cloud platform/rights management, local = local interfaces, exposure = internet exposure. Cite every finding with its url. At most ${MAX_FINDINGS} findings — the most important first; that keeps the final answer short enough for the LLM seller's 40-second limit.`;
+/**
+ * The digest prompt — the source of truth is prompts/digest.md, compiled to
+ * prompt.generated.ts by `npm run compile-prompt` (test/prompt.test.ts keeps them in sync).
+ */
+export const digestPrompt = (today: string): string => fillPrompt(today, WINDOW_DAYS, MAX_FINDINGS);
 
 // --- Final answer ----------------------------------------------------------------------------
 
@@ -208,7 +183,8 @@ interface PaidResultRef {
  * Deliberately allowed past the spend cap — overshoot bounded by one metered call. The raw paid
  * results are all compacted first (the model answers from its notes, and the smaller input is
  * faster and cheaper); the output is bounded by the prompt's MAX_FINDINGS. If the wrap-up hop
- * still fails on the twin's 40 s bound, the caller's floor keeps the notes instead of crashing.
+ * fails at all (twin's 40 s bound, upstream 5xx, …), the caller's floor keeps the notes instead
+ * of crashing — a failed wrap-up settles nothing.
  */
 async function wrapUp(
   deps: AgentDeps,
@@ -235,7 +211,10 @@ async function wrapUp(
       // wrap-up timeout: notes kept, nothing further charged.
       return { digest: unparseableFloor(err), stoppedAt: "unparseable-answer" };
     }
-    throw err;
+    // Any other wrap-up failure (e.g. the seller's upstream 5xx, "Could not reach Mistral") also
+    // settles nothing and must not crash the run: the notes are the valuable part of a
+    // budget-exhausted run, so floor it the same way.
+    return { digest: wrapUpFailedFloor(err), stoppedAt: "wrap-up-failed" };
   }
 }
 
@@ -255,6 +234,18 @@ function unparseableFloor(err: unknown): DigestResult {
   return {
     narrative:
       `The model's final answer was not valid JSON (${detail}). Nothing further was charged. ` +
+      "The research notes are preserved in this run artifact; re-run the digest.",
+    findings: [],
+  };
+}
+
+/** Floor for a wrap-up hop that failed on the seller side (e.g. upstream 5xx): nothing was
+ *  settled, and the notes are kept instead of crashing the run. */
+function wrapUpFailedFloor(err: unknown): DigestResult {
+  const detail = String((err as Error).message).slice(0, 200);
+  return {
+    narrative:
+      `The final wrap-up call failed on the seller side (${detail}). Nothing further was charged. ` +
       "The research notes are preserved in this run artifact; re-run the digest.",
     findings: [],
   };

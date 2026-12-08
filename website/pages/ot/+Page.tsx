@@ -5,7 +5,7 @@ import { Link } from "../../components/Link";
 import { useIsMounted } from "../../hooks/useIsMounted";
 import { useOtFindings, useOtLatest } from "../../hooks/useOtFindings";
 import { OT_BASE_URL, type OtFinding } from "../../utils/otApi";
-import { vendorCounts, vendorFromTitle } from "../../utils/otVendor";
+import { vendorOf, vendorStats } from "../../utils/otVendor";
 
 // ===== Styles =====
 
@@ -25,6 +25,10 @@ const errorBanner = css({
 const subline = css({ fontSize: "sm", color: "textMuted", marginBottom: "lg" });
 
 const sectionTitle = css({ fontSize: "xl", fontWeight: "bold", color: "text", marginBottom: "sm" });
+
+const subSectionTitle = css({ fontSize: "lg", fontWeight: "semibold", color: "text", marginBottom: "sm" });
+
+const vendorRow = css({ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "sm", paddingY: "xs" });
 
 const latestBox = css({
   padding: "lg",
@@ -102,7 +106,8 @@ const isFleetRisk = (f: OtFinding): boolean => f.fleetScenario === true || (f.fl
 
 function Finding({ finding }: { finding: OtFinding }) {
   const linkable = !finding.urlIsListing && isHttpUrl(finding.url);
-  const vendor = vendorFromTitle(finding.title);
+  // schema v2 carries the vendor; older stored findings fall back to deriving it from the title
+  const vendor = vendorOf(finding);
   return (
     <article className={item}>
       {linkable ? (
@@ -123,8 +128,13 @@ function Finding({ finding }: { finding: OtFinding }) {
       )}
       <div className={meta}>
         {vendor && <span className={vendorChip}>{vendor}</span>}
+        {finding.product && <span className={chip}>{finding.product}</span>}
         <span className={chip}>{finding.date}</span>
         <span className={chip}>{finding.source}</span>
+        {finding.severity && (
+          <span className={finding.severity === "serious" ? fleetNote : chip}>{finding.severity}</span>
+        )}
+        {finding.exploited === "yes" && <span className={fleetNote}>actively exploited</span>}
         {isFleetRisk(finding) && <span className={fleetNote}>fleet-scale risk possible</span>}
       </div>
       <p className={summary}>{finding.summary}</p>
@@ -132,6 +142,10 @@ function Finding({ finding }: { finding: OtFinding }) {
     </article>
   );
 }
+
+/** Actively exploited first, then newest first. */
+const byRelevance = (a: OtFinding, b: OtFinding): number =>
+  (a.exploited === "yes" ? 0 : 1) - (b.exploited === "yes" ? 0 : 1) || b.date.localeCompare(a.date);
 
 export default function Page() {
   // The page is prerendered statically; the store is fetched in the browser only.
@@ -141,8 +155,8 @@ export default function Page() {
   const latest = useOtLatest();
   const { data: store, isPending, error } = useOtFindings();
 
-  const findings = store?.findings ?? [];
-  const counts = vendorCounts(findings.map((f) => f.title));
+  const findings = [...(store?.findings ?? [])].sort(byRelevance);
+  const stats = vendorStats(store?.findings ?? []);
 
   return (
     <div className={container}>
@@ -175,6 +189,26 @@ export default function Page() {
             </section>
           )}
 
+          {stats.length > 0 && (
+            <section className={latestBox}>
+              <h2 className={subSectionTitle}>By vendor</h2>
+              {stats.map((s) => (
+                <div key={s.vendor} className={vendorRow}>
+                  <span className={vendorChip}>{s.vendor}</span>
+                  <span className={chip}>
+                    {s.count} {s.count === 1 ? "finding" : "findings"}
+                  </span>
+                  <span className={chip}>latest {s.latest}</span>
+                  {s.products.map((p) => (
+                    <span key={p} className={chip}>
+                      {p}
+                    </span>
+                  ))}
+                </div>
+              ))}
+            </section>
+          )}
+
           <h2 className={sectionTitle}>All findings</h2>
 
           {isPending ? (
@@ -184,16 +218,6 @@ export default function Page() {
               <div className={statusLine}>
                 {findings.length} {findings.length === 1 ? "finding" : "findings"} in the catalog · store updated{" "}
                 {store?.updatedAt.slice(0, 10) ?? "—"}
-                {counts.length > 0 && (
-                  <>
-                    {" · "}
-                    {counts.map(([vendor, n]) => (
-                      <span key={vendor} className={chip}>
-                        {vendor} ×{n}
-                      </span>
-                    ))}
-                  </>
-                )}
               </div>
 
               {findings.length === 0 ? (

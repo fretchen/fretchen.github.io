@@ -21,11 +21,21 @@ import type { Finding as NoteFinding } from "@fretchen/notes";
 /** One finding as the digest agent reports it (strict-JSON final answer shape). */
 export interface DigestFinding {
   title: string;
+  /** The manufacturer, e.g. "Sungrow" — required by the prompt since schema v2; older stored
+   *  findings lack it and readers fall back to deriving it from the title. */
+  vendor?: string;
+  /** The affected product/model, e.g. "EYE-SV600 data logger". */
+  product?: string;
+  /** Plain-language severity — the model's judgement as a word, never a CVSS number.
+   *  Optional: findings from before the field existed don't have it. */
+  severity?: "serious" | "moderate" | "minor";
   source: string;
   url: string;
   date: string; // YYYY-MM-DD of the publication
   weakness: "identity" | "ota" | "cloud" | "local" | "exposure" | "unknown";
   fleetScenario: boolean | "unclear";
+  /** Known active exploitation (CISA KEV / in-the-wild reports), not just a disclosure. */
+  exploited?: "yes" | "no" | "unknown";
   summary: string;
   /** One plain-language sentence (no jargon) — what an attacker could do and who it affects.
    *  Optional: findings from before the field existed simply don't have it. */
@@ -53,7 +63,8 @@ export interface OtLatest {
 }
 
 export type RunStatus = "complete" | "incomplete";
-export type StopReason = "done" | "spend-cap" | "tool-cap" | "max-hops" | "wrap-up-timeout" | "unparseable-answer";
+export type StopReason =
+  "done" | "spend-cap" | "tool-cap" | "max-hops" | "wrap-up-timeout" | "wrap-up-failed" | "unparseable-answer";
 
 /** The per-run artifact written to ot/digests/<runAt>.json. */
 export interface DigestArtifact {

@@ -19,6 +19,14 @@ export type OtWeakness = "identity" | "ota" | "cloud" | "local" | "exposure" | "
 
 export interface OtFinding {
   title: string;
+  /** The manufacturer, e.g. "Sungrow" — required by the digest prompt since schema v2; older
+   *  stored findings lack it and the page falls back to deriving it from the title. */
+  vendor?: string;
+  /** The affected product/model, e.g. "EYE-SV600 data logger". */
+  product?: string;
+  /** Plain-language severity as a word, never a CVSS number. Optional: older stored findings
+   *  lack it. */
+  severity?: "serious" | "moderate" | "minor";
   source: string;
   /** Permalink of the exact entry — a listing page instead is marked `urlIsListing`. */
   url: string;
@@ -27,6 +35,8 @@ export interface OtFinding {
   weakness: OtWeakness;
   /** Whether a coordinated fleet/blackout scenario is conceivable. */
   fleetScenario: boolean | "unclear";
+  /** Known active exploitation (CISA KEV / in-the-wild reports), not just a disclosure. */
+  exploited?: "yes" | "no" | "unknown";
   summary: string;
   /** One plain-language sentence (no jargon) — what an attacker could do and who it affects.
    *  Optional: findings from before the field existed simply don't have it. */

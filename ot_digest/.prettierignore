@@ -1,0 +1,4 @@
+# The digest prompt is model input, not documentation — prettier must not reformat its
+# embedded JSON contract (that would drift prompts/digest.md from prompt.generated.ts).
+prompts/
+prompt.generated.ts

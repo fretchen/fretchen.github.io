@@ -253,7 +253,7 @@ see `website/hooks/useX402ImageGeneration.ts` and `website/utils/x402PaidFetch.t
 | ----- | ---- | ---- | ---- | -------------------------------------------------------------------------------------- |
 | Image | 0.07 | 0.06 | 0.06 | `USDC_PAYMENT_AMOUNT` / `EURC_PAYMENT_AMOUNT` / `EURE_PAYMENT_AMOUNT` (serverless.yml) |
 
-The chat and web prices (Mistral's USD/EUR rate cards per million tokens; $0.01/$0.001 per
+The chat and web prices (Mistral's USD/EUR rate cards per million tokens; $0.005/$0.001 per
 search/fetch call) are set in `bunny_js` now — the ported `llm_service.ts` and
 `search_schemas.ts` there carry them unchanged.
 

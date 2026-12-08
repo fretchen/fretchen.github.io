@@ -37,7 +37,7 @@
     "/search": {
       "get": {
         "operationId": "searchWeb",
-        "summary": "Web search with extracted page content (Brave LLM Context API) (x402: 0.01 USDC, or 0.01 EURC, or 0.01 EURe on Base)",
+        "summary": "Web search with extracted page content (Brave LLM Context API) (x402: 0.005 USDC, or 0.005 EURC, or 0.005 EURe on Base)",
         "description": "Proxies Brave's LLM Context API and returns search results with extracted page content. The cost knobs (result count, tokens per page, number of pages fetched) are pinned server-side and ignored if passed — the budget is the proxy's, not the caller's.",
         "tags": ["Web", "x402"],
         "security": [],
@@ -46,7 +46,7 @@
           "price": {
             "mode": "fixed",
             "currency": "USD",
-            "amount": "0.01"
+            "amount": "0.005"
           }
         },
         "parameters": [

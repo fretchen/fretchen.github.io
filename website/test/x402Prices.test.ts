@@ -15,7 +15,7 @@ describe("IMAGE_PRICE", () => {
 
 describe("formatSpend", () => {
   it("formats an EURe amount with its 18 decimals", () => {
-    // 0.01 EURe — the search price, settled on Base mainnet in the buyer notebook.
+    // 0.01 EURe — an example amount, settled on Base mainnet in the buyer notebook.
     expect(formatSpend(10n ** 16n, "EURe")).toBe("€0.010 EURe");
     expect(formatSpend(60000000000000000n, "EURe")).toBe("€0.060 EURe");
   });

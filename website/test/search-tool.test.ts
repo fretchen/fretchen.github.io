@@ -98,7 +98,7 @@ describe("selectSearch", () => {
 });
 
 describe("fetchSearch", () => {
-  /** The paid fetch, not the global one: this route costs $0.01 and the payment is the SDK's job.
+  /** The paid fetch, not the global one: this route costs $0.005 and the payment is the SDK's job.
    *  What this module still owns is the url it asks for. */
   it("pays for the request and url-encodes the query", async () => {
     const paidFetch = vi.fn().mockResolvedValue({ ok: true, json: async () => payload(1) });

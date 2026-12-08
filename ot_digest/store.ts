@@ -26,6 +26,9 @@ export interface DigestFinding {
   vendor?: string;
   /** The affected product/model, e.g. "EYE-SV600 data logger". */
   product?: string;
+  /** Plain-language severity — the model's judgement as a word, never a CVSS number.
+   *  Optional: findings from before the field existed don't have it. */
+  severity?: "serious" | "moderate" | "minor";
   source: string;
   url: string;
   date: string; // YYYY-MM-DD of the publication

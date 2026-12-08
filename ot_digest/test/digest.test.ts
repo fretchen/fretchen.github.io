@@ -4,7 +4,7 @@
  * unit tests cannot see: the chat retry, the spend ledger, the merge, and the three artifacts.
  */
 import { describe, it, expect } from "vitest";
-import { runDigest } from "../digest.js";
+import { renderMarkdown, runDigest } from "../digest.js";
 import { StoreChannelStorage, type Buyer } from "../buyer.js";
 import type { SettlementTokenInfo } from "@fretchen/chain-utils";
 import { channelKey, digestJsonKey, digestMdKey, LATEST_KEY, loadStore, STORE_KEY, type OtStore } from "../store.js";
@@ -331,5 +331,62 @@ describe("runDigest (fake buyer)", () => {
     expect(store.objects.has(STORE_KEY)).toBe(true);
     expect(store.objects.has(digestJsonKey(now.toISOString()))).toBe(true);
     expect(store.objects.get(digestMdKey(now.toISOString()))!).toContain("incomplete: unparseable-answer");
+  });
+});
+
+describe("renderMarkdown", () => {
+  const artifact = {
+    runAt: "2026-12-06T08:00:00.000Z",
+    windowDays: 14,
+    status: "complete",
+    stoppedAt: "done",
+    spend: 0.1,
+    token: "EURe",
+    paidCalls: 5,
+    narrative: "What happened…",
+    findings: [
+      {
+        title: "CVE-2026-80304, CVE-2026-80306: Sungrow EYE-SV600 logger batch",
+        vendor: "Sungrow",
+        product: "EYE-SV600 data logger",
+        severity: "serious",
+        source: "NVD (CNA: DIVD)",
+        url: "https://csirt.divd.nl/cves/CVE-2026-80304/",
+        date: "2026-11-30",
+        weakness: "identity",
+        fleetScenario: true,
+        exploited: "no",
+        summary: "Auth bypass in the logger webserver.",
+        impact: "Anyone on the internet can reach protected functions if the logger is internet-exposed.",
+      },
+    ],
+    notes: [],
+  } as const;
+
+  it("renders plain labels instead of raw schema fields", () => {
+    const md = renderMarkdown(artifact as never);
+    expect(md).toContain("# PV Inverter Security Digest 2026-12-06");
+    expect(md).toContain("authentication"); // weakness label, not "identity"
+    expect(md).toContain("severity: serious");
+    expect(md).toContain("fleet-scale risk possible: yes");
+    expect(md).toContain("Impact: Anyone on the internet");
+    // jargon stripped from the rendered line
+    expect(md).not.toContain("class:");
+    expect(md).not.toContain("CNA");
+    expect(md).not.toContain("fleet/blackout");
+    // source keeps its name, loses the parenthetical
+    expect(md).toContain("NVD ([link](https://csirt.divd.nl/cves/CVE-2026-80304/)");
+    // exploitation status is not repeated per finding when not exploited
+    expect(md).not.toContain("actively exploited");
+  });
+
+  it("marks actively exploited findings and omits the fleet tag when false", () => {
+    const md = renderMarkdown({
+      ...artifact,
+      findings: [{ ...artifact.findings[0], exploited: "yes", fleetScenario: false, severity: undefined }],
+    } as never);
+    expect(md).toContain("actively exploited");
+    expect(md).not.toContain("fleet-scale risk");
+    expect(md).not.toContain("severity:");
   });
 });

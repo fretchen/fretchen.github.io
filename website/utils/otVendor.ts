@@ -35,14 +35,29 @@ export function vendorOf(f: { vendor?: string; title: string }): string | null {
   return f.vendor ?? vendorFromTitle(f.title);
 }
 
-/** Vendor → count over the catalog, for the "which vendor to watch" summary line. */
-export function vendorCounts(findings: { vendor?: string; title: string }[]): [string, number][] {
-  const counts = new Map<string, number>();
+export interface VendorStat {
+  vendor: string;
+  count: number;
+  /** YYYY-MM-DD of the vendor's newest finding in the catalog. */
+  latest: string;
+  /** Distinct affected products, when the findings carry them. */
+  products: string[];
+}
+
+/** Per-vendor roll-up over the whole catalog — the "is this a pattern for this vendor?" answer
+ *  lives on the /ot page, not in the agent's narrative (keeps the agent lean). */
+export function vendorStats(
+  findings: { vendor?: string; title: string; date: string; product?: string }[],
+): VendorStat[] {
+  const byVendor = new Map<string, VendorStat>();
   for (const f of findings) {
     const vendor = vendorOf(f);
-    if (vendor) {
-      counts.set(vendor, (counts.get(vendor) ?? 0) + 1);
-    }
+    if (!vendor) continue;
+    const stat = byVendor.get(vendor) ?? { vendor, count: 0, latest: "", products: [] };
+    stat.count++;
+    if (f.date > stat.latest) stat.latest = f.date;
+    if (f.product && !stat.products.includes(f.product)) stat.products.push(f.product);
+    byVendor.set(vendor, stat);
   }
-  return [...counts.entries()].sort((a, b) => b[1] - a[1]);
+  return [...byVendor.values()].sort((a, b) => b.count - a.count || b.latest.localeCompare(a.latest));
 }

@@ -54,13 +54,18 @@ describe("fillPrompt", () => {
     expect(filled).not.toContain("${MAX_FINDINGS}");
   });
 
-  it("carries the audience and schema-v2 rules", () => {
+  it("carries the audience, narrative and schema rules", () => {
     const filled = fillPrompt("2026-12-15", 14, 10);
-    expect(filled).toContain("NOT a security expert");
+    expect(filled).toContain("NOT security experts");
+    expect(filled).toContain("big picture");
     expect(filled).toContain("no signs of");
+    expect(filled).toContain("3-5 short blocks");
+    expect(filled).toContain("www.fretchen.eu/ot");
+    expect(filled).toContain("no CVSS scores");
+    expect(filled).toContain("ONE finding");
     expect(filled).toContain('"vendor"');
     expect(filled).toContain('"product"');
+    expect(filled).toContain('"severity"');
     expect(filled).toContain('"exploited"');
-    expect(filled).toContain("never restate or paraphrase a score");
   });
 });

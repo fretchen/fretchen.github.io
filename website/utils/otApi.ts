@@ -24,6 +24,9 @@ export interface OtFinding {
   vendor?: string;
   /** The affected product/model, e.g. "EYE-SV600 data logger". */
   product?: string;
+  /** Plain-language severity as a word, never a CVSS number. Optional: older stored findings
+   *  lack it. */
+  severity?: "serious" | "moderate" | "minor";
   source: string;
   /** Permalink of the exact entry — a listing page instead is marked `urlIsListing`. */
   url: string;

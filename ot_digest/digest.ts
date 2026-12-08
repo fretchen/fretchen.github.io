@@ -36,6 +36,7 @@ import {
   STORE_KEY,
   STORE_PUT_OPTS,
   type DigestArtifact,
+  type DigestFinding,
   type KeyValueStore,
   type OtLatest,
   type OtStore,
@@ -45,7 +46,18 @@ const LLM_SELLER = "https://llm-agent.fretchen.eu"; // POST / — Mistral chat c
 const WEB_SELLER = "https://web-agent.fretchen.eu"; // GET /search?q=…, GET /fetch?url=… — flat $0.01/call
 const MODEL = "mistral-large-latest";
 
-/** Renders the run as the public markdown digest (ot/digests/<runAt>.md). */
+/** Plain-language label for a weakness class — the raw enum value is jargon for the audience. */
+const WEAKNESS_LABELS: Record<DigestFinding["weakness"], string> = {
+  identity: "authentication",
+  ota: "firmware/update path",
+  cloud: "cloud platform",
+  local: "local interface",
+  exposure: "internet exposure",
+  unknown: "uncategorized",
+};
+
+/** Renders the run as the public markdown digest (ot/digests/<runAt>.md). Plain labels only —
+ *  the raw schema fields (class, fleet/blackout, CNA parentheticals) are for machines, not readers. */
 export function renderMarkdown(artifact: DigestArtifact): string {
   const day = artifact.runAt.slice(0, 10);
   return [
@@ -53,10 +65,33 @@ export function renderMarkdown(artifact: DigestArtifact): string {
     ``,
     artifact.narrative,
     ``,
-    ...artifact.findings.map(
-      (f) =>
-        `- **${f.title}** — ${f.source} ([link](${f.url}), ${f.date}) — class: \`${f.weakness}\`, fleet/blackout scenario: ${f.fleetScenario}${f.urlIsListing ? " — citation is a listing page, not the exact entry" : ""}\n  ${f.summary}`,
-    ),
+    ...artifact.findings.map((f) => {
+      // Source without parentheticals: "NVD (CNA: DIVD)" -> "NVD".
+      const source = f.source
+        .replace(/\s*\([^)]*\)/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+      const tags = [
+        WEAKNESS_LABELS[f.weakness] ?? f.weakness,
+        f.severity ? `severity: ${f.severity}` : null,
+        f.fleetScenario === true
+          ? "fleet-scale risk possible: yes"
+          : f.fleetScenario === "unclear"
+            ? "fleet-scale risk possible: unclear"
+            : null,
+        f.exploited === "yes" ? "actively exploited" : null,
+      ]
+        .filter(Boolean)
+        .join(", ");
+      const lines = [
+        `- **${f.title}** — ${source} ([link](${f.url}), ${f.date}) — ${tags}${f.urlIsListing ? " — citation is a listing page, not the exact entry" : ""}`,
+        `  ${f.summary}`,
+      ];
+      if (f.impact) {
+        lines.push(`  Impact: ${f.impact}`);
+      }
+      return lines.join("\n");
+    }),
     ``,
   ].join("\n");
 }

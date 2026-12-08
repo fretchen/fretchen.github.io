@@ -21,6 +21,7 @@ dependencies = [
     "pymc>=5.16.0",
     "arviz>=0.19.0",
     "nutpie>=0.15.2",
+    "boto3>=1.44.19",
 ]
 
 [tool.uv]

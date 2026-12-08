@@ -5,13 +5,14 @@ Deployed as a **Scaleway Function** (Node 22) – comments are stored as JSON ob
 
 ## Features
 
-| Feature                     | Details                                                                                                      |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| **Anonymous comments**      | No login required; optional display name (default "Anonymous")                                               |
-| **Honeypot spam detection** | Hidden `website` field – filled submissions are stored with `suspectedAgent: true` and capped at 10 per page |
-| **Rate limiting**           | 3 comments / minute / IP (in-memory, resets on cold start)                                                   |
-| **Email notification**      | Via Scaleway Transactional Email; includes 🤖 warning for suspected agents                                   |
-| **Input sanitisation**      | HTML tag stripping, length limits (name 100, text 2 000 chars)                                               |
+| Feature                     | Details                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Anonymous comments**      | No login required; optional display name (default "Anonymous")                                                                                                                                                                                                                                                                                                                                                                       |
+| **Honeypot spam detection** | Hidden `website` field **plus sitemap canary** – submissions to pages not in the official `sitemap.xml` (or with the hidden field filled) are stored with `suspectedAgent: true` under an `agent-` key marker, capped at 100 stored per page (further ones get 201 but are not stored — still logged); GET fetches only the newest 10 per page (key-marker filtered, bounded read cost). Fails open if the sitemap cannot be fetched |
+| **Agent intel**             | Flagged comments carry a capped `agentMeta` block (user-agent, IP header, selected request headers, honeypot value, ≤ 1 KB) and emit a full-header `suspected-agent` log line — queryable via `observability/scripts/logs.ts`                                                                                                                                                                                                        |
+| **Rate limiting**           | 3 comments / minute / IP (in-memory, resets on cold start)                                                                                                                                                                                                                                                                                                                                                                           |
+| **Email notification**      | Via Scaleway Transactional Email for human comments only; suspected-agent posts are logged, not emailed                                                                                                                                                                                                                                                                                                                              |
+| **Input sanitisation**      | HTML tag stripping, length limits (name 100, text 2 000 chars)                                                                                                                                                                                                                                                                                                                                                                       |
 
 ## API
 
@@ -27,7 +28,10 @@ Returns `{ comments: Comment[] }` sorted oldest-first.
 { "name": "Alice", "text": "Great post!", "page": "/blog/my-post" }
 ```
 
-Returns `201` with `{ comment: Comment }`.
+Returns `201` with `{ comment: Comment }`. The response exposes only the public fields
+(`id`, `name`, `text`, `page`, `timestamp`) — `suspectedAgent` and `agentMeta` are stored
+server-side only, so a flagged poster cannot tell from the response that it was flagged.
+`GET` returns `suspectedAgent` (for the 🤖 badge) but never `agentMeta`.
 
 ### `OPTIONS /`
 

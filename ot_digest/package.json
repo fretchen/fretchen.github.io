@@ -7,6 +7,7 @@
   "scripts": {
     "build": "tsdown",
     "compile-prompt": "tsx scripts/compile-prompt.mts",
+    "dedupe": "tsx scripts/dedupe-store.mts",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",

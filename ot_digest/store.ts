@@ -26,6 +26,11 @@ export interface DigestFinding {
   vendor?: string;
   /** The affected product/model, e.g. "EYE-SV600 data logger". */
   product?: string;
+  /** The CVE ids this finding covers — the entity key that dedupes across canonical urls
+   *  (NVD, CVE.org and a CSIRT's own page all permalink the same record). Stamped at ingest
+   *  from title+url; a batch finding carries several. Absent for research reports without
+   *  CVE ids (those dedupe by url). */
+  cveIds?: string[];
   /** Plain-language severity — the model's judgement as a word, never a CVSS number.
    *  Optional: findings from before the field existed don't have it. */
   severity?: "serious" | "moderate" | "minor";
@@ -69,6 +74,9 @@ export type StopReason =
 /** The per-run artifact written to ot/digests/<runAt>.json. */
 export interface DigestArtifact {
   runAt: string;
+  /** The reporting window's end (YYYY-MM-DD) — `runAt` is when the run physically executed,
+   *  `asOf` is the window it reports. Equal in the normal cadence; differ on a re-run. */
+  asOf: string;
   windowDays: number;
   status: RunStatus;
   stoppedAt: StopReason;
@@ -212,20 +220,92 @@ export async function loadStore(store: KeyValueStore): Promise<OtStore> {
   return JSON.parse(raw) as OtStore;
 }
 
+/** CVE ids as identity keys: uppercase, deduped, in order of appearance. */
+export function extractCveIds(text: string): string[] {
+  const ids = new Set<string>();
+  for (const match of text.matchAll(/CVE-\d{4}-\d{4,}/gi)) {
+    ids.add(match[0].toUpperCase());
+  }
+  return [...ids];
+}
+
+/** A finding's identity: the stamped cveIds, else extracted from title+url (older stored
+ *  findings were never stamped — extraction keeps them dedupable too). */
+export function findingIds(f: DigestFinding): string[] {
+  return f.cveIds ?? extractCveIds(`${f.title} ${f.url}`);
+}
+
+/** Stamps the identity key onto a copy of the finding (no empty arrays — id-less findings
+ *  stay id-less and dedupe by url). */
+function stampIds(f: DigestFinding): DigestFinding {
+  const ids = f.cveIds ?? extractCveIds(`${f.title} ${f.url}`);
+  return ids.length > 0 ? { ...f, cveIds: ids } : { ...f };
+}
+
+/** Same entity: shares a CVE id, or (id-less) carries the same url. NVD/CVE.org/CSIRT
+ *  permalinks of one record share ids; a research report without ids is its url. */
+function isSameEntity(a: DigestFinding, b: DigestFinding): boolean {
+  if (a.url === b.url) {
+    return true;
+  }
+  const bIds = findingIds(b);
+  return bIds.length > 0 && findingIds(a).some((id) => bIds.includes(id));
+}
+
+/** Merge-update: the newer report wins in every field — except firstSeen (the original
+ *  report) and cveIds (the union, so a batch keeps every id it ever covered). */
+function mergeInto(prev: DigestFinding, next: DigestFinding): DigestFinding {
+  const ids = [...new Set([...findingIds(prev), ...findingIds(next)])];
+  const stamped = ids.length > 0 ? { ...next, cveIds: ids } : { ...next, cveIds: undefined };
+  return { ...stamped, firstSeen: prev.firstSeen };
+}
+
 /**
- * Merges a run's findings into the store, deduped by url — the digest window overlaps
- * (a CVE stays newsworthy for more than one run), and a repeated url is not a new finding.
- * `firstSeen` is stamped here, never trusted from the run.
+ * Merges a run's findings into the store, keyed by entity (CVE ids, url fallback): a finding
+ * that matches a catalogued entry merge-updates it (newest wins, firstSeen and the id union
+ * kept) — the digest window overlaps and one CVE has several canonical urls, so a repeated
+ * entity is not a new card. `firstSeen` is stamped here, never trusted from the run.
  */
 export function mergeFindings(
   prev: OtStore,
   runFindings: DigestFinding[],
   runAt: string,
-): { next: OtStore; added: DigestFinding[] } {
-  const known = new Set(prev.findings.map((f) => f.url));
-  const added = runFindings.filter((f) => !known.has(f.url)).map((f) => ({ ...f, firstSeen: runAt }));
-  return {
-    next: { updatedAt: runAt, findings: [...prev.findings, ...added] },
-    added,
-  };
+): { next: OtStore; added: DigestFinding[]; updated: DigestFinding[] } {
+  const findings = [...prev.findings];
+  const added: DigestFinding[] = [];
+  const updated: DigestFinding[] = [];
+  for (const f of runFindings) {
+    const idx = findings.findIndex((e) => isSameEntity(e, f));
+    if (idx === -1) {
+      const entry = { ...stampIds(f), firstSeen: runAt };
+      findings.push(entry);
+      added.push(entry);
+    } else {
+      findings[idx] = mergeInto(findings[idx], f);
+      updated.push(findings[idx]);
+    }
+  }
+  return { next: { updatedAt: runAt, findings }, added, updated };
+}
+
+/**
+ * One-time catalog correction, NOT part of the cron: merges duplicate entries the url-keyed
+ * era left behind (the same CVE under its NVD, CVE.org and CSIRT urls). Oldest first, so the
+ * newest card's fields win and the oldest firstSeen survives — same semantics as
+ * mergeFindings, applied to the whole catalog. Pure; used by scripts/dedupe-store.mts.
+ */
+export function dedupeCatalog(findings: DigestFinding[]): { findings: DigestFinding[]; removed: DigestFinding[] } {
+  const kept: DigestFinding[] = [];
+  const removed: DigestFinding[] = [];
+  const byFirstSeen = [...findings].sort((a, b) => (a.firstSeen ?? "").localeCompare(b.firstSeen ?? ""));
+  for (const f of byFirstSeen) {
+    const idx = kept.findIndex((e) => isSameEntity(e, f));
+    if (idx === -1) {
+      kept.push(stampIds(f));
+    } else {
+      kept[idx] = mergeInto(kept[idx], f);
+      removed.push(f);
+    }
+  }
+  return { findings: kept, removed };
 }

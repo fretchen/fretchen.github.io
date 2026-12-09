@@ -101,8 +101,10 @@ const COMPACTED_RESULT = JSON.stringify({
 /**
  * The digest prompt — the source of truth is prompts/digest.md, compiled to
  * prompt.generated.ts by `npm run compile-prompt` (test/prompt.test.ts keeps them in sync).
+ * `knownList` carries the "already in the catalog" context (digest.ts knownCatalog).
  */
-export const digestPrompt = (today: string): string => fillPrompt(today, WINDOW_DAYS, MAX_FINDINGS);
+export const digestPrompt = (today: string, knownList?: string): string =>
+  fillPrompt(today, WINDOW_DAYS, MAX_FINDINGS, knownList);
 
 // --- Final answer ----------------------------------------------------------------------------
 
@@ -171,6 +173,9 @@ export interface AgentDeps {
   /** Whether the per-run spend cap is reached — read before every paid call. */
   spendCapped: () => boolean;
   today: string;
+  /** The "already in the catalog" context (digest.ts knownCatalog) — undefined means an
+   *  empty catalog and renders as "nothing yet". */
+  knownList?: string;
 }
 
 interface PaidResultRef {
@@ -254,10 +259,10 @@ function wrapUpFailedFloor(err: unknown): DigestResult {
 export async function runAgent(deps: AgentDeps): Promise<RunResult> {
   const maxHops = MAX_HOPS;
   const messages: ChatMessage[] = [
-    { role: "system", content: digestPrompt(deps.today) },
+    { role: "system", content: digestPrompt(deps.today, deps.knownList) },
     {
       role: "user",
-      content: `Produce the digest for the last ${WINDOW_DAYS} days, as of today ${deps.today}. Use search_web and fetch_url for the research.`,
+      content: `Produce the digest for the last ${WINDOW_DAYS} days ending ${deps.today}. Use search_web and fetch_url for the research.`,
     },
   ];
   const notes: NoteFinding[] = [];

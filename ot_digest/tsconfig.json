@@ -19,6 +19,6 @@
     "types": ["node"],
     "noEmit": true
   },
-  "include": ["*.ts", "test/**/*.ts"],
+  "include": ["*.ts", "scripts/**/*.mts", "test/**/*.ts"],
   "exclude": ["node_modules", "dist", "coverage"]
 }

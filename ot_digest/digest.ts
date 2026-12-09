@@ -30,6 +30,8 @@ import {
   DIGEST_PUT_OPTS,
   digestJsonKey,
   digestMdKey,
+  extractCveIds,
+  findingIds,
   LATEST_KEY,
   loadStore,
   mergeFindings,
@@ -57,9 +59,11 @@ const WEAKNESS_LABELS: Record<DigestFinding["weakness"], string> = {
 };
 
 /** Renders the run as the public markdown digest (ot/digests/<runAt>.md). Plain labels only —
- *  the raw schema fields (class, fleet/blackout, CNA parentheticals) are for machines, not readers. */
+ *  the raw schema fields (class, fleet/blackout, CNA parentheticals) are for machines, not readers.
+ *  The title carries the reporting window's end (asOf), not the physical run time — a re-run
+ *  of an old window re-renders that window, not today. */
 export function renderMarkdown(artifact: DigestArtifact): string {
-  const day = artifact.runAt.slice(0, 10);
+  const day = artifact.asOf;
   return [
     `# PV Inverter Security Digest ${day}${artifact.status === "incomplete" ? ` (incomplete: ${artifact.stoppedAt})` : ""}`,
     ``,
@@ -102,17 +106,41 @@ export interface RunDigestOpts {
   buyer?: Buyer;
   store?: KeyValueStore;
   now?: Date;
+  /** The reporting window's end date (YYYY-MM-DD) — the digest reports the window ending
+   *  here, no matter when the run physically executes. Default: today. Pass an older date to
+   *  re-run a past window (e.g. after a prompt improvement) without shifting it. */
+  asOf?: string;
 }
 
 export interface RunDigestResult {
   artifact: DigestArtifact;
   store: OtStore;
   added: number;
+  updated: number;
+}
+
+/** Renders the catalog's recent entities as the prompt's "already in the catalog" context:
+ *  one line per finding (ids — vendor, product, publication date). 30 days by publication
+ *  date cover the window overlap plus one re-run; capped at 50 lines to bound the system
+ *  prompt. Id-less findings (research reports) key on their url. */
+export function knownCatalog(prev: OtStore, asOf: string): string {
+  const cutoff = new Date(Date.parse(asOf) - 30 * 24 * 3600 * 1000).toISOString().slice(0, 10);
+  const lines = prev.findings
+    .filter((f) => f.date >= cutoff)
+    .sort((a, b) => b.date.localeCompare(a.date))
+    .slice(0, 50)
+    .map((f) => {
+      const ids = findingIds(f);
+      const key = ids.length > 0 ? ids.join(", ") : f.url;
+      return `- ${key} — ${f.vendor ?? "unknown vendor"}, ${f.product ?? "unknown product"}, published ${f.date}`;
+    });
+  return lines.length > 0 ? lines.join("\n") : "nothing yet";
 }
 
 export async function runDigest(prev: OtStore, opts: RunDigestOpts): Promise<RunDigestResult> {
   const now = opts.now ?? new Date();
   const runAt = now.toISOString();
+  const asOf = opts.asOf ?? runAt.slice(0, 10);
   const store = opts.store ?? defaultStore;
   if (!opts.buyer && !opts.privateKey) {
     throw new Error("runDigest needs a privateKey or an injected buyer");
@@ -210,8 +238,14 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts): Promise<Run
     return (JSON.stringify(body) ?? "").slice(0, TOOL_RESULT_CHARS);
   };
 
-  console.log(`ot-digest run ${runAt} | buyer ${buyer.address} | ${buyer.token.symbol}`);
-  const run = await runAgent({ chat, execPaid, spendCapped: () => ledger.spendCapped(), today: runAt.slice(0, 10) });
+  console.log(`ot-digest run ${runAt} | window ending ${asOf} | buyer ${buyer.address} | ${buyer.token.symbol}`);
+  const run = await runAgent({
+    chat,
+    execPaid,
+    spendCapped: () => ledger.spendCapped(),
+    today: asOf,
+    knownList: knownCatalog(prev, asOf),
+  });
 
   const digest = run.digest;
   if (typeof digest.narrative !== "string" || !Array.isArray(digest.findings)) {
@@ -231,6 +265,13 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts): Promise<Run
   }
   // Cap defensively too — the prompt bounds the model, this bounds the artifact.
   const findings = digest.findings.slice(0, MAX_FINDINGS);
+  // Stamp the entity key (title+url extraction) so the artifact and the store agree on identity.
+  for (const f of findings) {
+    const ids = f.cveIds ?? extractCveIds(`${f.title} ${f.url}`);
+    if (ids.length > 0) {
+      f.cveIds = ids;
+    }
+  }
   const listingCount = markListingUrls(findings);
   if (listingCount > 0) {
     console.log(
@@ -240,6 +281,7 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts): Promise<Run
 
   const artifact: DigestArtifact = {
     runAt,
+    asOf,
     windowDays: WINDOW_DAYS,
     status: run.status,
     stoppedAt: run.stoppedAt,
@@ -250,7 +292,7 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts): Promise<Run
     findings,
     notes: run.notes,
   };
-  const { next, added } = mergeFindings(prev, findings, runAt);
+  const { next, added, updated } = mergeFindings(prev, findings, runAt);
 
   await store.put(STORE_KEY, JSON.stringify(next, null, 2) + "\n", STORE_PUT_OPTS);
   await store.put(digestJsonKey(runAt), JSON.stringify(artifact, null, 2) + "\n", DIGEST_PUT_OPTS);
@@ -266,7 +308,7 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts): Promise<Run
   };
   await store.put(LATEST_KEY, JSON.stringify(latest, null, 2) + "\n", STORE_PUT_OPTS);
 
-  return { artifact, store: next, added: added.length };
+  return { artifact, store: next, added: added.length, updated: updated.length };
 }
 
 export async function handle(
@@ -280,15 +322,17 @@ export async function handle(
       throw new Error("missing OT_DIGEST_BUYER_PRIVATE_KEY (Scaleway secret)");
     }
     const prev = await loadStore(defaultStore);
-    const { artifact, added } = await runDigest(prev, { privateKey, store: defaultStore });
+    const { artifact, added, updated } = await runDigest(prev, { privateKey, store: defaultStore });
     console.log(
       "ot-digest complete",
       JSON.stringify({
         runAt: artifact.runAt,
+        asOf: artifact.asOf,
         status: artifact.status,
         stoppedAt: artifact.stoppedAt,
         findings: artifact.findings.length,
         added,
+        updated,
         spend: artifact.spend,
         paidCalls: artifact.paidCalls,
       }),

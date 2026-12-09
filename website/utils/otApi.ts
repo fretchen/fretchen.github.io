@@ -24,6 +24,9 @@ export interface OtFinding {
   vendor?: string;
   /** The affected product/model, e.g. "EYE-SV600 data logger". */
   product?: string;
+  /** The CVE ids this finding covers — the entity key the digest dedupes on (a batch finding
+   *  carries several). Absent on research reports without ids and on very old entries. */
+  cveIds?: string[];
   /** Plain-language severity as a word, never a CVSS number. Optional: older stored findings
    *  lack it. */
   severity?: "serious" | "moderate" | "minor";

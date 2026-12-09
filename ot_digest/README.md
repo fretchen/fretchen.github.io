@@ -31,7 +31,17 @@ npm run dev
 The run prints one cost line per paid call plus a final summary, and writes under `state/`:
 `ot/findings.json` (cumulative store) and `ot/digests/<runAt>.{json,md}` (this run's artifact
 and rendered digest). `npm run dev:live` runs the same against real S3 (needs
-`SCW_ACCESS_KEY`/`SCW_SECRET_KEY`).
+`SCW_ACCESS_KEY`/`SCW_SECRET_KEY`). `npm run dev:live -- 2026-12-01` re-runs a past reporting
+window: the digest reports the 14 days ending on that date (`asOf`), no matter when the run
+physically executes.
+
+Findings are entities, keyed by CVE id (`cveIds`, stamped at ingest from title+url; url
+fallback for research reports without ids). The run's merge adds new entities and
+merge-updates re-reported ones (`added`/`updated` in the log) — newest facts win, `firstSeen`
+and the id union are kept. The prompt carries the catalog's last 30 days as "already in the
+catalog" context, so a re-run does not re-research known events from scratch. `npm run
+dedupe` applies the same merge to the whole store (one-time correction for duplicates from
+the url-keyed era; idempotent, writes only on change).
 
 Every run ends in an artifact. A run stopped by the spend cap or the hop budget is
 `status: "incomplete"` with the stop reason (`spend-cap`, `tool-cap`, `max-hops`,

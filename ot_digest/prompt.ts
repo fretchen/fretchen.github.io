@@ -8,8 +8,9 @@
  */
 import { DIGEST_PROMPT_MD } from "./prompt.generated.js";
 
-export function fillPrompt(today: string, windowDays: number, maxFindings: number): string {
+export function fillPrompt(today: string, windowDays: number, maxFindings: number, known = "nothing yet"): string {
   return DIGEST_PROMPT_MD.replaceAll("${TODAY}", today)
     .replaceAll("${WINDOW_DAYS}", String(windowDays))
-    .replaceAll("${MAX_FINDINGS}", String(maxFindings));
+    .replaceAll("${MAX_FINDINGS}", String(maxFindings))
+    .replaceAll("${KNOWN}", known);
 }

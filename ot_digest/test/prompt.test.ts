@@ -46,12 +46,25 @@ describe("prompt compilation sync", () => {
 describe("fillPrompt", () => {
   it("fills today, window and cap placeholders", () => {
     const filled = fillPrompt("2026-12-15", 14, 10);
-    expect(filled).toContain("as of today 2026-12-15");
+    expect(filled).toContain("ending 2026-12-15");
     expect(filled).toContain("last 14 days");
     expect(filled).toContain("At most 10 findings");
     expect(filled).not.toContain("${TODAY}");
     expect(filled).not.toContain("${WINDOW_DAYS}");
     expect(filled).not.toContain("${MAX_FINDINGS}");
+    expect(filled).not.toContain("${KNOWN}");
+  });
+
+  it("injects the known-catalog context and defaults it to 'nothing yet'", () => {
+    const known = "- CVE-2026-80304 — Sungrow, EYE-SV600 data logger, published 2026-11-30";
+    const filled = fillPrompt("2026-12-15", 14, 10, known);
+    expect(filled).toContain("Already in the catalog");
+    expect(filled).toContain(known);
+    expect(filled).not.toContain("nothing yet");
+    // the report-vs-catalog rule rides along
+    expect(filled).toContain("the digest reports the window's events");
+    // default: an empty catalog renders as "nothing yet"
+    expect(fillPrompt("2026-12-15", 14, 10)).toContain("nothing yet");
   });
 
   it("carries the audience, narrative and schema rules", () => {

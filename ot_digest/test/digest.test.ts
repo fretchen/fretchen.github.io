@@ -161,7 +161,54 @@ describe("runDigest (fake buyer)", () => {
     const first = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now });
     const second = await runDigest(first.store, { buyer, store, now: new Date("2026-12-12T08:00:00Z") });
     expect(second.added).toBe(0);
+    expect(second.updated).toBe(1); // the re-report merge-updated the card, newest wins
     expect((await loadStore(store)).findings).toHaveLength(1);
+  });
+
+  it("merge-updates a re-reported CVE under a different canonical url, and anchors the window to asOf", async () => {
+    const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
+    const reReport = {
+      role: "assistant" as const,
+      content: JSON.stringify({
+        narrative: "Sungrow update.",
+        findings: [
+          {
+            // same CVE as completeMsg, but the DIVD permalink — the observed duplicate shape
+            title: "CVE-2026-107194: Sungrow iSolarCloud admin bypass",
+            vendor: "Sungrow",
+            cveIds: ["CVE-2026-107194"],
+            source: "DIVD CSIRT",
+            url: "https://csirt.divd.nl/cves/CVE-2026-107194/",
+            date: "2026-11-20",
+            weakness: "cloud",
+            fleetScenario: "unclear",
+            severity: "moderate",
+            summary: "Newer assessment of the same record.",
+          },
+        ],
+      }),
+    };
+    const buyer = makeBuyer(store, [completeMsg, reReport]);
+    const first = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now });
+    const second = await runDigest(first.store, {
+      buyer,
+      store,
+      now: new Date("2026-12-20T08:00:00Z"),
+      asOf: "2026-11-28", // re-run of the old window
+    });
+    expect(second.added).toBe(0);
+    expect(second.updated).toBe(1);
+    expect(second.artifact.asOf).toBe("2026-11-28");
+    expect(second.artifact.runAt).toBe("2026-12-20T08:00:00.000Z");
+    // one card, newest fields, original firstSeen
+    const persisted = (await loadStore(store)).findings;
+    expect(persisted).toHaveLength(1);
+    expect(persisted[0].summary).toBe("Newer assessment of the same record.");
+    expect(persisted[0].firstSeen).toBe(now.toISOString());
+    expect(persisted[0].cveIds).toEqual(["CVE-2026-107194"]);
+    // the re-run renders the anchored window, not the physical run date
+    const md = store.objects.get(digestMdKey("2026-12-20T08:00:00.000Z"))!;
+    expect(md).toContain("# PV Inverter Security Digest 2026-11-28");
   });
 
   it("marks findings that cite a listing page", async () => {
@@ -337,6 +384,7 @@ describe("runDigest (fake buyer)", () => {
 describe("renderMarkdown", () => {
   const artifact = {
     runAt: "2026-12-06T08:00:00.000Z",
+    asOf: "2026-12-06",
     windowDays: 14,
     status: "complete",
     stoppedAt: "done",

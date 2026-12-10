@@ -26,6 +26,7 @@ import type { z } from "zod";
 import type { FeeStatusSchema, FacilitatorFeePaidSchema, SettleResponseBody } from "./x402_schemas";
 import { isTestWalletBypassed } from "./x402_whitelist";
 import { annotateDecodedRevert } from "./revert_selectors";
+import { claimedAmountForClaims, type ClaimInput } from "./x402_claim_amount";
 import { logger } from "../logger";
 
 /**
@@ -307,6 +308,15 @@ async function collectAndReportFee(
   };
 }
 
+/**
+ * A settled amount straight off an SDK result, when it carries one. Empty string means
+ * "none" on the SDK's wire shapes (e.g. the seller-local batch voucher result), so it
+ * is treated as absent — never forwarded as a zero charge.
+ */
+function nonEmptyString(value: unknown): string | undefined {
+  return typeof value === "string" && value !== "" ? value : undefined;
+}
+
 export async function settlePayment(
   paymentPayload: Record<string, unknown>,
   paymentRequirements: Record<string, unknown>,
@@ -398,14 +408,28 @@ export async function settlePayment(
       }
 
       const facilitator = getFacilitator();
+      const claims = payload?.claims as
+        Array<{ voucher?: { channel?: { payer?: string } } }> | undefined;
+      const payer = claims?.[0]?.voucher?.channel?.payer;
+
+      // The charge this settlement moves, for the receipt's `amount` (the spec's
+      // "actual settled amount" — see x402_claim_amount.ts for why the payload's
+      // cumulative targets are not it). Read BEFORE the settlement broadcasts: the claim
+      // itself raises the on-chain `totalClaimed` the derivation subtracts. A settle
+      // command carries no claims — the SDK reports its swept value from the Settled
+      // event, picked off the result below. Null (read failure) degrades to an
+      // amount-less receipt; an informational field must not block a settlement its
+      // fee gate already cleared.
+      const claimed =
+        payload?.type === "claim" && claims
+          ? await claimedAmountForClaims(claims as unknown as ClaimInput[], network)
+          : null;
+
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const result = await facilitator.settle(paymentPayload as any, paymentRequirements as any);
       // Decoded once here, at the boundary where the SDK's raw text enters this package —
       // every log and the returned SettleResult below carry the annotated message.
       const errorMessage = annotateDecodedRevert(result.errorMessage);
-      const claims = payload?.claims as
-        Array<{ voucher?: { channel?: { payer?: string } } }> | undefined;
-      const payer = claims?.[0]?.voucher?.channel?.payer;
 
       if (!result.success) {
         const pending = result.errorReason === SETTLEMENT_PENDING;
@@ -438,6 +462,17 @@ export async function settlePayment(
         "Batch-settlement claim/settle transaction confirmed",
       );
 
+      // The receipt's charge in atomic units of the settled token (6 decimals USDC,
+      // 18 EURe): claims report the pre-settle derivation, settle commands the SDK's
+      // swept value. Every other batch payload (deposit/voucher/refund) and every
+      // failure deliberately carries no amount — see the no-fee tail below.
+      const amount =
+        payload?.type === "claim"
+          ? claimed !== null
+            ? claimed.toString()
+            : undefined
+          : nonEmptyString((result as { amount?: unknown }).amount);
+
       if (gate.kind === "no_fee") {
         // Fees disabled, or a testnet test wallet. Attach no fee receipt — `fee` and
         // `extensions.facilitatorFees` are documented as present only when a fee is
@@ -448,6 +483,7 @@ export async function settlePayment(
           transaction: result.transaction,
           network,
           extra: result.extra,
+          ...(amount !== undefined && { amount }),
         };
       }
 
@@ -466,6 +502,7 @@ export async function settlePayment(
         fee,
         extensions,
         extra: result.extra,
+        ...(amount !== undefined && { amount }),
       };
     }
 
@@ -612,6 +649,14 @@ export async function settlePayment(
     // No fee required (fee=0 or feeRequired not set) — this is the path batch-settlement
     // deposit/voucher payloads always take (feeRequired is forced false for them), so
     // result.extra (e.g. channelState.channelId) must be passed through here too.
+    //
+    // Deliberately no `amount` on this tail and the chargeable return above, unlike the
+    // claim/settle command branch: the field is charge-only, and the SDK's amounts here
+    // mean the opposite — a deposit's value is escrow the payer can still withdraw (a
+    // buyer parsing `amount` as spend would book its own deposit as a charge), and a
+    // refund's is the value returned to the payer. TODO(exact): the SDK (2.29) returns
+    // no amount on the exact paths either; forwarding its transferred value is a
+    // deliberate non-goal of the settle-amount change that added the claim amounts.
     return {
       success: true,
       payer: verifyResult.payer,

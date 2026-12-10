@@ -8,7 +8,7 @@
     "test": "NODE_ENV=test vitest run",
     "test:watch": "NODE_ENV=test vitest",
     "test:integration": "NODE_ENV=test vitest run --config vitest.integration.config.js",
-    "generate:openapi": "tsx scripts/generate-openapi.ts && prettier --write src/openapi.facilitator.json",
+    "generate:openapi": "tsx scripts/generate-openapi.ts && prettier --write src/facilitator/openapi.facilitator.json",
     "test:coverage": "NODE_ENV=test vitest run --coverage",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",

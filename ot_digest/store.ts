@@ -13,6 +13,7 @@
  *
  * The store grows unboundedly by design — it is a catalog, nothing is deleted.
  */
+import type { Dirent } from "node:fs";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { deleteS3Object, getS3Object, listObjects, putS3Object } from "@fretchen/s3-utils";
@@ -188,8 +189,9 @@ class S3Store implements KeyValueStore {
   }
 }
 
-/** Local stand-in for dev runs (`OT_STORAGE=file`): same keys under state/. */
-class FileStore implements KeyValueStore {
+/** Local stand-in for dev runs (`OT_STORAGE=file`): same keys under state/. Exported for
+ * tests — the S3 prefix semantics must hold locally too. */
+export class FileStore implements KeyValueStore {
   constructor(private readonly root: string) {}
 
   private file(key: string): string {
@@ -218,15 +220,29 @@ class FileStore implements KeyValueStore {
   }
 
   async list(prefix: string): Promise<string[]> {
-    const dir = path.join(this.root, path.dirname(prefix));
-    let entries: string[];
+    // A trailing slash is S3 semantics: the entries INSIDE that directory, keyed by the full
+    // prefix. Without one, the last component is a basename filter within the parent — which
+    // for a trailing-slash prefix returned the directory itself and made the channel hydrate
+    // readFile() a directory (EISDIR, hit by the first fi run against an existing channel dir).
+    let dir: string;
+    let base: string;
+    let keyPrefix: string;
+    if (prefix.endsWith("/")) {
+      dir = path.join(this.root, prefix);
+      base = "";
+      keyPrefix = prefix;
+    } else {
+      dir = path.join(this.root, path.dirname(prefix));
+      base = path.basename(prefix);
+      keyPrefix = path.dirname(prefix) + "/";
+    }
+    let entries: Dirent[];
     try {
-      entries = await readdir(dir);
+      entries = await readdir(dir, { withFileTypes: true });
     } catch {
       return [];
     }
-    const base = path.basename(prefix);
-    return entries.filter((name) => name.startsWith(base)).map((name) => path.join(path.dirname(prefix), name));
+    return entries.filter((e) => e.isFile() && e.name.startsWith(base)).map((e) => keyPrefix + e.name);
   }
 }
 

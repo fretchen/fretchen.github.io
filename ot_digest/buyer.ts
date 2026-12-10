@@ -293,16 +293,21 @@ export class SpendLedger {
     // `last` tracks the context on EVERY record, header or fallback, so a fallback delta
     // never spans calls the header already counted.
     const cum = this.storage.chargedTotalAtomic();
-    // The seller's own report of what it settled — the primary source. Unusable header
-    // (absent, malformed, non-numeric amount) degrades to the delta, never crashes: this
-    // runs AFTER the call was paid for, and a format quirk must not lose the run.
+    // The seller's settlement receipt (X-Payment-Response) — the primary source. The
+    // facilitator reports the charge in two places: `extra.chargedAmount` on per-call
+    // voucher settlements (batch-settlement moves nothing on-chain per call — the charge IS
+    // the voucher delta), and top-level `amount` on claim/settle receipts (the claim cron's
+    // on-chain moves). An unusable header (absent, malformed, empty fields) degrades to the
+    // delta, never crashes: this runs AFTER the call was paid for, and a format quirk must
+    // not lose the run.
     let amount: bigint | undefined;
     const header = res.headers.get("x-payment-response");
     if (header) {
       try {
-        const settled = JSON.parse(header) as { amount?: string };
-        if (settled.amount !== undefined && settled.amount !== "") {
-          amount = BigInt(settled.amount);
+        const settled = JSON.parse(header) as { amount?: string; extra?: { chargedAmount?: string } };
+        const charged = settled.extra?.chargedAmount ?? settled.amount;
+        if (typeof charged === "string" && charged !== "") {
+          amount = BigInt(charged);
         }
       } catch (err) {
         console.warn(`X-Payment-Response not usable (${(err as Error).message}) — falling back to the context delta`);

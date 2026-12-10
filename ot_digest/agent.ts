@@ -1,8 +1,9 @@
 /**
- * The digest agent: an English PV-inverter security-digest prompt (the Mistral worker's
- * PV-Sicherheitsalert, translated), run as a client-side tool loop against the paid LLM seller —
- * the same shape as the website assistant (chat-tools): the endpoint forwards `tools` and
- * returns `tool_calls`, it never executes one; the buyer runs the loop and pays per hop.
+ * The digest agent loop — generic across digests (the sector prompt arrives filled via
+ * `deps.systemPrompt`, window and cap via the config): run as a client-side tool loop against
+ * the paid LLM seller — the same shape as the website assistant (chat-tools): the endpoint
+ * forwards `tools` and returns `tool_calls`, it never executes one; the buyer runs the loop
+ * and pays per hop.
  *
  * Three loop policies are ported from website/utils/toolLoop.ts because they are what makes a
  * budget-limited run degrade gracefully instead of breaking:
@@ -25,12 +26,12 @@ import {
   type AgentTool,
   type Finding as NoteFinding,
 } from "@fretchen/notes";
-import { fillPrompt } from "./prompt.js";
 import type { DigestFinding, RunStatus, StopReason } from "./store.js";
 
 export const MAX_HOPS = 12; // paid LLM calls per run
 export const MAX_TOOL_CALLS = 24; // paid search/fetch calls per run
 export const TOOL_RESULT_CHARS = 6000; // truncate each tool result before replaying it to the model
+/** Loop-mechanics defaults (OT cadence) — the digest config overrides them per sector. */
 export const WINDOW_DAYS = 14;
 /** Keeps the final answer inside the LLM seller's 40 s completion bound (bunny edge: ~59 s). */
 export const MAX_FINDINGS = 10;
@@ -98,14 +99,6 @@ const COMPACTED_RESULT = JSON.stringify({
 
 // --- Prompt ---------------------------------------------------------------------------------
 
-/**
- * The digest prompt — the source of truth is prompts/digest.md, compiled to
- * prompt.generated.ts by `npm run compile-prompt` (test/prompt.test.ts keeps them in sync).
- * `knownList` carries the "already in the catalog" context (digest.ts knownCatalog).
- */
-export const digestPrompt = (today: string, knownList?: string): string =>
-  fillPrompt(today, WINDOW_DAYS, MAX_FINDINGS, knownList);
-
 // --- Final answer ----------------------------------------------------------------------------
 
 export interface DigestResult {
@@ -133,29 +126,20 @@ export function parseFinal(content: unknown): DigestResult {
 // --- Listing-URL gate ------------------------------------------------------------------------
 
 /**
- * Free, client-side: a finding citing one of these index pages could not be pinned to its exact
- * entry — the artifact marks it (`urlIsListing`) rather than trusting or dropping it silently.
- * Normalized: no trailing slash, lowercase.
+ * Free, client-side: a finding citing one of the digest's index pages could not be pinned to
+ * its exact entry — the artifact marks it (`urlIsListing`) rather than trusting or dropping it
+ * silently. The set is per digest (digest-config.ts); URLs normalized: no trailing slash,
+ * lowercase.
  */
-const LISTING_URLS = new Set([
-  "https://www.forescout.com/blog",
-  "https://www.forescout.com/research-labs",
-  "https://www.bitdefender.com/blog/labs",
-  "https://jakkaru.de/de/insights",
-  "https://www.cisa.gov/news-events/ics-advisories",
-  "https://www.cisa.gov/known-exploited-vulnerabilities-catalog",
-  "https://www.bsi.bund.de",
-]);
-
-export function isListingUrl(url: string): boolean {
-  return LISTING_URLS.has(url.replace(/\/+$/, "").toLowerCase());
+export function isListingUrl(url: string, listingUrls: Set<string>): boolean {
+  return listingUrls.has(url.replace(/\/+$/, "").toLowerCase());
 }
 
 /** Marks every finding citing a listing page. Returns how many were marked. */
-export function markListingUrls(findings: DigestFinding[]): number {
+export function markListingUrls(findings: DigestFinding[], listingUrls: Set<string>): number {
   let marked = 0;
   for (const f of findings) {
-    if (isListingUrl(f.url)) {
+    if (isListingUrl(f.url, listingUrls)) {
       f.urlIsListing = true;
       marked++;
     }
@@ -173,9 +157,12 @@ export interface AgentDeps {
   /** Whether the per-run spend cap is reached — read before every paid call. */
   spendCapped: () => boolean;
   today: string;
-  /** The "already in the catalog" context (digest.ts knownCatalog) — undefined means an
-   *  empty catalog and renders as "nothing yet". */
-  knownList?: string;
+  /** The digest's system prompt, fully filled (digest-config.ts fillPrompt — window, cap,
+   *  known-list context all in). The loop itself stays sector-agnostic. */
+  systemPrompt: string;
+  /** Loop mechanics with OT-cadence defaults — the digest config overrides them per sector. */
+  windowDays?: number;
+  maxFindings?: number;
 }
 
 interface PaidResultRef {
@@ -202,7 +189,7 @@ async function wrapUp(
   }
   messages.push({
     role: "user",
-    content: `Research budget exhausted (${reason}). Answer NOW with the JSON object — use your noted findings (note_findings); drop anything unverified. At most ${MAX_FINDINGS} findings.`,
+    content: `Research budget exhausted (${reason}). Answer NOW with the JSON object — use your noted findings (note_findings); drop anything unverified. At most ${deps.maxFindings ?? MAX_FINDINGS} findings.`,
   });
   try {
     const msg = await deps.chat(messages, undefined);
@@ -259,10 +246,10 @@ function wrapUpFailedFloor(err: unknown): DigestResult {
 export async function runAgent(deps: AgentDeps): Promise<RunResult> {
   const maxHops = MAX_HOPS;
   const messages: ChatMessage[] = [
-    { role: "system", content: digestPrompt(deps.today, deps.knownList) },
+    { role: "system", content: deps.systemPrompt },
     {
       role: "user",
-      content: `Produce the digest for the last ${WINDOW_DAYS} days ending ${deps.today}. Use search_web and fetch_url for the research.`,
+      content: `Produce the digest for the last ${deps.windowDays ?? WINDOW_DAYS} days ending ${deps.today}. Use search_web and fetch_url for the research.`,
     },
   ];
   const notes: NoteFinding[] = [];

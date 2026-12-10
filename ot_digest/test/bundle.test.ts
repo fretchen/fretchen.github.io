@@ -27,8 +27,8 @@ import userConfig from "../tsdown.config.js";
 
 const execFileAsync = promisify(execFile);
 
-// The handler serverless.yml deploys (functions.otdigest).
-const ENTRIES = ["digest.js"] as const;
+// The handlers serverless.yml deploys (functions.otdigest, functions.fidigest).
+const ENTRIES = ["digest.js", "fi.js"] as const;
 
 describe("bundled dist", () => {
   let outDir: string;

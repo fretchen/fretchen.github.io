@@ -14,31 +14,26 @@
  */
 import type { AgentTool } from "@fretchen/notes";
 import {
-  MAX_FINDINGS,
   TOOL_RESULT_CHARS,
-  WINDOW_DAYS,
   markListingUrls,
   runAgent,
   type AssistantMsg,
   type ChatMessage,
   type ToolCall,
 } from "./agent.js";
+import { otConfig, type DigestConfig } from "./digest-config.js";
 import { createBuyer, SpendLedger, type Buyer, type PaidFetch } from "./buyer.js";
 import {
   defaultStore,
   DIGEST_MD_PUT_OPTS,
   DIGEST_PUT_OPTS,
-  digestJsonKey,
-  digestMdKey,
   extractCveIds,
   findingIds,
-  LATEST_KEY,
   loadStore,
   mergeFindings,
-  STORE_KEY,
+  storeKeys,
   STORE_PUT_OPTS,
   type DigestArtifact,
-  type DigestFinding,
   type KeyValueStore,
   type OtLatest,
   type OtStore,
@@ -48,24 +43,14 @@ const LLM_SELLER = "https://llm-agent.fretchen.eu"; // POST / — Mistral chat c
 const WEB_SELLER = "https://web-agent.fretchen.eu"; // GET /search?q=…, GET /fetch?url=… — flat $0.005/call
 const MODEL = "mistral-large-latest";
 
-/** Plain-language label for a weakness class — the raw enum value is jargon for the audience. */
-const WEAKNESS_LABELS: Record<DigestFinding["weakness"], string> = {
-  identity: "authentication",
-  ota: "firmware/update path",
-  cloud: "cloud platform",
-  local: "local interface",
-  exposure: "internet exposure",
-  unknown: "uncategorized",
-};
-
-/** Renders the run as the public markdown digest (ot/digests/<runAt>.md). Plain labels only —
+/** Renders the run as the public markdown digest (<prefix>/digests/<runAt>.md). Plain labels only —
  *  the raw schema fields (class, fleet/blackout, CNA parentheticals) are for machines, not readers.
  *  The title carries the reporting window's end (asOf), not the physical run time — a re-run
  *  of an old window re-renders that window, not today. */
-export function renderMarkdown(artifact: DigestArtifact): string {
+export function renderMarkdown(artifact: DigestArtifact, config: DigestConfig): string {
   const day = artifact.asOf;
   return [
-    `# PV Inverter Security Digest ${day}${artifact.status === "incomplete" ? ` (incomplete: ${artifact.stoppedAt})` : ""}`,
+    `# ${config.title} ${day}${artifact.status === "incomplete" ? ` (incomplete: ${artifact.stoppedAt})` : ""}`,
     ``,
     artifact.narrative,
     ``,
@@ -76,7 +61,8 @@ export function renderMarkdown(artifact: DigestArtifact): string {
         .replace(/\s+/g, " ")
         .trim();
       const tags = [
-        WEAKNESS_LABELS[f.weakness] ?? f.weakness,
+        ...(config.extraTags?.(f) ?? []),
+        config.weaknessLabels[f.weakness] ?? f.weakness,
         f.severity ? `severity: ${f.severity}` : null,
         f.fleetScenario === true
           ? "fleet-scale risk possible: yes"
@@ -137,10 +123,11 @@ export function knownCatalog(prev: OtStore, asOf: string): string {
   return lines.length > 0 ? lines.join("\n") : "nothing yet";
 }
 
-export async function runDigest(prev: OtStore, opts: RunDigestOpts): Promise<RunDigestResult> {
+export async function runDigest(prev: OtStore, opts: RunDigestOpts, config: DigestConfig): Promise<RunDigestResult> {
   const now = opts.now ?? new Date();
   const runAt = now.toISOString();
   const asOf = opts.asOf ?? runAt.slice(0, 10);
+  const keys = storeKeys(config.id);
   const store = opts.store ?? defaultStore;
   if (!opts.buyer && !opts.privateKey) {
     throw new Error("runDigest needs a privateKey or an injected buyer");
@@ -238,13 +225,17 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts): Promise<Run
     return (JSON.stringify(body) ?? "").slice(0, TOOL_RESULT_CHARS);
   };
 
-  console.log(`ot-digest run ${runAt} | window ending ${asOf} | buyer ${buyer.address} | ${buyer.token.symbol}`);
+  console.log(
+    `${config.id}-digest run ${runAt} | window ending ${asOf} | buyer ${buyer.address} | ${buyer.token.symbol}`,
+  );
   const run = await runAgent({
     chat,
     execPaid,
     spendCapped: () => ledger.spendCapped(),
     today: asOf,
-    knownList: knownCatalog(prev, asOf),
+    systemPrompt: config.fillPrompt(asOf, knownCatalog(prev, asOf)),
+    windowDays: config.windowDays,
+    maxFindings: config.maxFindings,
   });
 
   const digest = run.digest;
@@ -264,15 +255,17 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts): Promise<Run
     }
   }
   // Cap defensively too — the prompt bounds the model, this bounds the artifact.
-  const findings = digest.findings.slice(0, MAX_FINDINGS);
+  const findings = digest.findings.slice(0, config.maxFindings);
   // Stamp the entity key (title+url extraction) so the artifact and the store agree on identity.
   for (const f of findings) {
     const ids = f.cveIds ?? extractCveIds(`${f.title} ${f.url}`);
     if (ids.length > 0) {
       f.cveIds = ids;
     }
+    // Sector-specific required fields (fi: layer, region, …) — the generic shape is checked above.
+    config.validateFinding(f);
   }
-  const listingCount = markListingUrls(findings);
+  const listingCount = markListingUrls(findings, config.listingUrls);
   if (listingCount > 0) {
     console.log(
       `citation warning: ${listingCount} finding(s) cite a listing page, not the exact entry (marked urlIsListing)`,
@@ -282,7 +275,7 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts): Promise<Run
   const artifact: DigestArtifact = {
     runAt,
     asOf,
-    windowDays: WINDOW_DAYS,
+    windowDays: config.windowDays,
     status: run.status,
     stoppedAt: run.stoppedAt,
     spend: ledger.runSpend(),
@@ -294,24 +287,30 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts): Promise<Run
   };
   const { next, added, updated } = mergeFindings(prev, findings, runAt);
 
-  await store.put(STORE_KEY, JSON.stringify(next, null, 2) + "\n", STORE_PUT_OPTS);
-  await store.put(digestJsonKey(runAt), JSON.stringify(artifact, null, 2) + "\n", DIGEST_PUT_OPTS);
-  await store.put(digestMdKey(runAt), renderMarkdown(artifact), DIGEST_MD_PUT_OPTS);
+  await store.put(keys.storeKey, JSON.stringify(next, null, 2) + "\n", STORE_PUT_OPTS);
+  await store.put(keys.digestJsonKey(runAt), JSON.stringify(artifact, null, 2) + "\n", DIGEST_PUT_OPTS);
+  await store.put(keys.digestMdKey(runAt), renderMarkdown(artifact, config), DIGEST_MD_PUT_OPTS);
   // Reader entry point: the newest run's summary without bucket listing.
   const latest: OtLatest = {
     runAt,
     status: artifact.status,
     stoppedAt: artifact.stoppedAt,
     narrative: artifact.narrative,
-    digestJson: digestJsonKey(runAt),
-    digestMd: digestMdKey(runAt),
+    digestJson: keys.digestJsonKey(runAt),
+    digestMd: keys.digestMdKey(runAt),
   };
-  await store.put(LATEST_KEY, JSON.stringify(latest, null, 2) + "\n", STORE_PUT_OPTS);
+  await store.put(keys.latestKey, JSON.stringify(latest, null, 2) + "\n", STORE_PUT_OPTS);
 
   return { artifact, store: next, added: added.length, updated: updated.length };
 }
 
-export async function handle(
+/**
+ * The cron handler shared by every digest entry (digest.ts exports it as `handle` for the
+ * OT function, fi.ts re-exports it for the FI function) — same secrets (one shared buyer
+ * wallet), same 500-with-logged-error failure shape, config selects the digest.
+ */
+export async function cronHandle(
+  config: DigestConfig,
   _event: unknown,
   _context: unknown,
 ): Promise<{ statusCode: number; headers: Record<string, string>; body: string }> {
@@ -321,10 +320,10 @@ export async function handle(
     if (!privateKey) {
       throw new Error("missing OT_DIGEST_BUYER_PRIVATE_KEY (Scaleway secret)");
     }
-    const prev = await loadStore(defaultStore);
-    const { artifact, added, updated } = await runDigest(prev, { privateKey, store: defaultStore });
+    const prev = await loadStore(defaultStore, storeKeys(config.id).storeKey);
+    const { artifact, added, updated } = await runDigest(prev, { privateKey, store: defaultStore }, config);
     console.log(
-      "ot-digest complete",
+      `${config.id}-digest complete`,
       JSON.stringify({
         runAt: artifact.runAt,
         asOf: artifact.asOf,
@@ -339,7 +338,10 @@ export async function handle(
     );
     return { statusCode: 200, headers, body: JSON.stringify(artifact) };
   } catch (err) {
-    console.error("ot-digest failed", err);
+    console.error(`${config.id}-digest failed`, err);
     return { statusCode: 500, headers, body: JSON.stringify({ error: String(err) }) };
   }
 }
+
+/** The OT function's cron handler (serverless.yml: functions.otdigest). */
+export const handle = (event: unknown, context: unknown) => cronHandle(otConfig, event, context);

@@ -37,7 +37,10 @@ export interface DigestFinding {
   source: string;
   url: string;
   date: string; // YYYY-MM-DD of the publication
-  weakness: "identity" | "ota" | "cloud" | "local" | "exposure" | "unknown";
+  /** The vulnerability class — a bounded enum per digest (the config's JSON contract fixes
+   *  the values, e.g. identity/ota/cloud/local/exposure for the OT digest); the core keeps it
+   *  a string so sector finding types can narrow it. */
+  weakness: string;
   fleetScenario: boolean | "unclear";
   /** Known active exploitation (CISA KEV / in-the-wild reports), not just a disclosure. */
   exploited?: "yes" | "no" | "unknown";
@@ -114,10 +117,31 @@ export const LATEST_KEY = "ot/latest.json";
  *  ledger, and a channel's identity derives from the token — so records cannot mix. */
 export const CHANNEL_PREFIX = "ot-internal/channels/";
 
+/** Per-digest S3 keys: each digest owns its prefix (`ot/`, `fi/`, …) under the same bucket.
+ *  Same shapes as above, parameterized for the multi-digest package. */
+export interface StoreKeys {
+  storeKey: string;
+  latestKey: string;
+  digestJsonKey: (runAt: string) => string;
+  digestMdKey: (runAt: string) => string;
+}
+
+export const storeKeys = (prefix: string): StoreKeys => {
+  const stamp = (runAt: string): string => runAt.replaceAll(":", "-");
+  return {
+    storeKey: `${prefix}/findings.json`,
+    latestKey: `${prefix}/latest.json`,
+    digestJsonKey: (runAt: string): string => `${prefix}/digests/${stamp(runAt)}.json`,
+    digestMdKey: (runAt: string): string => `${prefix}/digests/${stamp(runAt)}.md`,
+  };
+};
+
+const OT_KEYS = storeKeys("ot");
+
 /** Colons are legal in S3 keys but awkward in URLs — sanitize the run timestamp. */
 export const runStamp = (runAt: string): string => runAt.replaceAll(":", "-");
-export const digestJsonKey = (runAt: string): string => `ot/digests/${runStamp(runAt)}.json`;
-export const digestMdKey = (runAt: string): string => `ot/digests/${runStamp(runAt)}.md`;
+export const digestJsonKey = OT_KEYS.digestJsonKey;
+export const digestMdKey = OT_KEYS.digestMdKey;
 export const channelKey = (tokenAddress: string, channelId: string): string =>
   `${CHANNEL_PREFIX}${tokenAddress.toLowerCase()}/${channelId.toLowerCase()}.json`;
 
@@ -212,8 +236,9 @@ class FileStore implements KeyValueStore {
  */
 export const defaultStore: KeyValueStore = process.env.OT_STORAGE === "file" ? new FileStore("state") : new S3Store();
 
-export async function loadStore(store: KeyValueStore): Promise<OtStore> {
-  const raw = await store.get(STORE_KEY);
+/** Loads a digest's store — `storeKey` selects the digest's prefix (default: the OT catalog). */
+export async function loadStore(store: KeyValueStore, storeKey: string = STORE_KEY): Promise<OtStore> {
+  const raw = await store.get(storeKey);
   if (!raw) {
     return { updatedAt: "", findings: [] };
   }

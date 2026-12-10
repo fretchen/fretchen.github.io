@@ -7,21 +7,31 @@
  * dev-script pattern as dev.ts: never in tsdown's entry, never in serverless.yml. Idempotent:
  * a second run finds nothing and writes nothing.
  *
- *   npm run dedupe                          # real S3 (SCW creds from the environment)
- *   OT_STORAGE=file npm run dedupe          # local state/ (dry-run against dev data)
+ *   npm run dedupe                          # OT catalog, real S3 (SCW creds from the environment)
+ *   npm run dedupe:fi                       # FI catalog, real S3
+ *   OT_STORAGE=file npm run dedupe          # OT catalog, local state/ (dry-run against dev data)
  */
 import "dotenv/config";
-import { defaultStore, dedupeCatalog, loadStore, STORE_KEY, STORE_PUT_OPTS, type OtStore } from "../store.js";
+import { defaultStore, dedupeCatalog, loadStore, storeKeys, STORE_PUT_OPTS, type OtStore } from "../store.js";
+import { digestConfigs, type DigestId } from "../digest-config.js";
 
-const store = await loadStore(defaultStore);
+const id = (process.argv[2] ?? "ot") as DigestId;
+const config = digestConfigs[id];
+if (!config) {
+  console.error(`unknown digest "${id}" — expected one of: ${Object.keys(digestConfigs).join(", ")}`);
+  process.exit(1);
+}
+
+const keys = storeKeys(config.id);
+const store = await loadStore(defaultStore, keys.storeKey);
 const { findings, removed } = dedupeCatalog(store.findings);
 
 if (removed.length === 0) {
-  console.log(`${findings.length} findings, no duplicates — nothing written`);
+  console.log(`${config.id}: ${findings.length} findings, no duplicates — nothing written`);
 } else {
   const next: OtStore = { updatedAt: new Date().toISOString(), findings };
-  await defaultStore.put(STORE_KEY, JSON.stringify(next, null, 2) + "\n", STORE_PUT_OPTS);
-  console.log(`${findings.length} findings, ${removed.length} duplicates removed:`);
+  await defaultStore.put(keys.storeKey, JSON.stringify(next, null, 2) + "\n", STORE_PUT_OPTS);
+  console.log(`${config.id}: ${findings.length} findings, ${removed.length} duplicates removed:`);
   for (const f of removed) {
     console.log(`  - ${f.title.slice(0, 90)} (${f.url})`);
   }

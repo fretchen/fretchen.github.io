@@ -10,6 +10,7 @@ import {
   type ChatMessage,
   type ToolCall,
 } from "../agent.js";
+import { otConfig } from "../digest-config.js";
 
 const today = "2026-11-28";
 
@@ -36,6 +37,7 @@ function makeDeps(responses: AssistantMsg[], overrides: DepsOverrides = {}) {
   let i = 0;
   const deps: AgentDeps = {
     today,
+    systemPrompt: "test system prompt",
     spendCapped: overrides.spendCapped ?? (() => false),
     execPaid:
       overrides.execPaid ??
@@ -75,11 +77,16 @@ describe("parseFinal", () => {
 
 describe("listing-URL gate", () => {
   it("recognizes index pages, normalized", () => {
-    expect(markListingUrls([{ url: "https://www.forescout.com/blog/" } as never])).toBe(1);
+    expect(markListingUrls([{ url: "https://www.forescout.com/blog/" } as never], otConfig.listingUrls)).toBe(1);
     expect(
-      markListingUrls([
-        { url: "https://www.forescout.com/blog/the-security-risks-of-internet-exposed-solar-power-systems/" } as never,
-      ]),
+      markListingUrls(
+        [
+          {
+            url: "https://www.forescout.com/blog/the-security-risks-of-internet-exposed-solar-power-systems/",
+          } as never,
+        ],
+        otConfig.listingUrls,
+      ),
     ).toBe(0);
   });
 });
@@ -204,6 +211,7 @@ describe("runAgent", () => {
     let hop = 0;
     const failing: AgentDeps = {
       today,
+      systemPrompt: "test system prompt",
       spendCapped: () => capped,
       execPaid: async () => JSON.stringify({ status: "ok" }),
       // hop 1 takes a note and trips the cap; the wrap-up hop fails on the
@@ -231,6 +239,7 @@ describe("runAgent", () => {
     let hop = 0;
     const deps: AgentDeps = {
       today,
+      systemPrompt: "test system prompt",
       spendCapped: () => capped,
       execPaid: async () => JSON.stringify({ status: "ok" }),
       // hop 1 takes a note and trips the cap; the wrap-up hop fails on the seller's upstream
@@ -269,6 +278,7 @@ describe("runAgent", () => {
     let hop = 0;
     const deps: AgentDeps = {
       today,
+      systemPrompt: "test system prompt",
       spendCapped: () => capped,
       execPaid: async () => JSON.stringify({ status: "ok" }),
       // hop 1 takes a note and trips the cap; the wrap-up hop answers in prose, not JSON

@@ -5,9 +5,19 @@
  */
 import { describe, it, expect } from "vitest";
 import { renderMarkdown, runDigest } from "../digest.js";
+import { fiConfig, otConfig, type FiFinding } from "../digest-config.js";
 import { StoreChannelStorage, type Buyer } from "../buyer.js";
 import type { SettlementTokenInfo } from "@fretchen/chain-utils";
-import { channelKey, digestJsonKey, digestMdKey, LATEST_KEY, loadStore, STORE_KEY, type OtStore } from "../store.js";
+import {
+  channelKey,
+  digestJsonKey,
+  digestMdKey,
+  LATEST_KEY,
+  loadStore,
+  storeKeys,
+  STORE_KEY,
+  type OtStore,
+} from "../store.js";
 import { MemoryStore } from "./memoryStore.js";
 
 const CHANNEL_ID = "0xabc123";
@@ -81,7 +91,7 @@ describe("runDigest (fake buyer)", () => {
       void buyer.storage.set(CHANNEL_ID, { chargedCumulativeAmount: charged.toString() } as never);
     });
     const prev: OtStore = { updatedAt: "", findings: [] };
-    const { artifact, added } = await runDigest(prev, { buyer, store, now });
+    const { artifact, added } = await runDigest(prev, { buyer, store, now }, otConfig);
 
     expect(artifact.status).toBe("complete");
     expect(artifact.stoppedAt).toBe("done");
@@ -145,7 +155,7 @@ describe("runDigest (fake buyer)", () => {
       }),
     };
     const buyer = makeBuyer(store, [msg]);
-    const { artifact } = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now });
+    const { artifact } = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now }, otConfig);
     expect(artifact.findings[0].fleetScenario).toBe(true);
     expect(artifact.findings[0].impact).toBe("Anyone on the internet can log into the logger and run commands on it.");
     // schema v2 fields land in the artifact and the store
@@ -158,8 +168,8 @@ describe("runDigest (fake buyer)", () => {
   it("dedupes across runs and stamps firstSeen only once", async () => {
     const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
     const buyer = makeBuyer(store, [completeMsg, completeMsg]);
-    const first = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now });
-    const second = await runDigest(first.store, { buyer, store, now: new Date("2026-12-12T08:00:00Z") });
+    const first = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now }, otConfig);
+    const second = await runDigest(first.store, { buyer, store, now: new Date("2026-12-12T08:00:00Z") }, otConfig);
     expect(second.added).toBe(0);
     expect(second.updated).toBe(1); // the re-report merge-updated the card, newest wins
     expect((await loadStore(store)).findings).toHaveLength(1);
@@ -189,13 +199,17 @@ describe("runDigest (fake buyer)", () => {
       }),
     };
     const buyer = makeBuyer(store, [completeMsg, reReport]);
-    const first = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now });
-    const second = await runDigest(first.store, {
-      buyer,
-      store,
-      now: new Date("2026-12-20T08:00:00Z"),
-      asOf: "2026-11-28", // re-run of the old window
-    });
+    const first = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now }, otConfig);
+    const second = await runDigest(
+      first.store,
+      {
+        buyer,
+        store,
+        now: new Date("2026-12-20T08:00:00Z"),
+        asOf: "2026-11-28", // re-run of the old window
+      },
+      otConfig,
+    );
     expect(second.added).toBe(0);
     expect(second.updated).toBe(1);
     expect(second.artifact.asOf).toBe("2026-11-28");
@@ -231,7 +245,7 @@ describe("runDigest (fake buyer)", () => {
     };
     const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
     const buyer = makeBuyer(store, [listingMsg]);
-    const { artifact } = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now });
+    const { artifact } = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now }, otConfig);
     expect(artifact.findings[0].urlIsListing).toBe(true);
   });
 
@@ -251,7 +265,7 @@ describe("runDigest (fake buyer)", () => {
     };
     const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
     const buyer = makeBuyer(store, [toolMsg, completeMsg]);
-    const { artifact } = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now });
+    const { artifact } = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now }, otConfig);
     expect(artifact.status).toBe("complete");
     expect(artifact.notes).toEqual([{ claim: "a claim" }]);
   });
@@ -262,7 +276,7 @@ describe("runDigest (fake buyer)", () => {
       status: 500,
     });
     const buyer = makeBuyer(store, [bound500, completeMsg]);
-    const { artifact } = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now });
+    const { artifact } = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now }, otConfig);
     expect(artifact.status).toBe("complete"); // retry succeeded
 
     // a 402 cumulative_exceeds_balance resets the stale channel record and retries ONCE;
@@ -273,9 +287,9 @@ describe("runDigest (fake buyer)", () => {
         status: 402,
       });
     const buyer2 = makeBuyer(store2, [err402(), err402()]);
-    await expect(runDigest({ updatedAt: "", findings: [] }, { buyer: buyer2, store: store2, now })).rejects.toThrow(
-      /cumulative_exceeds_balance.*fund the buyer wallet/s,
-    );
+    await expect(
+      runDigest({ updatedAt: "", findings: [] }, { buyer: buyer2, store: store2, now }, otConfig),
+    ).rejects.toThrow(/cumulative_exceeds_balance.*fund the buyer wallet/s);
     // the stale record was reset exactly once (deleted), and nothing was written — the run failed before the merge
     expect(store2.deletes).toEqual([channelKey(USDC.address, CHANNEL_ID)]);
     expect(store2.objects.has(STORE_KEY)).toBe(false);
@@ -288,7 +302,7 @@ describe("runDigest (fake buyer)", () => {
     });
     // first paid call hits the stale record, the retry (after the reset) succeeds
     const buyer = makeBuyer(store, [err402, completeMsg]);
-    const { artifact, added } = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now });
+    const { artifact, added } = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now }, otConfig);
 
     expect(artifact.status).toBe("complete");
     expect(added).toBe(1);
@@ -304,7 +318,7 @@ describe("runDigest (fake buyer)", () => {
       headers: { "X-Payment-Response": JSON.stringify({ success: true, amount: "10000" }) },
     });
     const buyer = makeBuyer(store, [paid]);
-    const { artifact } = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now });
+    const { artifact } = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now }, otConfig);
     expect(artifact.status).toBe("complete");
     expect(artifact.paidCalls).toBe(1);
     expect(artifact.spend).toBeCloseTo(0.01, 6);
@@ -314,7 +328,7 @@ describe("runDigest (fake buyer)", () => {
     const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
     const upstream520 = new Response(JSON.stringify({ error: "Could not reach Mistral: 520" }), { status: 500 });
     const buyer = makeBuyer(store, [upstream520, completeMsg]);
-    const { artifact } = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now });
+    const { artifact } = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now }, otConfig);
     expect(artifact.status).toBe("complete"); // the free retry succeeded
   });
 
@@ -336,7 +350,7 @@ describe("runDigest (fake buyer)", () => {
     const buyer = makeBuyer(store, [toolMsg, upstream520(), upstream520()], () => {
       void buyer.storage.set(CHANNEL_ID, { chargedCumulativeAmount: "260000" } as never);
     });
-    const { artifact } = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now });
+    const { artifact } = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now }, otConfig);
     expect(artifact.status).toBe("incomplete");
     expect(artifact.stoppedAt).toBe("wrap-up-failed");
     expect(artifact.narrative).toContain("seller side");
@@ -348,7 +362,9 @@ describe("runDigest (fake buyer)", () => {
     const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
     const wrongShape = { role: "assistant" as const, content: JSON.stringify({ prose: "not the contract" }) };
     const buyer = makeBuyer(store, [wrongShape]);
-    await expect(runDigest({ updatedAt: "", findings: [] }, { buyer, store, now })).rejects.toThrow(/wrong shape/);
+    await expect(runDigest({ updatedAt: "", findings: [] }, { buyer, store, now }, otConfig)).rejects.toThrow(
+      /wrong shape/,
+    );
     expect(store.objects.has(STORE_KEY)).toBe(false);
   });
 
@@ -369,7 +385,7 @@ describe("runDigest (fake buyer)", () => {
     };
     const proseMsg = { role: "assistant" as const, content: "Nothing new this fortnight — see my notes." };
     const buyer = makeBuyer(store, [toolMsg, proseMsg]);
-    const { artifact, added } = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now });
+    const { artifact, added } = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now }, otConfig);
     expect(artifact.status).toBe("incomplete");
     expect(artifact.stoppedAt).toBe("unparseable-answer");
     expect(artifact.notes).toEqual([{ claim: "a claim" }]);
@@ -378,6 +394,99 @@ describe("runDigest (fake buyer)", () => {
     expect(store.objects.has(STORE_KEY)).toBe(true);
     expect(store.objects.has(digestJsonKey(now.toISOString()))).toBe(true);
     expect(store.objects.get(digestMdKey(now.toISOString()))!).toContain("incomplete: unparseable-answer");
+  });
+});
+
+describe("runDigest with the fi config (fake buyer)", () => {
+  const fiFinding = {
+    title: "CVE-2026-999994: FASTCash-style cash-out flaw in a Temenos Transact switch integration",
+    vendor: "Temenos",
+    product: "Temenos Transact",
+    layer: "client-software",
+    region: "africa",
+    institutionType: "commercial-bank",
+    evidenceQuality: "verified-advisory",
+    systemicScenario: "fraudulent-disbursement",
+    severity: "serious",
+    source: "NVD",
+    url: "https://nvd.nist.gov/vuln/detail/CVE-2026-999994",
+    date: "2026-11-20",
+    weakness: "software",
+    exploited: "no",
+    summary: "Update-path flaw in the ATM switch integration.",
+    portfolioRelevance: "A client bank running this integration is exposed to cash-out fraud until patched.",
+    impact: "An attacker with access to the bank's switch could trigger ATM cash-outs.",
+  };
+  const fiMsg = {
+    role: "assistant" as const,
+    content: JSON.stringify({
+      narrative: "What happened: one advisory.\n\nNo relevant findings for the transfer rail this month.",
+      findings: [fiFinding],
+    }),
+  };
+
+  it("writes under the fi/ prefix with the fi fields, labels and the 30-day window", async () => {
+    const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
+    const buyer = makeBuyer(store, [fiMsg]);
+    const { artifact, added } = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now }, fiConfig);
+
+    expect(artifact.windowDays).toBe(30);
+    expect(added).toBe(1);
+    expect((artifact.findings[0] as FiFinding).layer).toBe("client-software");
+    expect(artifact.findings[0].cveIds).toEqual(["CVE-2026-999994"]); // entity key stamped in the fi run too
+    // fi/ prefix, never ot/
+    expect(store.objects.has("fi/findings.json")).toBe(true);
+    expect(store.objects.has(storeKeys("fi").digestJsonKey(now.toISOString()))).toBe(true);
+    expect(store.objects.has(storeKeys("fi").latestKey)).toBe(true);
+    expect(store.objects.has("ot/findings.json")).toBe(false);
+    // the rendered markdown uses the fi title and the config's plain labels
+    const md = store.objects.get(storeKeys("fi").digestMdKey(now.toISOString()))!;
+    expect(md).toContain("# KfW Client FI Security Digest 2026-11-28");
+    expect(md).toContain("client software stack"); // layer label
+    expect(md).toContain("Africa"); // region label
+    expect(md).toContain("verified advisory"); // evidence-quality label
+    expect(md).toContain("update/software path"); // fi weakness label
+    expect(md).toContain("Impact: An attacker with access");
+  });
+
+  it("rejects a finding with an invalid fi enum value and writes nothing", async () => {
+    const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
+    const badMsg = {
+      role: "assistant" as const,
+      content: JSON.stringify({
+        narrative: "n",
+        findings: [{ ...fiFinding, layer: "rail-of-dreams" }],
+      }),
+    };
+    const buyer = makeBuyer(store, [badMsg]);
+    await expect(runDigest({ updatedAt: "", findings: [] }, { buyer, store, now }, fiConfig)).rejects.toThrow(
+      /invalid layer/,
+    );
+    expect(store.objects.has("fi/findings.json")).toBe(false);
+  });
+
+  it("marks a press-homepage citation through the fi listing gate", async () => {
+    const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
+    const pressMsg = {
+      role: "assistant" as const,
+      content: JSON.stringify({
+        narrative: "n",
+        findings: [
+          {
+            ...fiFinding,
+            title: "MTN MoMo fraud wave",
+            url: "https://www.techcabal.com", // press homepage — an index page, not the article
+            cveIds: undefined,
+            layer: "institution-incident",
+            evidenceQuality: "press-report",
+            systemicScenario: "unclear",
+          },
+        ],
+      }),
+    };
+    const buyer = makeBuyer(store, [pressMsg]);
+    const { artifact } = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now }, fiConfig);
+    expect(artifact.findings[0].urlIsListing).toBe(true);
   });
 });
 
@@ -412,7 +521,7 @@ describe("renderMarkdown", () => {
   } as const;
 
   it("renders plain labels instead of raw schema fields", () => {
-    const md = renderMarkdown(artifact as never);
+    const md = renderMarkdown(artifact as never, otConfig);
     expect(md).toContain("# PV Inverter Security Digest 2026-12-06");
     expect(md).toContain("authentication"); // weakness label, not "identity"
     expect(md).toContain("severity: serious");
@@ -429,10 +538,13 @@ describe("renderMarkdown", () => {
   });
 
   it("marks actively exploited findings and omits the fleet tag when false", () => {
-    const md = renderMarkdown({
-      ...artifact,
-      findings: [{ ...artifact.findings[0], exploited: "yes", fleetScenario: false, severity: undefined }],
-    } as never);
+    const md = renderMarkdown(
+      {
+        ...artifact,
+        findings: [{ ...artifact.findings[0], exploited: "yes", fleetScenario: false, severity: undefined }],
+      } as never,
+      otConfig,
+    );
     expect(md).toContain("actively exploited");
     expect(md).not.toContain("fleet-scale risk");
     expect(md).not.toContain("severity:");

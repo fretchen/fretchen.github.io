@@ -1,7 +1,7 @@
 import { defineConfig } from "tsdown";
 
 export default defineConfig({
-  entry: ["digest.ts"],
+  entry: ["digest.ts", "fi.ts"],
   format: "esm",
   platform: "node",
   target: "node22",

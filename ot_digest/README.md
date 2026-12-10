@@ -1,12 +1,15 @@
 # OT Digest
 
-Bi-weekly **PV-inverter security digest**, deployed as a **cron-only Scaleway Function**
-(Node 22). Each run is an agentic x402 buyer — the repo's only backend buyer — that researches
-new CVEs, advisories and lab reports on the paid `llm-agent` / `web-agent` sellers
-(`mistral-large-latest` + Brave search, EURe on Base with USDC as fallback, hard spend cap
-0.25 per run) and writes
-the digest to S3. The prompt and loop are ported from `notebooks/ot_digest_buyer.ipynb`;
-the notepad tool is shared with the website assistant via `shared/notes`.
+Two agentic security digests in one package, deployed as **cron-only Scaleway Functions**
+(Node 22): the **bi-weekly PV-inverter OT digest** and the **monthly KfW client FI digest**
+(financial institutions in KfW Development Bank markets). Each run is an agentic x402 buyer —
+the repo's backend buyers — that researches new CVEs, advisories, incidents and lab reports
+on the paid `llm-agent` / `web-agent` sellers (`mistral-large-latest` + Brave search, EURe on
+Base with USDC as fallback, hard spend cap 0.25 per run per digest) and writes the digest to
+S3. One engine (buyer, loop, store, merge), two configs (`digest-config.ts`), two prompts
+(`prompts/`), two cron functions. The OT prompt and loop are ported from
+`notebooks/ot_digest_buyer.ipynb`; the notepad tool is shared with the website assistant via
+`shared/notes`.
 
 ## Get started (first local run)
 
@@ -31,9 +34,12 @@ npm run dev
 The run prints one cost line per paid call plus a final summary, and writes under `state/`:
 `ot/findings.json` (cumulative store) and `ot/digests/<runAt>.{json,md}` (this run's artifact
 and rendered digest). `npm run dev:live` runs the same against real S3 (needs
-`SCW_ACCESS_KEY`/`SCW_SECRET_KEY`). `npm run dev:live -- 2026-12-01` re-runs a past reporting
-window: the digest reports the 14 days ending on that date (`asOf`), no matter when the run
-physically executes.
+`SCW_ACCESS_KEY`/`SCW_SECRET_KEY`). `npm run dev:live -- ot 2026-12-01` re-runs a past
+reporting window: the digest reports the 14 days ending on that date (`asOf`), no matter when
+the run physically executes. The FI digest mirrors all of it under `fi/`:
+`npm run dev:fi` (local), `npm run dev:fi:live` (real S3), window 30 days, findings classified
+by layer/region/institution type/evidence quality/systemic scenario (`FiFinding` in
+`digest-config.ts`).
 
 Findings are entities, keyed by CVE id (`cveIds`, stamped at ingest from title+url; url
 fallback for research reports without ids). The run's merge adds new entities and
@@ -56,17 +62,20 @@ marked `urlIsListing`.
 
 ## Data layout (bucket `my-imagestore`, region `nl-ams`)
 
-| Key                           | ACL         | Written   | Contents                                                   |
-| ----------------------------- | ----------- | --------- | ---------------------------------------------------------- |
-| `ot/findings.json`            | public-read | every run | cumulative store `{ updatedAt, findings[] }`               |
-| `ot/latest.json`              | public-read | every run | pointer to the newest run: narrative + artifact keys       |
-| `ot/digests/<runAt>.json`     | public-read | every run | append-only run artifact: status, spend, findings, notes   |
-| `ot/digests/<runAt>.md`       | public-read | every run | append-only rendered digest — the readable link            |
-| `ot-internal/channels/*.json` | private     | on change | buyer channel context, so an open channel survives deploys |
+Same shapes per digest prefix — the OT digest owns `ot/`, the FI digest `fi/` (both
+public-read by design; `fi/` has no website reader yet, but the data is prepared the same way):
+
+| Key                           | ACL                       | Written     | Contents                                                   |
+| ----------------------------- | ------------------------- | ----------- | ---------------------------------------------------------- |
+| `<ot                          | fi>/findings.json`        | public-read | every run                                                  | cumulative store `{ updatedAt, findings[] }`             |
+| `<ot                          | fi>/latest.json`          | public-read | every run                                                  | pointer to the newest run: narrative + artifact keys     |
+| `<ot                          | fi>/digests/<runAt>.json` | public-read | every run                                                  | append-only run artifact: status, spend, findings, notes |
+| `<ot                          | fi>/digests/<runAt>.md`   | public-read | every run                                                  | append-only rendered digest — the readable link          |
+| `ot-internal/channels/*.json` | private                   | on change   | buyer channel context, so an open channel survives deploys |
 
 The store grows unboundedly by design — it is a catalog, nothing is deleted. Reader URLs:
 `getS3BaseUrl() + "ot/findings.json"` and `getS3BaseUrl() + "ot/latest.json"` from
-`@fretchen/s3-utils` (anonymous bucket listing is disabled, so `ot/latest.json` is how a
+`@fretchen/s3-utils` (anonymous bucket listing is disabled, so `latest.json` is how a
 reader finds the newest run).
 
 ## Development
@@ -74,37 +83,41 @@ reader finds the newest run).
 ```bash
 npm test        # vitest
 npm run check   # lint + format:check + typecheck + test:coverage
-npm run build   # tsdown -> dist/
+npm run build   # tsdown -> dist/ (digest.js + fi.js)
 ```
 
 ## Schedule
 
-1st and 15th of the month, 08:00 UTC (`09:00/10:00` Europe/Berlin depending on DST) — two
-literal events in `serverless.yml` because Scaleway's cron validator rejects `1,15` step
-syntax. The digest window is 14 days; findings already in the store stay even if a run is
-missed.
+- **OT digest** — 1st and 15th of the month, 08:00 UTC (`09:00/10:00` Europe/Berlin depending
+  on DST) — two literal events in `serverless.yml` because Scaleway's cron validator rejects
+  `1,15` step syntax. The digest window is 14 days.
+- **FI digest** — 1st of the month, 08:00 UTC, same minute as the OT digest but a separate
+  function; the window is 30 days. Both buyers pay from the same wallet into the same channel —
+  the runs are sequential, minutes apart.
+
+Findings already in the store stay even if a run is missed.
 
 ## Deployment
 
 Secrets are set in the Scaleway Console only — never in `serverless.yml` values:
 
-| Variable                      | Scope  | Description                                              |
-| ----------------------------- | ------ | -------------------------------------------------------- |
-| `SCW_ACCESS_KEY`              | secret | Scaleway API / S3 credential                             |
-| `SCW_SECRET_KEY`              | secret | Scaleway API / S3 credential                             |
-| `OT_DIGEST_BUYER_PRIVATE_KEY` | secret | the dedicated buyer wallet (EURe on Base, USDC fallback) |
-| `OT_STORAGE`                  | env    | `file` selects local storage under `state/` (dev only)   |
-| `SCW_S3_BUCKET`               | env    | bucket override (default `my-imagestore`, s3-utils)      |
-| `SCW_S3_REGION`               | env    | region override (default `nl-ams`, s3-utils)             |
+| Variable                      | Scope  | Description                                                                      |
+| ----------------------------- | ------ | -------------------------------------------------------------------------------- |
+| `SCW_ACCESS_KEY`              | secret | Scaleway API / S3 credential                                                     |
+| `SCW_SECRET_KEY`              | secret | Scaleway API / S3 credential                                                     |
+| `OT_DIGEST_BUYER_PRIVATE_KEY` | secret | the shared buyer wallet — both digests pay from it (EURe on Base, USDC fallback) |
+| `OT_STORAGE`                  | env    | `file` selects local storage under `state/` (dev only)                           |
+| `SCW_S3_BUCKET`               | env    | bucket override (default `my-imagestore`, s3-utils)                              |
+| `SCW_S3_REGION`               | env    | region override (default `nl-ams`, s3-utils)                                     |
 
 ```bash
-npm run deploy    # build + serverless deploy
+npm run deploy    # build + serverless deploy (deploys both functions)
 npm run info      # function URL and triggers
 npm run logs      # invocation logs
 ```
 
-Budget: ~0.25/run x 26 runs/yr ~ 6.50 per year (EURe or USDC) plus the 0.50 escrow. When the
-wallet runs dry
+Budget: ~0.25/run x 26 OT runs + 12 FI runs per year ~ 9.50 per year (EURe or USDC) plus the
+0.50 escrow, all from the one shared wallet. When the wallet runs dry
 the first paid call fails with `402 cumulative_exceeds_balance` and the run logs a clear 500 —
 fund the wallet, don't touch the code.
 

@@ -40,6 +40,7 @@ const FACILITATOR_FILES = [
   "facilitator_instance.ts",
   "chain_utils.ts",
   "revert_selectors.ts",
+  "x402_claim_amount.ts",
   "x402_fee.ts",
   "x402_schemas.ts",
   "x402_settle.ts",

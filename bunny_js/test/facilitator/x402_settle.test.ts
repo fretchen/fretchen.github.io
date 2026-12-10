@@ -14,11 +14,14 @@ import * as facilitatorInstance from "../../src/facilitator/facilitator_instance
 import type { getFacilitator } from "../../src/facilitator/facilitator_instance.js";
 import * as verifyModule from "../../src/facilitator/x402_verify.js";
 import * as feeModule from "../../src/facilitator/x402_fee.js";
+import { claimedAmountForClaims } from "../../src/facilitator/x402_claim_amount.js";
 import {
   claim,
   claimCommand,
   settleCommand,
   refund,
+  voucher,
+  deposit,
   batchRequirements,
   PAYER,
   SELLER,
@@ -26,6 +29,14 @@ import {
   BASE_SEPOLIA_USDC as USDC,
   BASE_SEPOLIA_EURC as EURC,
 } from "./helpers/batchPayloads";
+
+// The claim-amount derivation's own arithmetic is pinned in x402_claim_amount.test.ts
+// against a mocked chain client. Here it is mocked wholesale (default: read failed →
+// amount omitted) so the wiring tests stay offline and assert only what settlePayment
+// DOES with the value: attach it, forward it, or proceed without it.
+vi.mock("../../src/facilitator/x402_claim_amount.js", () => ({
+  claimedAmountForClaims: vi.fn(),
+}));
 
 // Only `settle` is called on these paths, so cast through `unknown` rather than satisfying
 // the whole x402Facilitator class — mirrors mockContract/mockPublicClient in x402_fee.test.ts.
@@ -50,6 +61,8 @@ describe("settlePayment — batch-settlement wiring", () => {
     // Default: a fee is owed and the seller has approved it. Tests override for rejections.
     vi.spyOn(feeModule, "evaluateFeeGate").mockResolvedValue({ kind: "charge" });
     vi.spyOn(feeModule, "collectFee").mockResolvedValue({ success: true, txHash: "0xfee" });
+    // Default: the derivation's chain read failed — amount omitted, settlement proceeds.
+    vi.mocked(claimedAmountForClaims).mockResolvedValue(null);
   });
 
   afterEach(() => {
@@ -198,6 +211,97 @@ describe("settlePayment — batch-settlement wiring", () => {
     expect(settle).not.toHaveBeenCalled();
   });
 
+  // ─── The receipt's amount (what the settlement moved) ───
+
+  it("reports the claimed amount on a settled claim — parseable as a buyer parses the receipt", async () => {
+    // The derivation: one claim's target 12000, on-chain already-claimed 3000 → 9000.
+    vi.mocked(claimedAmountForClaims).mockResolvedValue(9000n);
+    stubSettle({ success: true, transaction: "0xclaimtx" });
+
+    const result = await settlePayment(claimCommand([claim(SELLER, EURC)]), batchRequirements());
+
+    expect(claimedAmountForClaims).toHaveBeenCalledTimes(1);
+    expect(result.amount).toBe("9000");
+    expect(result.fee?.collected).toBe(true);
+    // The seam this pins: the sellers serialize the settle result into
+    // PAYMENT-RESPONSE / X-Payment-Response verbatim (createSettlementHeaders), and
+    // ot_digest's SpendLedger parses that header as `{ amount?: string }`. A receipt a
+    // buyer cannot account is how the 2026-12-10 phantom-spend incident stayed
+    // invisible — so parse it exactly as the buyer does.
+    const settled = JSON.parse(JSON.stringify(result)) as { amount?: string };
+    expect(settled.amount).toBeDefined();
+    expect(settled.amount).not.toBe("");
+    expect(BigInt(settled.amount!)).toBe(9000n);
+  });
+
+  it("reports the claimed amount on the no-fee path too — the receipt is fee-independent", async () => {
+    vi.spyOn(feeModule, "evaluateFeeGate").mockResolvedValue({ kind: "no_fee" });
+    vi.mocked(claimedAmountForClaims).mockResolvedValue(9000n);
+    stubSettle();
+
+    const result = await settlePayment(claimCommand(), batchRequirements());
+
+    expect(result.success).toBe(true);
+    expect(result.fee).toBeUndefined();
+    expect(result.amount).toBe("9000");
+  });
+
+  it("still settles a claim whose amount could not be derived — receipt without amount", async () => {
+    // A failed chain read (mockResolvedValue(null) is also this file's default) must
+    // never block a settlement its fee gate already cleared.
+    vi.mocked(claimedAmountForClaims).mockResolvedValue(null);
+    const settle = stubSettle();
+
+    const result = await settlePayment(claimCommand(), batchRequirements());
+
+    expect(result.success).toBe(true);
+    expect(result.amount).toBeUndefined();
+    expect(settle).toHaveBeenCalledTimes(1);
+  });
+
+  it("forwards the SDK's swept amount for a settle command — no derivation, no chain read", async () => {
+    // executeSettle() parses the Settled event itself; the facilitator only relays it.
+    stubSettle({ success: true, transaction: "0xsettletx", amount: "5000" });
+
+    const result = await settlePayment(settleCommand(), batchRequirements());
+
+    expect(claimedAmountForClaims).not.toHaveBeenCalled();
+    expect(result.amount).toBe("5000");
+  });
+
+  it("omits the amount for a settle command whose SDK result carries none", async () => {
+    stubSettle({ success: true, transaction: "0xsettletx", amount: "" });
+
+    const result = await settlePayment(settleCommand(), batchRequirements());
+
+    // "" is the SDK's "none" on several wire shapes — forwarded, it would read as a
+    // zero charge and make a paid sweep look free.
+    expect(result.amount).toBeUndefined();
+  });
+
+  it("settles a deposit with no amount: escrow is refundable, not a charge", async () => {
+    // A buyer parsing `amount` as spend would book its own deposit as a charge —
+    // the deposit's SDK amount must not reach the receipt.
+    vi.spyOn(verifyModule, "verifyPayment").mockResolvedValue({ isValid: true, payer: PAYER });
+    stubSettle({ success: true, transaction: "0xdeptx", extra: { channelId: "0x01" } });
+
+    const result = await settlePayment(deposit(), batchRequirements());
+
+    expect(result.success).toBe(true);
+    expect(result.amount).toBeUndefined();
+    expect(result.extra).toEqual({ channelId: "0x01" });
+  });
+
+  it("settles a voucher with no amount: its charge is the seller's local commit", async () => {
+    vi.spyOn(verifyModule, "verifyPayment").mockResolvedValue({ isValid: true, payer: PAYER });
+    stubSettle({ success: true, transaction: "0xvouchertx" });
+
+    const result = await settlePayment(voucher(), batchRequirements());
+
+    expect(result.success).toBe(true);
+    expect(result.amount).toBeUndefined();
+  });
+
   // ─── Refunds ────────────────────────────────────────────
 
   it("verifies, gates and charges a refund that carries claims", async () => {
@@ -214,6 +318,9 @@ describe("settlePayment — batch-settlement wiring", () => {
     expect(feeModule.evaluateFeeGate).toHaveBeenCalledWith(SELLER, "eip155:84532", USDC);
     expect(feeModule.collectFee).toHaveBeenCalledTimes(1);
     expect(result.fee?.collected).toBe(true);
+    // Its claims pay out like a claim's, but the SDK's refund amount means "refunded
+    // to the payer" — the opposite direction of a charge. The field is charge-only.
+    expect(result.amount).toBeUndefined();
   });
 
   it("refuses to relay a claim-carrying refund when the seller's allowance is short", async () => {
@@ -260,6 +367,7 @@ describe("settlePayment — batch-settlement wiring", () => {
     expect(result.fee).toBeUndefined();
     // The no-fee tail must still pass the channel state through — the seller needs it.
     expect(result.extra).toEqual({ channelState: { id: "c" } });
+    expect(result.amount).toBeUndefined();
   });
 
   it("names the contract revert behind an undecodable selector in a failed settlement", async () => {

@@ -68,6 +68,19 @@ export function refund(claims: unknown) {
   };
 }
 
+/** A per-call voucher payment on SELLER's USDC channel (claims nothing on its own). */
+export function voucher() {
+  return {
+    x402Version: 2,
+    accepted,
+    payload: {
+      type: "voucher",
+      channelConfig: { payer: PAYER, receiver: SELLER, token: BASE_SEPOLIA_USDC },
+      voucher: { channelId: "0x" + "11".repeat(32), maxClaimableAmount: "12000", signature: SIG },
+    },
+  };
+}
+
 /** A deposit — funds a channel, pays out to no one. */
 export function deposit() {
   return {

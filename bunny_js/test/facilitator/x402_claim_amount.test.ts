@@ -140,4 +140,32 @@ describe("claimedAmountForClaims", () => {
 
     expect(amount).toBeNull();
   });
+
+  it("refuses batches larger than the SDK's own per-batch claim cap — before any work", async () => {
+    // Remediation for the security review's LOW CWE-400 (2026-01): /settle is
+    // unauthenticated, and an oversized attacker-crafted claims array would otherwise
+    // buy O(N) EIP-712 hashing plus an O(N)-entry multicall with one request, all
+    // wasted when the SDK's signature simulation rejects the batch right after.
+    const config = channelConfig("09".repeat(32));
+    const claims = Array.from({ length: 101 }, (_, i) => claim(config, `${5000 + i}`));
+
+    const amount = await claimedAmountForClaims(claims, NETWORK);
+
+    expect(amount).toBeNull();
+    // The refusal must short-circuit BEFORE the hashing and the chain read.
+    expect(multicall).not.toHaveBeenCalled();
+  });
+
+  it("derives for a batch at exactly the cap — legitimate SDK batches are never larger", async () => {
+    const config = channelConfig("0a".repeat(32));
+    multicall.mockResolvedValue([state(50000n, 3000n)]);
+    const claims = Array.from({ length: 100 }, (_, i) => claim(config, `${5000 + i}`));
+
+    const amount = await claimedAmountForClaims(claims, NETWORK);
+
+    // One distinct channel, targets 5000–5099: the highest target wins (the max
+    // semantics re-pinned at the cap boundary) minus the on-chain already-claimed.
+    expect(amount).toBe(5099n - 3000n);
+    expect(multicall).toHaveBeenCalledTimes(1);
+  });
 });

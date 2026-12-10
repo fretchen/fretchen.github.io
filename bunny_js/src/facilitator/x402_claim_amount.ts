@@ -24,6 +24,13 @@
  * per-request hot path. A failed read degrades to `null` — the caller then omits
  * `amount` and logs — because an informational field must never block a settlement
  * the seller's own fee gate already cleared.
+ *
+ * The cap below turns that "cron-only, ≤100" assumption into an enforced bound:
+ * /settle is unauthenticated, and an oversized attacker-crafted claims array would
+ * otherwise buy O(N) EIP-712 hashing plus an O(N)-entry multicall with a single
+ * request, all wasted when the SDK's signature simulation rejects the batch right
+ * after (the security review's LOW CWE-400, 2026-01). Refusing degrades the receipt
+ * only — the settlement itself proceeds exactly as before.
  */
 
 import { createPublicClient, http } from "@fretchen/chain-utils";
@@ -64,6 +71,14 @@ export interface ClaimInput {
 type ChannelConfig = Parameters<typeof computeChannelId>[0];
 
 /**
+ * The SDK channel manager's own per-batch claim cap (`maxClaimsPerBatch`, default 100):
+ * every legitimate, SDK-driven claim batch is within it, so refusing larger batches
+ * costs no real caller the receipt — while an unauthenticated /settle caller loses the
+ * O(N) amplification of the derivation's hashing and chain reads.
+ */
+const MAX_CLAIMS_FOR_AMOUNT = 100;
+
+/**
  * The value a claim batch will move on-chain, in atomic units of the settled token:
  * Σ over the batch's distinct channels of `max(0, highest claim target − on-chain
  * totalClaimed)`.
@@ -83,6 +98,17 @@ export async function claimedAmountForClaims(
   network: string,
 ): Promise<bigint | null> {
   try {
+    // Short-circuits BEFORE any hashing or reading: the whole point of the cap is that an
+    // oversized batch buys nothing. Degrades to an amount-less receipt, like every other
+    // failure here — the settlement itself proceeds.
+    if (claims.length > MAX_CLAIMS_FOR_AMOUNT) {
+      logger.warn(
+        { claims: claims.length, cap: MAX_CLAIMS_FOR_AMOUNT },
+        "Claim batch exceeds the amount-derivation cap — omitting amount from the settle response",
+      );
+      return null;
+    }
+
     // Per-channel highest target, in first-seen order (the multicall's contract order).
     const targets = new Map<string, bigint>();
     for (const claim of claims) {

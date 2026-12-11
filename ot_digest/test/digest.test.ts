@@ -464,7 +464,7 @@ describe("runDigest with the fi config (fake buyer)", () => {
     expect(store.objects.has("ot/findings.json")).toBe(false);
     // the rendered markdown uses the fi title and the config's plain labels
     const md = store.objects.get(storeKeys("fi").digestMdKey(now.toISOString()))!;
-    expect(md).toContain("# KfW Client FI Security Digest 2026-11-28");
+    expect(md).toContain("# DFI Client FI Security Digest 2026-11-28");
     expect(md).toContain("client software stack"); // layer label
     expect(md).toContain("Africa"); // region label
     expect(md).toContain("verified advisory"); // evidence-quality label

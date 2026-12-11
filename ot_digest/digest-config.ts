@@ -2,7 +2,7 @@
  * The per-digest configuration — the package's engine (buyer.ts, agent.ts, store.ts,
  * digest.ts) is sector-agnostic; everything sector-specific lives here as a DigestConfig.
  * Adding a digest = adding a prompt (prompts/<name>.md), a config entry and an entry file —
- * the OT digest (bi-weekly, solar) and the FI digest (monthly, KfW client financial
+ * the OT digest (bi-weekly, solar) and the FI digest (monthly, DFI client financial
  * institutions) are the two current instances.
  */
 import type { AgentTool } from "@fretchen/notes";
@@ -152,7 +152,7 @@ export const otConfig: DigestConfig = {
   validateFinding: () => {},
 };
 
-// --- The FI digest (monthly, KfW client financial institutions) -------------------------------
+// --- The FI digest (monthly, DFI client financial institutions) -------------------------------
 
 /** The FI-specific finding fields — bounded enums from the prompt's JSON contract. */
 export interface FiFinding extends DigestFinding {
@@ -161,7 +161,7 @@ export interface FiFinding extends DigestFinding {
   institutionType: "commercial-bank" | "mfi" | "psp" | "fintech" | "mobile-money" | "transfer-rail" | "multiple";
   evidenceQuality: "verified-advisory" | "press-report";
   systemicScenario: "fraudulent-disbursement" | "correlated-vendor-risk" | "portfolio-outage" | "none" | "unclear";
-  /** One plain sentence — what this means for a typical KfW client institution. */
+  /** One plain sentence — what this means for a typical client institution of a DFI. */
   portfolioRelevance?: string;
 }
 
@@ -265,7 +265,7 @@ const fiFindingTool: AgentTool = {
               region: {
                 type: "string",
                 enum: [...FI_REGIONS],
-                description: 'The affected KfW market region; "global" if not region-specific.',
+                description: 'The affected DFI market region; "global" if not region-specific.',
               },
               institutionType: {
                 type: "string",
@@ -280,7 +280,7 @@ const fiFindingTool: AgentTool = {
               systemicScenario: {
                 type: "string",
                 enum: [...FI_SYSTEMIC],
-                description: "Which systemic scenario this feeds for a KfW client portfolio.",
+                description: "Which systemic scenario this feeds for a DFI client portfolio.",
               },
               severity: {
                 type: "string",
@@ -303,7 +303,7 @@ const fiFindingTool: AgentTool = {
               summary: { type: "string", description: "2-3 sentence factual assessment." },
               portfolioRelevance: {
                 type: "string",
-                description: "One plain sentence — what this means for a typical KfW client institution.",
+                description: "One plain sentence — what this means for a typical client institution of a DFI.",
               },
               impact: {
                 type: "string",
@@ -338,7 +338,7 @@ const fiFindingTool: AgentTool = {
 
 export const fiConfig: DigestConfig = {
   id: "fi",
-  title: "KfW Client FI Security Digest",
+  title: "DFI Client FI Security Digest",
   windowDays: 30,
   findingTool: fiFindingTool,
   listingUrls: FI_LISTING_URLS,

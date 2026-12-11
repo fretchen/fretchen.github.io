@@ -288,7 +288,14 @@ function logToolCall(label: string, tc: ToolCall, content: string): void {
   let title = "";
   if (tc.function.name === "report_finding") {
     try {
-      title = ` — ${String((JSON.parse(tc.function.arguments) as { title?: string }).title ?? "").slice(0, 80)}`;
+      const args = JSON.parse(tc.function.arguments) as { title?: string; findings?: { title?: string }[] };
+      const titles = (Array.isArray(args?.findings) ? args.findings.map((f) => f.title ?? "") : [args?.title ?? ""])
+        .filter(Boolean)
+        .slice(0, 2)
+        .join(" | ");
+      if (titles) {
+        title = ` — ${titles.slice(0, 120)}`;
+      }
     } catch {
       /* malformed args — the invalid outcome already says so */
     }
@@ -375,7 +382,16 @@ async function wrapUp(
         `Research notes:\n${notes}\n\nAlready committed findings (do not re-report):\n${committed}`,
     },
   ];
+  // Compaction for the wrap-up too: a fetched verification page is raw input for one hop,
+  // then a stub — without this, each commit hop re-bills every earlier fetch's ~6000 chars,
+  // and the later hops creep toward the seller's 40 s bound (observed 2026-12-11).
+  const wrapPaidResults: PaidResultRef[] = [];
   for (let hop = 1; hop <= MAX_WRAPUP_HOPS; hop++) {
+    for (const r of wrapPaidResults) {
+      if (hop - r.step >= 2) {
+        r.message.content = COMPACTED_RESULT;
+      }
+    }
     let msg: AssistantMsg;
     try {
       msg = await deps.chat(messages, menu);
@@ -400,8 +416,16 @@ async function wrapUp(
         content = JSON.stringify({ status: "off", hint: "research is over — verification only, no new searches" });
       }
       logToolCall(`wrap-up ${hop}`, tc, content);
-      messages.push({ role: "tool", tool_call_id: tc.id, content });
+      const message: ChatMessage = { role: "tool", tool_call_id: tc.id, content };
+      messages.push(message);
+      if (free === null && tc.function.name === "fetch_url") {
+        wrapPaidResults.push({ message, step: hop });
+      }
     }
+  }
+  // the forced final hop answers from the notes — no raw fetch text needed anymore
+  for (const r of wrapPaidResults) {
+    r.message.content = COMPACTED_RESULT;
   }
   messages.push({
     role: "user",

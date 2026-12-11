@@ -58,7 +58,7 @@ functions:
     handler: dist/fi.handle
     # Same wall-clock contract as otdigest: 8 min research deadline + wrap-up tail.
     timeout: 900s
-    description: "Monthly agentic KfW client FI security digest: x402 buyer (llm + web sellers) -> S3 (fi/findings.json + fi/digests/)"
+    description: "Monthly agentic DFI client FI security digest: x402 buyer (llm + web sellers) -> S3 (fi/findings.json + fi/digests/)"
     events:
       - schedule:
           rate: "0 8 1 * *"

@@ -656,6 +656,46 @@ describe("batched report_finding", () => {
     expect(run.findings).toEqual([validFinding("CVE-2026-1")]); // the nudge did its job
   });
 
+  it("compacts wrap-up fetch results after the hop that used them", async () => {
+    const execPaid = vi.fn(async (_tc: ToolCall) => JSON.stringify({ raw: "page text" }));
+    const { deps, seen } = findingDeps(
+      [
+        assistant(null, [call("f1", "fetch_url", { url: "https://example.org/a" })]),
+        assistant(null, [
+          call("r1", "report_finding", validFinding("CVE-2026-1") as never),
+          call("f2", "fetch_url", { url: "https://example.org/b" }),
+        ]),
+        assistant(finalAnswer),
+      ],
+      { execPaid, spendCapped: () => true },
+    );
+    const run = await runAgent(deps);
+    expect(run.findings).toEqual([validFinding("CVE-2026-1")]);
+    // at hop 3: the hop-1 fetch is a stub, the hop-2 fetch is still raw for its one visible hop
+    const f1 = seen[2].messages.find((m) => m.role === "tool" && m.tool_call_id === "f1");
+    const f2 = seen[2].messages.find((m) => m.role === "tool" && m.tool_call_id === "f2");
+    expect(JSON.parse(f1!.content!)).toMatchObject({ compacted: true });
+    expect(JSON.parse(f2!.content!)).not.toMatchObject({ compacted: true });
+  });
+
+  it("logs batched report_finding with the finding titles", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      const batch = { findings: [validFinding("CVE-2026-1"), validFinding("CVE-2026-2")] };
+      const { deps } = findingDeps([
+        assistant(null, [call("r1", "report_finding", batch as never)]),
+        assistant(finalAnswer),
+      ]);
+      await runAgent(deps);
+      const line = log.mock.calls.map((c) => String(c[0])).find((l) => l.includes("report_finding ok recorded=2"));
+      expect(line).toBeTruthy();
+      expect(line).toContain("CVE-2026-1");
+      expect(line).toContain("CVE-2026-2");
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it("does not nudge once a finding was committed", async () => {
     const responses = [
       assistant(null, [call("r1", "report_finding", validFinding("CVE-2026-1") as never)]),

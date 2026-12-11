@@ -1,7 +1,7 @@
 # ot_digest — agent rules
 
 Cron-only Scaleway Functions running the **two agentic security digests** — bi-weekly OT
-(PV inverters, `ot/`) and monthly FI (KfW client financial institutions, `fi/`) — as the repo's
+(PV inverters, `ot/`) and monthly FI (DFI client financial institutions, `fi/`) — as the repo's
 **backend x402 buyers**. One engine (buyer, loop, store, merge), two configs
 (`digest-config.ts`), two prompts (`prompts/`), two cron entries. See [`README.md`](./README.md)
 for the data layout, schedule, commands and deployment.

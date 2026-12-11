@@ -1,8 +1,9 @@
 # OT Digest
 
 Two agentic security digests in one package, deployed as **cron-only Scaleway Functions**
-(Node 22): the **bi-weekly PV-inverter OT digest** and the **monthly KfW client FI digest**
-(financial institutions in KfW Development Bank markets). Each run is an agentic x402 buyer —
+(Node 22): the **bi-weekly PV-inverter OT digest** and the **monthly DFI client FI digest**
+(financial institutions in DFI markets — the readers are development finance
+institutions like KfW, AFD, ADB or IFC). Each run is an agentic x402 buyer —
 the repo's backend buyers — that researches new CVEs, advisories, incidents and lab reports
 on the paid `llm-agent` / `web-agent` sellers (`mistral-large-latest` + Brave search, EURe on
 Base with USDC as fallback, hard spend cap 0.25 per run per digest) and writes the digest to

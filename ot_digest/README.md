@@ -13,7 +13,9 @@ S3. One engine (buyer, loop, store, merge), two configs (`digest-config.ts`), tw
 
 ## Get started (first local run)
 
-Warning: a run spends **real money** on Base mainnet, bounded by the 0.25 per-run cap in the
+Warning: a run spends **real money** on Base mainnet, bounded by the 0.25 per-run cap
+(`OT_DIGEST_SPEND_CAP` in `.env` can lower it for cheap local tests, e.g. `0.05` — the
+deployed functions keep the default) —
 paid token. The first paid call also escrows a one-time 0.50 deposit (refundable via withdraw).
 
 ```bash
@@ -55,8 +57,10 @@ dedupe` applies the same merge to the whole store (one-time correction for dupli
 the url-keyed era; idempotent, writes only on change).
 
 Every run ends in an artifact. Findings are committed step-by-step during research through the
-free `report_finding` tool (one call per finding, validated at call time with the reason fed
-back on rejection; no cap on how many) — the final answer is the narrative only, so the
+free `report_finding` tool (up to 3 findings per call, each validated with its reason fed
+back on rejection; no cap on how many; a runtime nudge reminds the model every 3rd step
+while notes pile up but nothing was committed — the literature's explicit "call it now"
+remedy, injected at the decision point) — the final answer is the narrative only, so the
 completion's size is decoupled from the finding count and a large window can no longer blow
 the LLM seller's completion bound. A run stopped by one of the two guards — the spend cap
 (0.25 per run) or the wall-clock research deadline (8 min, `RESEARCH_DEADLINE_MS`; the
@@ -65,11 +69,14 @@ functions run with `timeout: 900s` so the wrap-up phase and the S3 writes always
 `wrap-up-timeout`, `wrap-up-failed`, `unparseable-answer`) recorded. The cap is checked
 before every paid call, so the overshoot is bounded by the wrap-up hops. When a guard fires,
 the wrap-up phase runs — a FRESH conversation built from the run's data (the system prompt,
-the notes verbatim, the committed findings' titles; the research transcript is discarded): up
-to `MAX_WRAPUP_HOPS` (3) commit hops as a safety net for findings the model verified but never
-committed (fetch_url stays available for verification; search_web is answered off —
-verification, not discovery), then a forced tool-less narrative hop. Reported findings and
-notes survive every stop; only hard failures (no buyer key, a mid-loop seller outage, a final
+the notes verbatim, the committed findings' titles; the research transcript is discarded).
+Each commit hop asks for up to three findings (a big single completion is what the seller's
+40 s bound kills), up to `MAX_WRAPUP_HOPS` (5 hops x 3 findings rescue capacity); fetch_url stays available for verification,
+search_web is answered off — verification, not discovery. Then a forced tool-less narrative
+hop. Every accepted report_finding commit is persisted to the catalog IMMEDIATELY
+(write-ahead, one merge+put per finding) — a hard kill (timeout, crash, Ctrl-C) loses the
+running search at worst, never a committed finding. Reported findings and notes survive
+every stop; only hard failures (no buyer key, a mid-loop seller outage, a final
 answer that is valid JSON but the wrong shape) exit 500. LLM-seller 5xx responses settle
 nothing (settlement happens only after a completed answer), so each hop retries any 5xx once
 for free, and a failed wrap-up is floored with the findings and notes kept instead of

@@ -98,6 +98,18 @@ const searches = (hop: number, n: number): AssistantMsg =>
     Array.from({ length: n }, (_, k) => call(`t${hop}-${k}`, "search_web", { q: `q${hop}-${k}` })),
   );
 
+const findingDeps = (responses: AssistantMsg[], overrides: DepsOverrides = {}) => {
+  const { deps, seen } = makeDeps(responses, overrides);
+  return {
+    deps: {
+      ...deps,
+      findingTool: otConfig.findingTool,
+      validateFindingCall,
+    } as AgentDeps,
+    seen,
+  };
+};
+
 describe("parseFinal", () => {
   it("parses strict JSON", () => {
     expect(parseFinal(finalAnswer).narrative).toBe("Nothing new.");
@@ -349,17 +361,28 @@ describe("runAgent", () => {
 });
 
 describe("report_finding tool", () => {
-  const findingDeps = (responses: AssistantMsg[], overrides: DepsOverrides = {}) => {
-    const { deps, seen } = makeDeps(responses, overrides);
-    return {
-      deps: {
-        ...deps,
-        findingTool: otConfig.findingTool,
-        validateFindingCall,
-      } as AgentDeps,
-      seen,
-    };
-  };
+  it("answers malformed note_findings arguments with invalid, not a crash", async () => {
+    const bad: ToolCall = { id: "n1", function: { name: "note_findings", arguments: "{not json" } };
+    const { deps } = findingDeps([assistant(null, [bad]), assistant(finalAnswer)]);
+    const run = await runAgent(deps);
+    expect(run.notes).toEqual([]);
+    expect(run.status).toBe("complete");
+  });
+
+  it("calls deps.onFinding for every accepted commit (the WAL hook)", async () => {
+    const onFinding = vi.fn(async (_f: DigestFinding) => {});
+    const { deps } = findingDeps([
+      assistant(null, [call("r1", "report_finding", validFinding("CVE-2026-1") as never)]),
+      assistant(null, [call("r2", "report_finding", validFinding("CVE-2026-2") as never)]),
+      assistant(finalAnswer),
+    ]);
+    await runAgent({ ...deps, onFinding });
+    expect(onFinding).toHaveBeenCalledTimes(2);
+    expect(onFinding.mock.calls.map((c) => c[0].title)).toEqual([
+      validFinding("CVE-2026-1").title,
+      validFinding("CVE-2026-2").title,
+    ]);
+  });
 
   it("rides every tools menu alongside the notepad", async () => {
     const { deps, seen } = findingDeps([assistant(finalAnswer)]);
@@ -422,9 +445,9 @@ describe("report_finding tool", () => {
     const run = await runAgent(deps);
     expect(run.findings).toEqual([good]);
     const r1 = seen[1].messages.find((m) => m.role === "tool" && m.tool_call_id === "r1");
-    const parsed = JSON.parse(r1!.content!) as { status: string; reason?: string };
+    const parsed = JSON.parse(r1!.content!) as { status: string; reasons?: string[] };
     expect(parsed.status).toBe("invalid");
-    expect(parsed.reason).toContain("missing required field");
+    expect(parsed.reasons?.[0]).toContain("missing required field");
   });
 
   it("tolerates malformed call arguments (not JSON) as invalid, not a crash", async () => {
@@ -565,6 +588,88 @@ describe("report_finding tool", () => {
     expect(run.status).toBe("incomplete");
     expect(run.stoppedAt).toBe("wrap-up-timeout");
     expect(run.findings).toEqual([reported]); // the wrap-up only ever owed the narrative
+  });
+});
+
+describe("batched report_finding", () => {
+  it("accepts the batched findings shape (up to 3) in one call", async () => {
+    const batch = { findings: [validFinding("CVE-2026-1"), validFinding("CVE-2026-2")] };
+    const { deps, seen } = findingDeps([
+      assistant(null, [call("r1", "report_finding", batch as never)]),
+      assistant(finalAnswer),
+    ]);
+    const run = await runAgent(deps);
+    expect(run.findings).toHaveLength(2);
+    const r1 = seen[1].messages.find((m) => m.role === "tool" && m.tool_call_id === "r1");
+    expect(JSON.parse(r1!.content!)).toEqual({ status: "ok", recorded: 2 });
+  });
+
+  it("still accepts a single finding object without the array (defensive shape)", async () => {
+    const { deps } = findingDeps([
+      assistant(null, [call("r1", "report_finding", validFinding("CVE-2026-1") as never)]),
+      assistant(finalAnswer),
+    ]);
+    const run = await runAgent(deps);
+    expect(run.findings).toEqual([validFinding("CVE-2026-1")]);
+  });
+
+  it("commits the valid part of a mixed batch and reports the rejection count", async () => {
+    const batch = { findings: [validFinding("CVE-2026-1"), { title: "broken" }] };
+    const { deps, seen } = findingDeps([
+      assistant(null, [call("r1", "report_finding", batch as never)]),
+      assistant(finalAnswer),
+    ]);
+    const run = await runAgent(deps);
+    expect(run.findings).toEqual([validFinding("CVE-2026-1")]);
+    const r1 = seen[1].messages.find((m) => m.role === "tool" && m.tool_call_id === "r1");
+    const parsed = JSON.parse(r1!.content!) as { status: string; recorded: number; rejected: number };
+    expect(parsed).toMatchObject({ status: "ok", recorded: 1, rejected: 1 });
+  });
+
+  it("answers an all-invalid batch with the reasons", async () => {
+    const batch = { findings: [{ title: "broken one" }, { title: "broken two" }] };
+    const { deps, seen } = findingDeps([
+      assistant(null, [call("r1", "report_finding", batch as never)]),
+      assistant(finalAnswer),
+    ]);
+    const run = await runAgent(deps);
+    expect(run.findings).toEqual([]);
+    const r1 = seen[1].messages.find((m) => m.role === "tool" && m.tool_call_id === "r1");
+    const parsed = JSON.parse(r1!.content!) as { status: string; reasons?: string[] };
+    expect(parsed.status).toBe("invalid");
+    expect(parsed.reasons).toHaveLength(2);
+  });
+
+  it("nudges every 3rd step while notes exist and no finding was committed", async () => {
+    // steps 1-2 take notes; step 3 top injects the nudge; the model then commits
+    const responses = [
+      assistant(null, [call("n1", "note_findings", { findings: [{ claim: "a", status: "open" }] })]),
+      assistant(null, [call("n2", "note_findings", { findings: [{ claim: "b", status: "open" }] })]),
+      assistant(null, [call("r1", "report_finding", validFinding("CVE-2026-1") as never)]),
+      assistant(finalAnswer),
+    ];
+    const { deps, seen } = findingDeps(responses);
+    const run = await runAgent(deps);
+    const nudge = seen[2].messages.find((m) => m.role === "user" && (m.content ?? "").includes("committed none"));
+    expect(nudge).toBeTruthy();
+    expect(nudge!.content).toContain("You have noted 2 findings");
+    expect(run.findings).toEqual([validFinding("CVE-2026-1")]); // the nudge did its job
+  });
+
+  it("does not nudge once a finding was committed", async () => {
+    const responses = [
+      assistant(null, [call("r1", "report_finding", validFinding("CVE-2026-1") as never)]),
+      searches(2, 1),
+      searches(3, 1),
+      searches(4, 1),
+      assistant(finalAnswer),
+    ];
+    const { deps, seen } = findingDeps(responses);
+    await runAgent(deps);
+    for (const call of seen) {
+      const nudge = call.messages.find((m) => m.role === "user" && (m.content ?? "").includes("committed none"));
+      expect(nudge).toBeUndefined();
+    }
   });
 });
 

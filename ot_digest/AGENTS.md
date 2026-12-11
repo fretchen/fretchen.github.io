@@ -31,10 +31,14 @@ for the data layout, schedule, commands and deployment.
   derived complexity: money bounds paid runaways, the clock bounds free ones. Both guards end
   in the wrap-up phase, never a crash: a FRESH conversation from the run's data (notes +
   committed finding titles — the research transcript is discarded, that transcript is what
-  blew the seller's 40 s bound on the old wrap-ups), up to MAX_WRAPUP_HOPS (3) commit hops
-  (fetch_url allowed for verification, search_web answered off), then a forced tool-less
-  narrative hop. The wrap-up is a safety net — findings belong in report_finding during
-  research, the moment they consolidate.
+  blew the seller's 40 s bound on the old wrap-ups), up to MAX_WRAPUP_HOPS (5) commit hops,
+  each asking for exactly ONE finding (chunked output — a big single completion is what the
+  40 s bound kills; fetch_url allowed for verification, search_web answered off), then a
+  forced tool-less narrative hop. The wrap-up is a safety net — findings belong in
+  report_finding during research, the moment they consolidate — up to 3 findings per call
+  (the batch shape mirrors note_findings; a runtime nudge in the loop reminds the model every
+  3rd step while notes exist and no commit happened). Every accepted commit is persisted
+  immediately (WAL via AgentDeps.onFinding — never reintroduce write-at-end for the catalog).
 - `shared/notes` and `shared/s3-utils` are `file:` dependencies: run `npm run build` there
   before `npm ci`/build here (CI does this in `test-ot-digest.yml`).
 - `dev.ts` and `scripts/*.mts` are local-run helpers, not tsdown entries — keep them out of

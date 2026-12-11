@@ -365,6 +365,22 @@ describe("runDigest (fake buyer)", () => {
     expect((await loadStore(store)).findings).toHaveLength(1);
   });
 
+  it("a hard crash after a commit keeps the finding in the store (WAL)", async () => {
+    const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
+    // hop 1 commits a finding (persisted immediately); hop 2 dies with a hard error that is
+    // neither a floor case nor a 5xx retry — the run crashes with NO artifact, but the
+    // committed finding must already be in the catalog
+    const boom = new Error("boom: unrecoverable");
+    const buyer = makeBuyer(store, [reportCall(), boom]);
+    await expect(runDigest({ updatedAt: "", findings: [] }, { buyer, store, now }, otConfig)).rejects.toThrow(/boom/);
+    // no artifacts from a crashed run — but the WAL kept the commit
+    expect(store.objects.has(digestJsonKey(now.toISOString()))).toBe(false);
+    const persisted = await loadStore(store);
+    expect(persisted.findings).toHaveLength(1);
+    expect(persisted.findings[0].title).toContain("Sungrow iSolarCloud admin bypass");
+    expect(persisted.findings[0].cveIds).toEqual(["CVE-2026-107194"]); // entity key stamped at commit time
+  });
+
   it("throws on a wrongly-shaped final answer without writing artifacts", async () => {
     const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
     const wrongShape = { role: "assistant" as const, content: JSON.stringify({ prose: "not the contract" }) };

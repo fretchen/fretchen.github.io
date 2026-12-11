@@ -232,7 +232,13 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts, config: Dige
   // tool results are input tokens on every later hop, and the seller caps the messages array
   // (MAX_MESSAGES_BYTES) and the tools array (MAX_TOOLS_BYTES).
   const execPaid = async (tc: ToolCall): Promise<string> => {
-    const args = JSON.parse(tc.function.arguments) as { q?: string; url?: string };
+    // A malformed call must answer as a tool result, never crash the run with no artifact.
+    let args: { q?: string; url?: string };
+    try {
+      args = JSON.parse(tc.function.arguments) as { q?: string; url?: string };
+    } catch (err) {
+      return JSON.stringify({ error: `malformed arguments: ${String((err as Error).message).slice(0, 120)}` });
+    }
     let res: Response;
     let kind: string;
     if (tc.function.name === "search_web") {
@@ -256,6 +262,27 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts, config: Dige
     `${config.id}-digest run ${runAt} | window ending ${asOf} | buyer ${buyer.address} | ${buyer.token.symbol}`,
   );
   const validateFindingCall = makeFindingValidator(config);
+  // WAL at store level: every accepted report_finding commit is merged into the catalog and
+  // persisted IMMEDIATELY — a hard kill (function timeout, crash, Ctrl-C) must not lose a
+  // committed finding, exactly as the model is told that reporting consolidates it. The
+  // run-end merge below is then idempotent and only stamps the run's updatedAt.
+  let catalog = prev;
+  let addedTotal = 0;
+  let updatedTotal = 0;
+  const onFinding = async (f: DigestFinding): Promise<void> => {
+    const ids = f.cveIds ?? extractCveIds(`${f.title} ${f.url}`);
+    if (ids.length > 0) {
+      f.cveIds = ids;
+    }
+    const res = mergeFindings(catalog, [f], runAt);
+    catalog = res.next;
+    if (res.added.length > 0) {
+      addedTotal++;
+    } else {
+      updatedTotal++;
+    }
+    await store.put(keys.storeKey, JSON.stringify(catalog, null, 2) + "\n", STORE_PUT_OPTS);
+  };
   const run = await runAgent({
     chat,
     execPaid,
@@ -265,6 +292,7 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts, config: Dige
     windowDays: config.windowDays,
     findingTool: config.findingTool,
     validateFindingCall,
+    onFinding,
   });
 
   const digest = run.digest;
@@ -308,7 +336,11 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts, config: Dige
     findings,
     notes: run.notes,
   };
-  const { next, added, updated } = mergeFindings(prev, findings, runAt);
+  // Belt-and-braces pass over the accumulated findings (drop invalid with a warning), then the
+  // run-end merge — the catalog already contains every commit (WAL), so this is idempotent and
+  // stamps the run's updatedAt. A finding dropped here stays in the catalog (accepted at commit
+  // time) but is not listed in this run's artifact.
+  const { next } = mergeFindings(catalog, findings, runAt);
 
   await store.put(keys.storeKey, JSON.stringify(next, null, 2) + "\n", STORE_PUT_OPTS);
   await store.put(keys.digestJsonKey(runAt), JSON.stringify(artifact, null, 2) + "\n", DIGEST_PUT_OPTS);
@@ -324,7 +356,7 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts, config: Dige
   };
   await store.put(keys.latestKey, JSON.stringify(latest, null, 2) + "\n", STORE_PUT_OPTS);
 
-  return { artifact, store: next, added: added.length, updated: updated.length };
+  return { artifact, store: next, added: addedTotal, updated: updatedTotal };
 }
 
 /**

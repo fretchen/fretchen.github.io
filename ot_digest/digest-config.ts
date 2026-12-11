@@ -69,60 +69,73 @@ const otFindingTool: AgentTool = {
   function: {
     name: "report_finding",
     description:
-      "Commit ONE verified finding for the digest — in the same message as the results that " +
-      "confirmed it, never deferred: there is no write-up phase. Findings ride this tool, " +
-      "never the final answer.",
+      "Commit verified findings for the digest — up to 3 per call, in the same message as " +
+      "the results that confirmed them, never deferred: there is no write-up phase. " +
+      "Findings ride this tool, never the final answer.",
     parameters: {
       type: "object",
       properties: {
-        title: {
-          type: "string",
-          description:
-            "IDs verbatim first (comma-separated for a batch), then a plain headline naming vendor and product.",
-        },
-        vendor: { type: "string", description: 'The manufacturer, e.g. Sungrow. "multiple" only if truly mixed.' },
-        product: { type: "string", description: 'The affected product/model, e.g. "EYE-SV600 data logger".' },
-        severity: {
-          type: "string",
-          enum: ["serious", "moderate", "minor"],
-          description: "Plain-language judgement as a word — no numbers, no CVSS.",
-        },
-        source: { type: "string", description: "e.g. NVD / CISA / Forescout Vedere Labs." },
-        url: { type: "string", description: "Permalink of the exact entry — never a listing page." },
-        date: { type: "string", description: "Publication date, YYYY-MM-DD." },
-        weakness: {
-          type: "string",
-          enum: [...OT_WEAKNESSES],
-          description: "The weakness class (see the prompt for their meanings).",
-        },
-        fleetScenario: {
-          enum: [true, false, "unclear"],
-          description: "Whether a coordinated fleet/blackout scenario is conceivable.",
-        },
-        exploited: {
-          type: "string",
-          enum: ["yes", "no", "unknown"],
-          description: "Known active exploitation, not just a disclosure.",
-        },
-        summary: { type: "string", description: "2-3 sentence factual assessment." },
-        impact: {
-          type: "string",
-          description: "Optional: one plain sentence — what an attacker could do, with the precondition.",
+        findings: {
+          type: "array",
+          maxItems: 3,
+          items: {
+            type: "object",
+            properties: {
+              title: {
+                type: "string",
+                description:
+                  "IDs verbatim first (comma-separated for a batch), then a plain headline naming vendor and product.",
+              },
+              vendor: {
+                type: "string",
+                description: 'The manufacturer, e.g. Sungrow. "multiple" only if truly mixed.',
+              },
+              product: { type: "string", description: 'The affected product/model, e.g. "EYE-SV600 data logger".' },
+              severity: {
+                type: "string",
+                enum: ["serious", "moderate", "minor"],
+                description: "Plain-language judgement as a word — no numbers, no CVSS.",
+              },
+              source: { type: "string", description: "e.g. NVD / CISA / Forescout Vedere Labs." },
+              url: { type: "string", description: "Permalink of the exact entry — never a listing page." },
+              date: { type: "string", description: "Publication date, YYYY-MM-DD." },
+              weakness: {
+                type: "string",
+                enum: [...OT_WEAKNESSES],
+                description: "The weakness class (see the prompt for their meanings).",
+              },
+              fleetScenario: {
+                enum: [true, false, "unclear"],
+                description: "Whether a coordinated fleet/blackout scenario is conceivable.",
+              },
+              exploited: {
+                type: "string",
+                enum: ["yes", "no", "unknown"],
+                description: "Known active exploitation, not just a disclosure.",
+              },
+              summary: { type: "string", description: "2-3 sentence factual assessment." },
+              impact: {
+                type: "string",
+                description: "Optional: one plain sentence — what an attacker could do, with the precondition.",
+              },
+            },
+            required: [
+              "title",
+              "vendor",
+              "product",
+              "severity",
+              "source",
+              "url",
+              "date",
+              "weakness",
+              "fleetScenario",
+              "exploited",
+              "summary",
+            ],
+          },
         },
       },
-      required: [
-        "title",
-        "vendor",
-        "product",
-        "severity",
-        "source",
-        "url",
-        "date",
-        "weakness",
-        "fleetScenario",
-        "exploited",
-        "summary",
-      ],
+      required: ["findings"],
     },
   },
 };
@@ -219,92 +232,106 @@ const fiFindingTool: AgentTool = {
   function: {
     name: "report_finding",
     description:
-      "Commit ONE verified finding for the digest — in the same message as the results that " +
-      "confirmed it, never deferred: there is no write-up phase. Findings ride this tool, " +
-      "never the final answer.",
+      "Commit verified findings for the digest — up to 3 per call, in the same message as " +
+      "the results that confirmed them, never deferred: there is no write-up phase. " +
+      "Findings ride this tool, never the final answer.",
     parameters: {
       type: "object",
       properties: {
-        title: {
-          type: "string",
-          description: "IDs verbatim first where they exist, then a plain headline naming organization and product.",
-        },
-        vendor: { type: "string", description: 'The affected organization or vendor; "multiple" only if truly mixed.' },
-        product: {
-          type: "string",
-          description: 'The affected product/rail/service, e.g. "Temenos Transact", "MTN MoMo".',
-        },
-        layer: {
-          type: "string",
-          enum: [...FI_LAYERS],
-          description: "Which of the four monitored layers (see the prompt).",
-        },
-        region: {
-          type: "string",
-          enum: [...FI_REGIONS],
-          description: 'The affected KfW market region; "global" if not region-specific.',
-        },
-        institutionType: {
-          type: "string",
-          enum: [...FI_INSTITUTION_TYPES],
-          description: "The affected institution type.",
-        },
-        evidenceQuality: {
-          type: "string",
-          enum: [...FI_EVIDENCE],
-          description: "A vendor/CERT/regulator advisory is verified; press and leak trackers are press reports.",
-        },
-        systemicScenario: {
-          type: "string",
-          enum: [...FI_SYSTEMIC],
-          description: "Which systemic scenario this feeds for a KfW client portfolio.",
-        },
-        severity: {
-          type: "string",
-          enum: ["serious", "moderate", "minor"],
-          description: "Plain-language judgement as a word — no numbers, no CVSS.",
-        },
-        source: { type: "string", description: "e.g. NVD / CISA / SWIFT CSP / Group-IB / TechCabal." },
-        url: { type: "string", description: "Permalink of the exact entry — never a listing page." },
-        date: { type: "string", description: "Publication date, YYYY-MM-DD." },
-        weakness: {
-          type: "string",
-          enum: [...FI_WEAKNESSES],
-          description: "The vulnerability class (see the prompt for their meanings).",
-        },
-        exploited: {
-          type: "string",
-          enum: ["yes", "no", "unknown"],
-          description: "Known active exploitation, not just a disclosure.",
-        },
-        summary: { type: "string", description: "2-3 sentence factual assessment." },
-        portfolioRelevance: {
-          type: "string",
-          description: "One plain sentence — what this means for a typical KfW client institution.",
-        },
-        impact: {
-          type: "string",
-          description: "Optional: one plain sentence — what an attacker could do, with the precondition.",
+        findings: {
+          type: "array",
+          maxItems: 3,
+          items: {
+            type: "object",
+            properties: {
+              title: {
+                type: "string",
+                description:
+                  "IDs verbatim first where they exist, then a plain headline naming organization and product.",
+              },
+              vendor: {
+                type: "string",
+                description: 'The affected organization or vendor; "multiple" only if truly mixed.',
+              },
+              product: {
+                type: "string",
+                description: 'The affected product/rail/service, e.g. "Temenos Transact", "MTN MoMo".',
+              },
+              layer: {
+                type: "string",
+                enum: [...FI_LAYERS],
+                description: "Which of the four monitored layers (see the prompt).",
+              },
+              region: {
+                type: "string",
+                enum: [...FI_REGIONS],
+                description: 'The affected KfW market region; "global" if not region-specific.',
+              },
+              institutionType: {
+                type: "string",
+                enum: [...FI_INSTITUTION_TYPES],
+                description: "The affected institution type.",
+              },
+              evidenceQuality: {
+                type: "string",
+                enum: [...FI_EVIDENCE],
+                description: "A vendor/CERT/regulator advisory is verified; press and leak trackers are press reports.",
+              },
+              systemicScenario: {
+                type: "string",
+                enum: [...FI_SYSTEMIC],
+                description: "Which systemic scenario this feeds for a KfW client portfolio.",
+              },
+              severity: {
+                type: "string",
+                enum: ["serious", "moderate", "minor"],
+                description: "Plain-language judgement as a word — no numbers, no CVSS.",
+              },
+              source: { type: "string", description: "e.g. NVD / CISA / SWIFT CSP / Group-IB / TechCabal." },
+              url: { type: "string", description: "Permalink of the exact entry — never a listing page." },
+              date: { type: "string", description: "Publication date, YYYY-MM-DD." },
+              weakness: {
+                type: "string",
+                enum: [...FI_WEAKNESSES],
+                description: "The vulnerability class (see the prompt for their meanings).",
+              },
+              exploited: {
+                type: "string",
+                enum: ["yes", "no", "unknown"],
+                description: "Known active exploitation, not just a disclosure.",
+              },
+              summary: { type: "string", description: "2-3 sentence factual assessment." },
+              portfolioRelevance: {
+                type: "string",
+                description: "One plain sentence — what this means for a typical KfW client institution.",
+              },
+              impact: {
+                type: "string",
+                description: "Optional: one plain sentence — what an attacker could do, with the precondition.",
+              },
+            },
+            required: [
+              "title",
+              "vendor",
+              "product",
+              "layer",
+              "region",
+              "institutionType",
+              "evidenceQuality",
+              "systemicScenario",
+              "severity",
+              "source",
+              "url",
+              "date",
+              "weakness",
+              "exploited",
+              "summary",
+              "portfolioRelevance",
+            ],
+          },
         },
       },
-      required: [
-        "title",
-        "vendor",
-        "product",
-        "layer",
-        "region",
-        "institutionType",
-        "evidenceQuality",
-        "systemicScenario",
-        "severity",
-        "source",
-        "url",
-        "date",
-        "weakness",
-        "exploited",
-        "summary",
-        "portfolioRelevance",
-      ],
+      required: ["findings"],
     },
   },
 };

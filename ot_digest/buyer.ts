@@ -54,8 +54,13 @@ export type PaidFetch = (input: string, init?: RequestInit) => Promise<Response>
 export const NETWORK = "eip155:8453"; // Base mainnet
 /** Deposit floor, in whole units of the PAID token: ESCROW (refundable via withdraw), not spend. */
 export const DEPOSIT_FLOOR = 0.5;
-/** HARD SPEND STOP per run, in whole units of the PAID token: charges may not exceed this. */
-export const SPEND_CAP = 0.25;
+/**
+ * HARD SPEND STOP per run, in whole units of the PAID token: charges may not exceed this.
+ * Contract, not a tuning knob — raising it needs the user's explicit say-so. The
+ * OT_DIGEST_SPEND_CAP env exists so LOCAL TEST RUNS can cost a few cents (e.g. 0.05 in .env);
+ * the deployed functions keep the default unless the env is set in the Scaleway Console.
+ */
+export const SPEND_CAP = Number(process.env.OT_DIGEST_SPEND_CAP ?? 0.25);
 
 /** Whole units -> atomic, per the token's own decimals (6 for USDC, 18 for EURe). Never assume 6. */
 const unitsToAtomic = (units: number, decimals: number): bigint =>

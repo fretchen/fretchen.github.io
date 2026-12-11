@@ -183,6 +183,9 @@ export interface AgentDeps {
   /** Wall clock in ms, for the research deadline — injectable so tests can time-travel.
    *  Default: Date.now. */
   clock?: () => number;
+  /** Called after EVERY accepted report_finding commit — digest.ts persists the finding to
+   *  the catalog immediately (write-ahead: a hard kill must not lose committed findings). */
+  onFinding?: (finding: DigestFinding) => void | Promise<void>;
 }
 
 /** A paid tool result's compaction anchor: the conversation step it arrived in. */
@@ -201,12 +204,18 @@ interface RunAccumulators {
  * The tool result for a free tool call (note_findings / report_finding), or null when the call
  * is not one of them. Mutates the run's accumulators on success.
  */
-function freeToolResult(tc: ToolCall, deps: AgentDeps, acc: RunAccumulators): string | null {
+async function freeToolResult(tc: ToolCall, deps: AgentDeps, acc: RunAccumulators): Promise<string | null> {
   if (tc.function.name === "note_findings") {
     // free and local — the findings live in the conversation as this call's own arguments
-    const args = JSON.parse(tc.function.arguments) as Record<string, unknown>;
-    const result = validateFindings(args);
-    if (result.status === "ok") {
+    let result: ReturnType<typeof validateFindings>;
+    let args: Record<string, unknown> | undefined;
+    try {
+      args = JSON.parse(tc.function.arguments) as Record<string, unknown>;
+      result = validateFindings(args);
+    } catch (err) {
+      result = { status: "invalid", reason: String((err as Error).message).slice(0, 300) };
+    }
+    if (result.status === "ok" && args) {
       acc.notes.push(...readFindings(args));
     }
     return JSON.stringify(result);
@@ -215,15 +224,39 @@ function freeToolResult(tc: ToolCall, deps: AgentDeps, acc: RunAccumulators): st
     if (!deps.validateFindingCall) {
       return JSON.stringify({ status: "invalid", reason: "finding validation is not wired" });
     }
-    // Free and local — one finding per call, strictly validated; an invalid call is fed
-    // back with its reason so the model can correct it in the next hop.
+    // Free and local — the batched { findings: [...] } shape (up to 3, the schema's maxItems)
+    // and, defensively, a single finding object are both accepted; each item is validated
+    // strictly and an invalid one is fed back with its reason so the model can correct it.
+    let items: unknown[];
     try {
-      const finding = deps.validateFindingCall(JSON.parse(tc.function.arguments));
-      acc.findings.push(finding);
-      return JSON.stringify({ status: "ok", recorded: acc.findings.length });
+      const args = JSON.parse(tc.function.arguments) as { findings?: unknown };
+      items = Array.isArray(args?.findings) ? (args.findings as unknown[]) : [args];
     } catch (err) {
       return JSON.stringify({ status: "invalid", reason: String((err as Error).message).slice(0, 300) });
     }
+    const reasons: string[] = [];
+    for (const item of items) {
+      try {
+        const finding = deps.validateFindingCall(item);
+        acc.findings.push(finding);
+        // WAL: persist the accepted commit immediately — a hard kill (timeout, crash) must
+        // not lose it. Best effort per commit: the run-end merge is still authoritative.
+        try {
+          await deps.onFinding?.(finding);
+        } catch (err) {
+          console.warn(`commit persistence failed (kept in memory): ${String((err as Error).message).slice(0, 200)}`);
+        }
+      } catch (err) {
+        reasons.push(String((err as Error).message).slice(0, 120));
+      }
+    }
+    if (reasons.length === 0) {
+      return JSON.stringify({ status: "ok", recorded: acc.findings.length });
+    }
+    if (acc.findings.length === 0 || items.length === reasons.length) {
+      return JSON.stringify({ status: "invalid", reasons: reasons.slice(0, 3) });
+    }
+    return JSON.stringify({ status: "ok", recorded: acc.findings.length, rejected: reasons.length });
   }
   return null;
 }
@@ -236,11 +269,19 @@ function freeToolResult(tc: ToolCall, deps: AgentDeps, acc: RunAccumulators): st
 function logToolCall(label: string, tc: ToolCall, content: string): void {
   let outcome: string;
   try {
-    const r = JSON.parse(content) as { status?: string; recorded?: number; reason?: string; hint?: string };
+    const r = JSON.parse(content) as {
+      status?: string;
+      recorded?: number;
+      rejected?: number;
+      reason?: string;
+      reasons?: string[];
+      hint?: string;
+    };
+    const why = r.reason ? String(r.reason).slice(0, 120) : r.reasons?.[0]?.slice(0, 120);
     outcome =
       r.status === "ok"
-        ? `ok${r.recorded !== undefined ? ` recorded=${r.recorded}` : ""}`
-        : `${r.status ?? "?"}${r.reason ? ` (${String(r.reason).slice(0, 120)})` : ""}${r.hint ? ` — ${r.hint}` : ""}`;
+        ? `ok${r.recorded !== undefined ? ` recorded=${r.recorded}` : ""}${r.rejected !== undefined ? ` rejected=${r.rejected}` : ""}`
+        : `${r.status ?? "?"}${why ? ` (${why})` : ""}${r.hint ? ` — ${r.hint}` : ""}`;
   } catch {
     outcome = content.slice(0, 80);
   }
@@ -278,8 +319,10 @@ function wrapUpFloor(err: unknown): { digest: DigestResult; stoppedAt: StopReaso
 }
 
 /** Bounded runaway guard for the wrap-up phase: it commits and synthesizes, it does not
- *  re-research. The wrap-up overshoot past the spend cap is bounded by this hop count (~0.02). */
-export const MAX_WRAPUP_HOPS = 3;
+ *  re-research. One finding per hop (the message demands exactly that), so this is also the
+ *  upper bound of findings the wrap-up can rescue — the overshoot past the spend cap is bounded
+ *  by this hop count (~0.03). */
+export const MAX_WRAPUP_HOPS = 5;
 
 /** fetch_url, lifted out of PAID_TOOLS for the wrap-up menu: verification of a note's url is
  *  allowed after research ends; search_web (new discovery) is not. */
@@ -324,9 +367,11 @@ async function wrapUp(
       content:
         `The research phase is over (${reason}). Your research notes and the findings already ` +
         "committed are below. If a note describes a verified finding that was never committed, " +
-        "commit it now with report_finding — one call per finding; you may verify a note's url " +
-        "with fetch_url (search_web is not available anymore; do not re-research). " +
-        'Then answer with the final JSON: {"narrative": "..."} — the narrative only, from your notes.\n\n' +
+        "commit UP TO THREE of the most important now with report_finding — one call, no more " +
+        "(I will ask again); you may verify a url with fetch_url first " +
+        "(search_web is not available anymore; do not re-research). " +
+        'When nothing is left to commit, answer with the final JSON: {"narrative": "..."} — ' +
+        "the narrative only, from your notes.\n\n" +
         `Research notes:\n${notes}\n\nAlready committed findings (do not re-report):\n${committed}`,
     },
   ];
@@ -344,7 +389,7 @@ async function wrapUp(
       return finalAnswer(msg.content, reason);
     }
     for (const tc of calls) {
-      const free = freeToolResult(tc, deps, acc);
+      const free = await freeToolResult(tc, deps, acc);
       let content: string;
       if (free !== null) {
         content = free;
@@ -455,6 +500,18 @@ export async function runAgent(deps: AgentDeps): Promise<RunResult> {
         notes: acc.notes,
       };
     }
+    // The literature's remedy for under-calling consequential tools is an explicit "call it
+    // now" instruction — injected at the decision point, because static prompt wording
+    // saturates. Every 3rd step with noted candidates but zero commits, remind the model.
+    if (step % 3 === 0 && acc.findings.length === 0 && acc.notes.length > 0) {
+      messages.push({
+        role: "user",
+        content:
+          `You have noted ${acc.notes.length} findings but committed none yet. Commit the verified ` +
+          "ones NOW with report_finding — up to 3 per call — before searching further. Do not defer: " +
+          "the budget will end.",
+      });
+    }
     const msg = await deps.chat(messages, toolsAll);
     messages.push(msg);
     const toolCalls = msg.tool_calls ?? [];
@@ -484,7 +541,7 @@ export async function runAgent(deps: AgentDeps): Promise<RunResult> {
       };
     }
     for (const tc of toolCalls) {
-      const free = freeToolResult(tc, deps, acc);
+      const free = await freeToolResult(tc, deps, acc);
       if (free !== null) {
         logToolCall(`step ${step}`, tc, free);
         messages.push({ role: "tool", tool_call_id: tc.id, content: free });

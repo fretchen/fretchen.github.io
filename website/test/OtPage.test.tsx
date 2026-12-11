@@ -1,14 +1,18 @@
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, cleanup } from "@testing-library/react";
-import type { OtFinding, OtLatest, OtStore } from "../utils/otApi";
+import { render, screen, cleanup, fireEvent } from "@testing-library/react";
+import type { FiFinding, FiStore, OtFinding, OtLatest, OtStore } from "../utils/otApi";
 
 const mockUseOtFindings = vi.fn();
 const mockUseOtLatest = vi.fn();
+const mockUseFiFindings = vi.fn();
+const mockUseFiLatest = vi.fn();
 
 vi.mock("../hooks/useOtFindings", () => ({
   useOtFindings: () => mockUseOtFindings(),
   useOtLatest: () => mockUseOtLatest(),
+  useFiFindings: () => mockUseFiFindings(),
+  useFiLatest: () => mockUseFiLatest(),
 }));
 
 vi.mock("../styled-system/css", () => ({
@@ -42,6 +46,37 @@ const latest: OtLatest = {
   digestMd: "ot/digests/2026-12-03T10-27-09.002Z.md",
 };
 
+const fiFinding = (over: Partial<FiFinding> = {}): FiFinding => ({
+  title: "Bank of Ghana: coordinated cyber attacks disrupted banking apps",
+  source: "Bank of Ghana",
+  url: "https://www.bog.gov.gh/press-release.pdf",
+  date: "2026-11-29",
+  weakness: "identity",
+  layer: "institution-incident",
+  region: "africa",
+  institutionType: "multiple",
+  evidenceQuality: "verified-advisory",
+  systemicScenario: "portfolio-outage",
+  exploited: "yes",
+  summary: "Coordinated attacks disrupted banking apps and instant transfers across Ghana.",
+  portfolioRelevance: "Client institutions in Ghana face systemic payment-rail disruption risk.",
+  ...over,
+});
+
+const fiStore = (findings: FiFinding[]): FiStore => ({
+  updatedAt: "2026-12-11T16:39:59.131Z",
+  findings,
+});
+
+const fiLatest: OtLatest = {
+  runAt: "2026-12-11T16:39:59.131Z",
+  status: "incomplete",
+  stoppedAt: "spend-cap",
+  narrative: "The dominant pattern is AI-assisted attacks on payment and disbursement systems.",
+  digestJson: "fi/digests/2026-12-11T16-39-59.131Z.json",
+  digestMd: "fi/digests/2026-12-11T16-39-59.131Z.md",
+};
+
 const findingsResult = (data: OtStore | undefined, over: Record<string, unknown> = {}) => ({
   data,
   isPending: false,
@@ -54,6 +89,8 @@ describe("OT digest page", () => {
     vi.clearAllMocks();
     mockUseOtFindings.mockReturnValue(findingsResult(store([finding()])));
     mockUseOtLatest.mockReturnValue({ data: latest, isPending: false, error: null });
+    mockUseFiFindings.mockReturnValue(findingsResult(fiStore([fiFinding()]) as unknown as OtStore));
+    mockUseFiLatest.mockReturnValue({ data: fiLatest, isPending: false, error: null });
   });
 
   afterEach(() => {
@@ -222,5 +259,61 @@ describe("OT digest page", () => {
     render(<Page />);
 
     expect(screen.getByText(/Loading digest/)).toBeInTheDocument();
+  });
+
+  it("defaults to the solar topic: vendor section and how-this-is-made link, no FI content", () => {
+    render(<Page />);
+    expect(screen.getByText("OT Security Digest")).toBeInTheDocument();
+    expect(screen.getByText(/the last 14 days/)).toBeInTheDocument();
+    expect(screen.getByText("By vendor")).toBeInTheDocument();
+    expect(screen.getByText(/How this is made/)).toBeInTheDocument();
+    expect(screen.queryByText("DFI Client FI Security Digest")).not.toBeInTheDocument();
+  });
+
+  it("switches to the finance topic: FI chips, fi artifacts, no vendor section, no blog link", () => {
+    render(<Page />);
+    fireEvent.click(screen.getByRole("button", { name: "Finance" }));
+
+    expect(screen.getByText("DFI Client FI Security Digest")).toBeInTheDocument();
+    expect(screen.getByText(/the last 30 days/)).toBeInTheDocument();
+    // FI chips from the label maps, not raw enums
+    expect(screen.getByText("institution incident")).toBeInTheDocument();
+    expect(screen.getByText("Africa")).toBeInTheDocument();
+    expect(screen.getByText("multiple institution types")).toBeInTheDocument();
+    expect(screen.getByText("verified advisory")).toBeInTheDocument();
+    expect(screen.getByText(/portfolio-wide outage scenario/)).toBeInTheDocument();
+    // portfolio relevance line below the summary
+    expect(screen.getByText(/Client institutions in Ghana/)).toBeInTheDocument();
+    // fi/ artifacts, not ot/
+    expect(screen.getByRole("link", { name: "Full run (JSON)" })).toHaveAttribute(
+      "href",
+      "https://my-imagestore.s3.nl-ams.scw.cloud/fi/digests/2026-12-11T16-39-59.131Z.json",
+    );
+    // solar-only content is gone
+    expect(screen.queryByText("By vendor")).not.toBeInTheDocument();
+    expect(screen.queryByText(/How this is made/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/fleet-scale risk/)).not.toBeInTheDocument();
+  });
+
+  it("keeps a none-scenario FI finding free of the systemic-scenario badge", () => {
+    mockUseFiFindings.mockReturnValue(
+      findingsResult(fiStore([fiFinding({ systemicScenario: "none" })]) as unknown as OtStore),
+    );
+    render(<Page />);
+    fireEvent.click(screen.getByRole("button", { name: "Finance" }));
+
+    expect(screen.queryByText(/portfolio-wide outage scenario/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/correlated vendor risk/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/fraudulent-disbursement scenario/)).not.toBeInTheDocument();
+  });
+
+  it("switches back to the solar topic with the toggle", () => {
+    render(<Page />);
+    fireEvent.click(screen.getByRole("button", { name: "Finance" }));
+    fireEvent.click(screen.getByRole("button", { name: "Solar" }));
+
+    expect(screen.getByText("OT Security Digest")).toBeInTheDocument();
+    expect(screen.getByText("By vendor")).toBeInTheDocument();
+    expect(screen.queryByText("DFI Client FI Security Digest")).not.toBeInTheDocument();
   });
 });

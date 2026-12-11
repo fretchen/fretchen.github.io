@@ -1,3 +1,3 @@
 export function title() {
-  return "OT Security Digest | fretchen.eu";
+  return "Security Digests | fretchen.eu";
 }

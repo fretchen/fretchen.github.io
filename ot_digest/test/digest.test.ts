@@ -64,29 +64,35 @@ function makeBuyer(
   return { fetchWithPayment, address: "0xbuyer", token: USDC, storage };
 }
 
-const completeMsg = {
+/** A finding as the model reports it through report_finding — one call, one object. */
+const completeFinding = {
+  title: "Sungrow iSolarCloud admin bypass",
+  source: "NVD",
+  url: "https://nvd.nist.gov/vuln/detail/CVE-2026-107194",
+  date: "2026-11-20",
+  weakness: "identity",
+  fleetScenario: "unclear",
+  summary: "Admin bypass in the cloud platform.",
+};
+
+/** The assistant message that commits the finding (free tool call). */
+const reportCall = (finding: Record<string, unknown> = completeFinding, id = "r1") => ({
   role: "assistant" as const,
-  content: JSON.stringify({
-    narrative: "One new advisory.",
-    findings: [
-      {
-        title: "Sungrow iSolarCloud admin bypass",
-        source: "NVD",
-        url: "https://nvd.nist.gov/vuln/detail/CVE-2026-107194",
-        date: "2026-11-20",
-        weakness: "identity",
-        fleetScenario: "unclear",
-        summary: "Admin bypass in the cloud platform.",
-      },
-    ],
-  }),
+  content: null,
+  tool_calls: [{ id, function: { name: "report_finding", arguments: JSON.stringify(finding) } }],
+});
+
+/** The final answer: narrative only — findings never ride it. */
+const finalMsg = {
+  role: "assistant" as const,
+  content: JSON.stringify({ narrative: "One new advisory." }),
 };
 
 describe("runDigest (fake buyer)", () => {
-  it("writes store, JSON artifact and markdown for a complete one-hop run", async () => {
+  it("writes store, JSON artifact and markdown for a complete run with a reported finding", async () => {
     const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
     let charged = 0n;
-    const buyer = makeBuyer(store, [completeMsg], () => {
+    const buyer = makeBuyer(store, [reportCall(), finalMsg], () => {
       charged += 10000n; // $0.01 per metered LLM hop
       void buyer.storage.set(CHANNEL_ID, { chargedCumulativeAmount: charged.toString() } as never);
     });
@@ -95,8 +101,8 @@ describe("runDigest (fake buyer)", () => {
 
     expect(artifact.status).toBe("complete");
     expect(artifact.stoppedAt).toBe("done");
-    expect(artifact.paidCalls).toBe(1);
-    expect(artifact.spend).toBeCloseTo(0.01, 6);
+    expect(artifact.paidCalls).toBe(2); // the report hop and the final hop; the tool call itself is free
+    expect(artifact.spend).toBeCloseTo(0.02, 6);
     expect(artifact.token).toBe("USDC");
     expect(added).toBe(1);
 
@@ -133,28 +139,20 @@ describe("runDigest (fake buyer)", () => {
 
   it("coerces string fleetScenario to boolean and keeps an optional impact line", async () => {
     const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
-    const msg = {
-      role: "assistant" as const,
-      content: JSON.stringify({
-        narrative: "One logger vendor disclosed five issues.",
-        findings: [
-          {
-            title: "CVE-2026-80304: Sungrow logger auth bypass (CVSS 9.3 Critical)",
-            vendor: "Sungrow",
-            product: "EYE-SV600 data logger",
-            source: "NVD",
-            url: "https://nvd.nist.gov/vuln/detail/CVE-2026-80304",
-            date: "2026-11-30",
-            weakness: "identity",
-            fleetScenario: "true", // models emit the string — the artifact must honor its type
-            exploited: "no",
-            summary: "Auth bypass in the logger webserver.",
-            impact: "Anyone on the internet can log into the logger and run commands on it.",
-          },
-        ],
-      }),
-    };
-    const buyer = makeBuyer(store, [msg]);
+    const coerceMsg = reportCall({
+      title: "CVE-2026-80304: Sungrow logger auth bypass (CVSS 9.3 Critical)",
+      vendor: "Sungrow",
+      product: "EYE-SV600 data logger",
+      source: "NVD",
+      url: "https://nvd.nist.gov/vuln/detail/CVE-2026-80304",
+      date: "2026-11-30",
+      weakness: "identity",
+      fleetScenario: "true", // models emit the string — the artifact must honor its type
+      exploited: "no",
+      summary: "Auth bypass in the logger webserver.",
+      impact: "Anyone on the internet can log into the logger and run commands on it.",
+    });
+    const buyer = makeBuyer(store, [coerceMsg, finalMsg]);
     const { artifact } = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now }, otConfig);
     expect(artifact.findings[0].fleetScenario).toBe(true);
     expect(artifact.findings[0].impact).toBe("Anyone on the internet can log into the logger and run commands on it.");
@@ -167,7 +165,7 @@ describe("runDigest (fake buyer)", () => {
 
   it("dedupes across runs and stamps firstSeen only once", async () => {
     const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
-    const buyer = makeBuyer(store, [completeMsg, completeMsg]);
+    const buyer = makeBuyer(store, [reportCall(), finalMsg, reportCall(), finalMsg]);
     const first = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now }, otConfig);
     const second = await runDigest(first.store, { buyer, store, now: new Date("2026-12-12T08:00:00Z") }, otConfig);
     expect(second.added).toBe(0);
@@ -177,28 +175,25 @@ describe("runDigest (fake buyer)", () => {
 
   it("merge-updates a re-reported CVE under a different canonical url, and anchors the window to asOf", async () => {
     const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
-    const reReport = {
-      role: "assistant" as const,
-      content: JSON.stringify({
-        narrative: "Sungrow update.",
-        findings: [
-          {
-            // same CVE as completeMsg, but the DIVD permalink — the observed duplicate shape
-            title: "CVE-2026-107194: Sungrow iSolarCloud admin bypass",
-            vendor: "Sungrow",
-            cveIds: ["CVE-2026-107194"],
-            source: "DIVD CSIRT",
-            url: "https://csirt.divd.nl/cves/CVE-2026-107194/",
-            date: "2026-11-20",
-            weakness: "cloud",
-            fleetScenario: "unclear",
-            severity: "moderate",
-            summary: "Newer assessment of the same record.",
-          },
-        ],
-      }),
-    };
-    const buyer = makeBuyer(store, [completeMsg, reReport]);
+    // the same CVE as completeFinding, but the DIVD permalink — the observed duplicate shape
+    const reReportMsg = reportCall({
+      title: "CVE-2026-107194: Sungrow iSolarCloud admin bypass",
+      vendor: "Sungrow",
+      cveIds: ["CVE-2026-107194"],
+      source: "DIVD CSIRT",
+      url: "https://csirt.divd.nl/cves/CVE-2026-107194/",
+      date: "2026-11-20",
+      weakness: "cloud",
+      fleetScenario: "unclear",
+      severity: "moderate",
+      summary: "Newer assessment of the same record.",
+    });
+    const buyer = makeBuyer(store, [
+      reportCall(),
+      finalMsg,
+      reReportMsg,
+      { ...finalMsg, content: JSON.stringify({ narrative: "Sungrow update." }) },
+    ]);
     const first = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now }, otConfig);
     const second = await runDigest(
       first.store,
@@ -226,25 +221,17 @@ describe("runDigest (fake buyer)", () => {
   });
 
   it("marks findings that cite a listing page", async () => {
-    const listingMsg = {
-      role: "assistant" as const,
-      content: JSON.stringify({
-        narrative: "One report.",
-        findings: [
-          {
-            title: "Forescout on TCP/IP stacks",
-            source: "Forescout Vedere Labs",
-            url: "https://www.forescout.com/blog/",
-            date: "2026-11-19",
-            weakness: "local",
-            fleetScenario: "unclear",
-            summary: "Embedded stack bugs.",
-          },
-        ],
-      }),
-    };
+    const listingMsg = reportCall({
+      title: "Forescout on TCP/IP stacks",
+      source: "Forescout Vedere Labs",
+      url: "https://www.forescout.com/blog/",
+      date: "2026-11-19",
+      weakness: "local",
+      fleetScenario: "unclear",
+      summary: "Embedded stack bugs.",
+    });
     const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
-    const buyer = makeBuyer(store, [listingMsg]);
+    const buyer = makeBuyer(store, [listingMsg, finalMsg]);
     const { artifact } = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now }, otConfig);
     expect(artifact.findings[0].urlIsListing).toBe(true);
   });
@@ -264,7 +251,7 @@ describe("runDigest (fake buyer)", () => {
       ],
     };
     const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
-    const buyer = makeBuyer(store, [toolMsg, completeMsg]);
+    const buyer = makeBuyer(store, [toolMsg, finalMsg]);
     const { artifact } = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now }, otConfig);
     expect(artifact.status).toBe("complete");
     expect(artifact.notes).toEqual([{ claim: "a claim" }]);
@@ -275,7 +262,7 @@ describe("runDigest (fake buyer)", () => {
     const bound500 = new Response(JSON.stringify({ error: "LLM completion exceeded the twin's 40 s bound" }), {
       status: 500,
     });
-    const buyer = makeBuyer(store, [bound500, completeMsg]);
+    const buyer = makeBuyer(store, [bound500, finalMsg]);
     const { artifact } = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now }, otConfig);
     expect(artifact.status).toBe("complete"); // retry succeeded
 
@@ -301,7 +288,7 @@ describe("runDigest (fake buyer)", () => {
       status: 402,
     });
     // first paid call hits the stale record, the retry (after the reset) succeeds
-    const buyer = makeBuyer(store, [err402, completeMsg]);
+    const buyer = makeBuyer(store, [err402, reportCall(), finalMsg]);
     const { artifact, added } = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now }, otConfig);
 
     expect(artifact.status).toBe("complete");
@@ -314,7 +301,7 @@ describe("runDigest (fake buyer)", () => {
   it("counts spend from the seller-reported settlement header (the typical paid flow)", async () => {
     const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
     // 0.01 USDC = 10_000 atomic at 6 decimals, reported by the seller in X-Payment-Response
-    const paid = new Response(JSON.stringify({ choices: [{ message: completeMsg }] }), {
+    const paid = new Response(JSON.stringify({ choices: [{ message: finalMsg }] }), {
       headers: { "X-Payment-Response": JSON.stringify({ success: true, amount: "10000" }) },
     });
     const buyer = makeBuyer(store, [paid]);
@@ -327,7 +314,7 @@ describe("runDigest (fake buyer)", () => {
   it("retries any llm-seller 5xx once for free, then completes", async () => {
     const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
     const upstream520 = new Response(JSON.stringify({ error: "Could not reach Mistral: 520" }), { status: 500 });
-    const buyer = makeBuyer(store, [upstream520, completeMsg]);
+    const buyer = makeBuyer(store, [upstream520, reportCall(), finalMsg]);
     const { artifact } = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now }, otConfig);
     expect(artifact.status).toBe("complete"); // the free retry succeeded
   });
@@ -417,17 +404,17 @@ describe("runDigest with the fi config (fake buyer)", () => {
     portfolioRelevance: "A client bank running this integration is exposed to cash-out fraud until patched.",
     impact: "An attacker with access to the bank's switch could trigger ATM cash-outs.",
   };
-  const fiMsg = {
+  const fiMsg = reportCall(fiFinding);
+  const fiFinal = {
     role: "assistant" as const,
     content: JSON.stringify({
       narrative: "What happened: one advisory.\n\nNo relevant findings for the transfer rail this month.",
-      findings: [fiFinding],
     }),
   };
 
   it("writes under the fi/ prefix with the fi fields, labels and the 30-day window", async () => {
     const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
-    const buyer = makeBuyer(store, [fiMsg]);
+    const buyer = makeBuyer(store, [fiMsg, fiFinal]);
     const { artifact, added } = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now }, fiConfig);
 
     expect(artifact.windowDays).toBe(30);
@@ -449,42 +436,31 @@ describe("runDigest with the fi config (fake buyer)", () => {
     expect(md).toContain("Impact: An attacker with access");
   });
 
-  it("rejects a finding with an invalid fi enum value and writes nothing", async () => {
+  it("feeds an invalid fi enum back at tool time and drops the finding, keeping the artifact", async () => {
     const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
-    const badMsg = {
-      role: "assistant" as const,
-      content: JSON.stringify({
-        narrative: "n",
-        findings: [{ ...fiFinding, layer: "rail-of-dreams" }],
-      }),
-    };
-    const buyer = makeBuyer(store, [badMsg]);
-    await expect(runDigest({ updatedAt: "", findings: [] }, { buyer, store, now }, fiConfig)).rejects.toThrow(
-      /invalid layer/,
-    );
-    expect(store.objects.has("fi/findings.json")).toBe(false);
+    const badMsg = reportCall({ ...fiFinding, layer: "rail-of-dreams" });
+    const buyer = makeBuyer(store, [badMsg, fiFinal]);
+    const { artifact, added } = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now }, fiConfig);
+    // the invalid call was answered with its reason and never accumulated — the run completes
+    expect(artifact.status).toBe("complete");
+    expect(artifact.findings).toEqual([]);
+    expect(added).toBe(0);
+    // the run still ended in an artifact (empty catalog), and the model saw the rejection
+    expect(JSON.parse(store.objects.get("fi/findings.json")!).findings).toEqual([]);
   });
 
   it("marks a press-homepage citation through the fi listing gate", async () => {
     const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
-    const pressMsg = {
-      role: "assistant" as const,
-      content: JSON.stringify({
-        narrative: "n",
-        findings: [
-          {
-            ...fiFinding,
-            title: "MTN MoMo fraud wave",
-            url: "https://www.techcabal.com", // press homepage — an index page, not the article
-            cveIds: undefined,
-            layer: "institution-incident",
-            evidenceQuality: "press-report",
-            systemicScenario: "unclear",
-          },
-        ],
-      }),
-    };
-    const buyer = makeBuyer(store, [pressMsg]);
+    const pressMsg = reportCall({
+      ...fiFinding,
+      title: "MTN MoMo fraud wave",
+      url: "https://www.techcabal.com", // press homepage — an index page, not the article
+      cveIds: undefined,
+      layer: "institution-incident",
+      evidenceQuality: "press-report",
+      systemicScenario: "unclear",
+    });
+    const buyer = makeBuyer(store, [pressMsg, fiFinal]);
     const { artifact } = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now }, fiConfig);
     expect(artifact.findings[0].urlIsListing).toBe(true);
   });

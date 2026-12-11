@@ -5,6 +5,7 @@
  * the OT digest (bi-weekly, solar) and the FI digest (monthly, KfW client financial
  * institutions) are the two current instances.
  */
+import type { AgentTool } from "@fretchen/notes";
 import { fillPrompt } from "./prompt.js";
 import { DIGEST_PROMPT_MD } from "./prompt.generated.js";
 import { FI_DIGEST_PROMPT_MD } from "./fi-prompt.generated.js";
@@ -17,8 +18,10 @@ export interface DigestConfig {
   title: string;
   /** Reporting window in days (bi-weekly: 14, monthly: 30). */
   windowDays: number;
-  /** Bounds the final answer for the LLM seller's 40 s completion limit. */
-  maxFindings: number;
+  /** The per-digest report_finding tool the agent commits findings with during research —
+   *  one finding per call. Field descriptions here stay SHORT (the serialized tool menu is
+   *  byte-capped by the llm seller, MAX_TOOLS_BYTES); the long semantics live in the prompt. */
+  findingTool: AgentTool;
   /** The listing-URL gate (agent.ts): index pages a finding must not cite as its entry. */
   listingUrls: Set<string>;
   /** Plain-language render labels for the digest's weakness enum (raw values are jargon). */
@@ -56,14 +59,81 @@ const OT_LISTING_URLS = new Set([
   "https://www.bsi.bund.de",
 ]);
 
+const OT_WEAKNESSES = ["identity", "ota", "cloud", "local", "exposure", "unknown"] as const;
+
+/** The OT report_finding tool — one verified finding per call, committed during research.
+ *  Descriptions stay terse: the serialized tool menu must fit the llm seller's byte cap; the
+ *  field semantics (plain-language rules, citation discipline) live in prompts/digest.md. */
+const otFindingTool: AgentTool = {
+  type: "function",
+  function: {
+    name: "report_finding",
+    description:
+      "Commit ONE verified finding for the digest. Call as soon as the finding is confirmed " +
+      "with fetch_url — findings ride this tool, never the final answer.",
+    parameters: {
+      type: "object",
+      properties: {
+        title: {
+          type: "string",
+          description:
+            "IDs verbatim first (comma-separated for a batch), then a plain headline naming vendor and product.",
+        },
+        vendor: { type: "string", description: 'The manufacturer, e.g. Sungrow. "multiple" only if truly mixed.' },
+        product: { type: "string", description: 'The affected product/model, e.g. "EYE-SV600 data logger".' },
+        severity: {
+          type: "string",
+          enum: ["serious", "moderate", "minor"],
+          description: "Plain-language judgement as a word — no numbers, no CVSS.",
+        },
+        source: { type: "string", description: "e.g. NVD / CISA / Forescout Vedere Labs." },
+        url: { type: "string", description: "Permalink of the exact entry — never a listing page." },
+        date: { type: "string", description: "Publication date, YYYY-MM-DD." },
+        weakness: {
+          type: "string",
+          enum: [...OT_WEAKNESSES],
+          description: "The weakness class (see the prompt for their meanings).",
+        },
+        fleetScenario: {
+          enum: [true, false, "unclear"],
+          description: "Whether a coordinated fleet/blackout scenario is conceivable.",
+        },
+        exploited: {
+          type: "string",
+          enum: ["yes", "no", "unknown"],
+          description: "Known active exploitation, not just a disclosure.",
+        },
+        summary: { type: "string", description: "2-3 sentence factual assessment." },
+        impact: {
+          type: "string",
+          description: "Optional: one plain sentence — what an attacker could do, with the precondition.",
+        },
+      },
+      required: [
+        "title",
+        "vendor",
+        "product",
+        "severity",
+        "source",
+        "url",
+        "date",
+        "weakness",
+        "fleetScenario",
+        "exploited",
+        "summary",
+      ],
+    },
+  },
+};
+
 export const otConfig: DigestConfig = {
   id: "ot",
   title: "PV Inverter Security Digest",
   windowDays: 14,
-  maxFindings: 10,
+  findingTool: otFindingTool,
   listingUrls: OT_LISTING_URLS,
   weaknessLabels: OT_WEAKNESS_LABELS,
-  fillPrompt: (today, known) => fillPrompt(DIGEST_PROMPT_MD, today, 14, 10, known),
+  fillPrompt: (today, known) => fillPrompt(DIGEST_PROMPT_MD, today, 14, known),
   // The OT contract's required fields are the generic shape digest.ts already checks.
   validateFinding: () => {},
 };
@@ -138,11 +208,110 @@ const FI_LISTING_URLS = new Set([
   "https://www.thedailystar.net",
 ]);
 
+const FI_WEAKNESSES = ["identity", "software", "third-party", "protocol", "fraud"] as const;
+
+/** The FI report_finding tool — one verified finding per call, committed during research.
+ *  The fi enums are enforced here (and by fiConfig.validateFinding); the semantics of each
+ *  field live in prompts/fi-digest.md. */
+const fiFindingTool: AgentTool = {
+  type: "function",
+  function: {
+    name: "report_finding",
+    description:
+      "Commit ONE verified finding for the digest. Call as soon as the finding is confirmed " +
+      "with fetch_url — findings ride this tool, never the final answer.",
+    parameters: {
+      type: "object",
+      properties: {
+        title: {
+          type: "string",
+          description: "IDs verbatim first where they exist, then a plain headline naming organization and product.",
+        },
+        vendor: { type: "string", description: 'The affected organization or vendor; "multiple" only if truly mixed.' },
+        product: {
+          type: "string",
+          description: 'The affected product/rail/service, e.g. "Temenos Transact", "MTN MoMo".',
+        },
+        layer: {
+          type: "string",
+          enum: [...FI_LAYERS],
+          description: "Which of the four monitored layers (see the prompt).",
+        },
+        region: {
+          type: "string",
+          enum: [...FI_REGIONS],
+          description: 'The affected KfW market region; "global" if not region-specific.',
+        },
+        institutionType: {
+          type: "string",
+          enum: [...FI_INSTITUTION_TYPES],
+          description: "The affected institution type.",
+        },
+        evidenceQuality: {
+          type: "string",
+          enum: [...FI_EVIDENCE],
+          description: "A vendor/CERT/regulator advisory is verified; press and leak trackers are press reports.",
+        },
+        systemicScenario: {
+          type: "string",
+          enum: [...FI_SYSTEMIC],
+          description: "Which systemic scenario this feeds for a KfW client portfolio.",
+        },
+        severity: {
+          type: "string",
+          enum: ["serious", "moderate", "minor"],
+          description: "Plain-language judgement as a word — no numbers, no CVSS.",
+        },
+        source: { type: "string", description: "e.g. NVD / CISA / SWIFT CSP / Group-IB / TechCabal." },
+        url: { type: "string", description: "Permalink of the exact entry — never a listing page." },
+        date: { type: "string", description: "Publication date, YYYY-MM-DD." },
+        weakness: {
+          type: "string",
+          enum: [...FI_WEAKNESSES],
+          description: "The vulnerability class (see the prompt for their meanings).",
+        },
+        exploited: {
+          type: "string",
+          enum: ["yes", "no", "unknown"],
+          description: "Known active exploitation, not just a disclosure.",
+        },
+        summary: { type: "string", description: "2-3 sentence factual assessment." },
+        portfolioRelevance: {
+          type: "string",
+          description: "One plain sentence — what this means for a typical KfW client institution.",
+        },
+        impact: {
+          type: "string",
+          description: "Optional: one plain sentence — what an attacker could do, with the precondition.",
+        },
+      },
+      required: [
+        "title",
+        "vendor",
+        "product",
+        "layer",
+        "region",
+        "institutionType",
+        "evidenceQuality",
+        "systemicScenario",
+        "severity",
+        "source",
+        "url",
+        "date",
+        "weakness",
+        "exploited",
+        "summary",
+        "portfolioRelevance",
+      ],
+    },
+  },
+};
+
 export const fiConfig: DigestConfig = {
   id: "fi",
   title: "KfW Client FI Security Digest",
   windowDays: 30,
-  maxFindings: 10,
+  findingTool: fiFindingTool,
   listingUrls: FI_LISTING_URLS,
   weaknessLabels: {
     identity: "identity/access",
@@ -165,7 +334,7 @@ export const fiConfig: DigestConfig = {
     }
     return tags;
   },
-  fillPrompt: (today, known) => fillPrompt(FI_DIGEST_PROMPT_MD, today, 30, 10, known),
+  fillPrompt: (today, known) => fillPrompt(FI_DIGEST_PROMPT_MD, today, 30, known),
   validateFinding: (f) => {
     const fi = f as FiFinding;
     const required: [string, unknown[]][] = [

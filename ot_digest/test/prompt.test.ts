@@ -55,31 +55,30 @@ describe("prompt compilation sync", () => {
 });
 
 describe("fillPrompt", () => {
-  it("fills today, window and cap placeholders", () => {
-    const filled = fillPrompt(DIGEST_PROMPT_MD, "2026-12-15", 14, 10);
+  it("fills today, window and known placeholders", () => {
+    const filled = fillPrompt(DIGEST_PROMPT_MD, "2026-12-15", 14);
     expect(filled).toContain("ending 2026-12-15");
     expect(filled).toContain("last 14 days");
-    expect(filled).toContain("At most 10 findings");
+    expect(filled).toContain("nothing yet");
     expect(filled).not.toContain("${TODAY}");
     expect(filled).not.toContain("${WINDOW_DAYS}");
-    expect(filled).not.toContain("${MAX_FINDINGS}");
     expect(filled).not.toContain("${KNOWN}");
   });
 
   it("injects the known-catalog context and defaults it to 'nothing yet'", () => {
     const known = "- CVE-2026-80304 — Sungrow, EYE-SV600 data logger, published 2026-11-30";
-    const filled = fillPrompt(DIGEST_PROMPT_MD, "2026-12-15", 14, 10, known);
+    const filled = fillPrompt(DIGEST_PROMPT_MD, "2026-12-15", 14, known);
     expect(filled).toContain("Already in the catalog");
     expect(filled).toContain(known);
     expect(filled).not.toContain("nothing yet");
     // the report-vs-catalog rule rides along
     expect(filled).toContain("the digest reports the window's events");
     // default: an empty catalog renders as "nothing yet"
-    expect(fillPrompt(DIGEST_PROMPT_MD, "2026-12-15", 14, 10)).toContain("nothing yet");
+    expect(fillPrompt(DIGEST_PROMPT_MD, "2026-12-15", 14)).toContain("nothing yet");
   });
 
   it("carries the audience, narrative and schema rules", () => {
-    const filled = fillPrompt(DIGEST_PROMPT_MD, "2026-12-15", 14, 10);
+    const filled = fillPrompt(DIGEST_PROMPT_MD, "2026-12-15", 14);
     expect(filled).toContain("NOT security experts");
     expect(filled).toContain("big picture");
     expect(filled).toContain("no signs of");
@@ -87,25 +86,29 @@ describe("fillPrompt", () => {
     expect(filled).toContain("www.fretchen.eu/ot");
     expect(filled).toContain("no CVSS scores");
     expect(filled).toContain("ONE finding");
-    expect(filled).toContain('"vendor"');
-    expect(filled).toContain('"product"');
-    expect(filled).toContain('"severity"');
-    expect(filled).toContain('"exploited"');
+    // findings ride the report_finding tool; the final answer is narrative-only
+    expect(filled).toContain("report_finding");
+    expect(filled).toContain("no limit on how many you report");
+    expect(filled).toContain("the narrative only");
+    expect(filled).toContain("Finding fields (report_finding)");
+    expect(filled).toContain('"narrative"');
+    expect(filled).not.toContain("At most");
   });
 });
 
 describe("fi prompt contract", () => {
   it("carries the monitoring scope, the bounded enums and the evidence rule", () => {
-    const filled = fillPrompt(FI_DIGEST_PROMPT_MD, "2026-12-15", 30, 10);
+    const filled = fillPrompt(FI_DIGEST_PROMPT_MD, "2026-12-15", 30);
     expect(filled).toContain("NOT KfW itself");
     expect(filled).toContain("last 30 days");
-    expect(filled).toContain('"layer": "transfer-rail | client-software | institution-incident | vendor-report"');
-    expect(filled).toContain('"evidenceQuality": "verified-advisory | press-report');
+    expect(filled).toContain("layer = transfer-rail | client-software | institution-incident | vendor-report");
+    expect(filled).toContain("evidenceQuality = verified-advisory | press-report");
     expect(filled).toContain(
-      '"systemicScenario": "fraudulent-disbursement | correlated-vendor-risk | portfolio-outage | none | unclear',
+      "systemicScenario = fraudulent-disbursement | correlated-vendor-risk | portfolio-outage | none | unclear",
     );
-    expect(filled).toContain('"portfolioRelevance"');
-    expect(filled).toContain('"weakness": "identity | software | third-party | protocol | fraud"');
+    expect(filled).toContain("portfolioRelevance");
+    expect(filled).toContain("weakness = identity | software | third-party | protocol | fraud");
+    expect(filled).toContain("report_finding");
     // layers with no findings are named, an absence is never a failure
     expect(filled).toContain("no relevant findings");
     // known-catalog context rides along like in the OT prompt

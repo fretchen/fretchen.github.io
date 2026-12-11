@@ -34,6 +34,7 @@ import {
   storeKeys,
   STORE_PUT_OPTS,
   type DigestArtifact,
+  type DigestFinding,
   type KeyValueStore,
   type OtLatest,
   type OtStore,
@@ -228,6 +229,26 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts, config: Dige
   console.log(
     `${config.id}-digest run ${runAt} | window ending ${asOf} | buyer ${buyer.address} | ${buyer.token.symbol}`,
   );
+  // The report_finding gate: one call, one finding — the generic shape plus the digest's
+  // sector rules. Run at tool time (invalid calls are fed back to the model with the reason)
+  // and again over the accumulated findings at run end — belt and braces, but a finding that
+  // still fails at run end is DROPPED with a warning instead of throwing: one bad finding
+  // must not cost the run's whole research.
+  const validateFindingCall = (args: unknown): DigestFinding => {
+    const f = args as DigestFinding;
+    if (!f.title || !f.url || !f.date || !f.weakness || !f.summary) {
+      throw new Error("finding is missing required field(s): title, url, date, weakness, summary");
+    }
+    // The prompt contracts `true | false | "unclear"`, but models emit the strings "true"/"false"
+    // — coerce here so the artifact honors its own type (a 2026-12-03 run stored "true").
+    if (f.fleetScenario === ("true" as unknown)) {
+      f.fleetScenario = true;
+    } else if (f.fleetScenario === ("false" as unknown)) {
+      f.fleetScenario = false;
+    }
+    config.validateFinding(f);
+    return f;
+  };
   const run = await runAgent({
     chat,
     execPaid,
@@ -235,35 +256,30 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts, config: Dige
     today: asOf,
     systemPrompt: config.fillPrompt(asOf, knownCatalog(prev, asOf)),
     windowDays: config.windowDays,
-    maxFindings: config.maxFindings,
+    findingTool: config.findingTool,
+    validateFindingCall,
   });
 
   const digest = run.digest;
-  if (typeof digest.narrative !== "string" || !Array.isArray(digest.findings)) {
+  if (typeof digest.narrative !== "string") {
     throw new Error("final JSON has wrong shape: " + JSON.stringify(digest).slice(0, 300));
   }
-  for (const f of digest.findings) {
-    if (!f.title || !f.url || !f.date || !f.weakness) {
-      throw new Error("finding missing fields: " + JSON.stringify(f).slice(0, 200));
-    }
-    // The prompt contracts `true | false | "unclear"`, but models emit the strings "true"/
-    // "false" — coerce here so the artifact honors its own type (a 2026-12-03 run stored "true").
-    if (f.fleetScenario === ("true" as unknown)) {
-      f.fleetScenario = true;
-    } else if (f.fleetScenario === ("false" as unknown)) {
-      f.fleetScenario = false;
+  // Belt and braces over the accumulated findings — invalid ones drop with a warning.
+  const findings: DigestFinding[] = [];
+  for (const f of run.findings) {
+    try {
+      validateFindingCall(f);
+      findings.push(f);
+    } catch (err) {
+      console.warn(`dropping invalid finding: ${String((err as Error).message)} — ${JSON.stringify(f).slice(0, 200)}`);
     }
   }
-  // Cap defensively too — the prompt bounds the model, this bounds the artifact.
-  const findings = digest.findings.slice(0, config.maxFindings);
   // Stamp the entity key (title+url extraction) so the artifact and the store agree on identity.
   for (const f of findings) {
     const ids = f.cveIds ?? extractCveIds(`${f.title} ${f.url}`);
     if (ids.length > 0) {
       f.cveIds = ids;
     }
-    // Sector-specific required fields (fi: layer, region, …) — the generic shape is checked above.
-    config.validateFinding(f);
   }
   const listingCount = markListingUrls(findings, config.listingUrls);
   if (listingCount > 0) {

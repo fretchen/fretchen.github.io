@@ -19,9 +19,12 @@ for the data layout, schedule, commands and deployment.
   logic. (The one-time `dedupe` scripts are an approved data correction, never cron logic.)
 - Adding a digest = a prompt (`prompts/<name>.md` + compiled `*.generated.ts` via
   `npm run compile-prompt`), a `DigestConfig` entry in `digest-config.ts` (id/prefix, window,
-  listing-URL gate, labels, enum validation), an entry file (`fi.ts` is the pattern), a
-  `serverless.yml` function, and a `dev`/`dedupe` script pair. Nothing else — the engine is
-  sector-agnostic and must stay that way.
+  listing-URL gate, labels, enum validation, `report_finding` tool schema), an entry file
+  (`fi.ts` is the pattern), a `serverless.yml` function, and a `dev`/`dedupe` script pair.
+  Nothing else — the engine is sector-agnostic and must stay that way. Findings ride the free
+  `report_finding` tool during research (one call per finding, no cap); the final answer is
+  narrative-only — never reintroduce a findings array in the final answer or a `maxFindings`
+  cap; that single-shot contract was why large windows hit the seller's 40 s completion bound.
 - `shared/notes` and `shared/s3-utils` are `file:` dependencies: run `npm run build` there
   before `npm ci`/build here (CI does this in `test-ot-digest.yml`).
 - `dev.ts` and `scripts/*.mts` are local-run helpers, not tsdown entries — keep them out of

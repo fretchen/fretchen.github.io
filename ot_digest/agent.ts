@@ -33,8 +33,6 @@ export const MAX_TOOL_CALLS = 24; // paid search/fetch calls per run
 export const TOOL_RESULT_CHARS = 6000; // truncate each tool result before replaying it to the model
 /** Loop-mechanics defaults (OT cadence) — the digest config overrides them per sector. */
 export const WINDOW_DAYS = 14;
-/** Keeps the final answer inside the LLM seller's 40 s completion bound (bunny edge: ~59 s). */
-export const MAX_FINDINGS = 10;
 
 // --- Seller-facing types (OpenAI shape, as forwarded by bunny_js/src/llm_routes.ts) ----------
 
@@ -101,13 +99,20 @@ const COMPACTED_RESULT = JSON.stringify({
 
 // --- Final answer ----------------------------------------------------------------------------
 
+/**
+ * The final answer's contract: the narrative only. Findings do NOT ride the final answer —
+ * they are committed during research, one per `report_finding` call (deps.findingTool), so
+ * the completion's size is decoupled from the finding count and the LLM seller's 40 s bound
+ * can no longer sink a large window.
+ */
 export interface DigestResult {
   narrative: string;
-  findings: DigestFinding[];
 }
 
 export interface RunResult {
   digest: DigestResult;
+  /** Every finding accepted through report_finding, in report order — floors keep them. */
+  findings: DigestFinding[];
   status: RunStatus;
   stoppedAt: StopReason;
   notes: NoteFinding[];
@@ -162,7 +167,13 @@ export interface AgentDeps {
   systemPrompt: string;
   /** Loop mechanics with OT-cadence defaults — the digest config overrides them per sector. */
   windowDays?: number;
-  maxFindings?: number;
+  /** The per-digest report_finding tool (digest-config.ts). Offered on every tools menu
+   *  alongside the notepad; absent = a sector without a finding contract. */
+  findingTool?: AgentTool;
+  /** Parses ONE report_finding call's arguments and validates it strictly (digest.ts wiring:
+   *  generic shape + the config's sector rules). Returns the finding, or throws with the
+   *  reason — the loop feeds the reason back to the model instead of accumulating. */
+  validateFindingCall?: (args: unknown) => DigestFinding;
 }
 
 interface PaidResultRef {
@@ -174,7 +185,7 @@ interface PaidResultRef {
  * Stop & answer: one final no-tools hop, so an exhausted budget ends in an answer, not an error.
  * Deliberately allowed past the spend cap — overshoot bounded by one metered call. The raw paid
  * results are all compacted first (the model answers from its notes, and the smaller input is
- * faster and cheaper); the output is bounded by the prompt's MAX_FINDINGS. If the wrap-up hop
+ * faster and cheaper); the output is the narrative alone — findings never ride the wrap-up. If the wrap-up hop
  * fails at all (twin's 40 s bound, upstream 5xx, …), the caller's floor keeps the notes instead
  * of crashing — a failed wrap-up settles nothing.
  */
@@ -189,7 +200,7 @@ async function wrapUp(
   }
   messages.push({
     role: "user",
-    content: `Research budget exhausted (${reason}). Answer NOW with the JSON object — use your noted findings (note_findings); drop anything unverified. At most ${deps.maxFindings ?? MAX_FINDINGS} findings.`,
+    content: `Research budget exhausted (${reason}). Answer NOW with the JSON object — the narrative only; your findings are already reported (report_finding). Use your noted findings (note_findings); drop anything unverified.`,
   });
   try {
     const msg = await deps.chat(messages, undefined);
@@ -211,12 +222,12 @@ async function wrapUp(
 }
 
 /** Floor for a wrap-up that still hits the twin's 40 s bound twice (nothing charged): keep the
- *  notes and the stop reason instead of crashing the run. */
+ *  notes and the stop reason instead of crashing the run. Reported findings are kept by the
+ *  loop — the wrap-up only ever owed the narrative. */
 export const WRAP_UP_TIMEOUT_FLOOR: DigestResult = {
   narrative:
     "The final answer exceeded the LLM seller's 40-second limit twice (nothing was charged). " +
     "The research notes are preserved in this run artifact; re-run the digest.",
-  findings: [],
 };
 
 /** Floor for a final answer that is not valid JSON (nothing further charged): same contract —
@@ -227,7 +238,6 @@ function unparseableFloor(err: unknown): DigestResult {
     narrative:
       `The model's final answer was not valid JSON (${detail}). Nothing further was charged. ` +
       "The research notes are preserved in this run artifact; re-run the digest.",
-    findings: [],
   };
 }
 
@@ -239,12 +249,15 @@ function wrapUpFailedFloor(err: unknown): DigestResult {
     narrative:
       `The final wrap-up call failed on the seller side (${detail}). Nothing further was charged. ` +
       "The research notes are preserved in this run artifact; re-run the digest.",
-    findings: [],
   };
 }
 
 export async function runAgent(deps: AgentDeps): Promise<RunResult> {
   const maxHops = MAX_HOPS;
+  // The finding tool rides every menu the notepad rides — including the free menu offered
+  // once the paid budget is cut (a finding reported late is still worth keeping).
+  const toolsAll = deps.findingTool ? [...TOOLS_ALL, deps.findingTool] : TOOLS_ALL;
+  const toolsNotesOnly = deps.findingTool ? [...TOOLS_NOTES_ONLY, deps.findingTool] : TOOLS_NOTES_ONLY;
   const messages: ChatMessage[] = [
     { role: "system", content: deps.systemPrompt },
     {
@@ -253,6 +266,7 @@ export async function runAgent(deps: AgentDeps): Promise<RunResult> {
     },
   ];
   const notes: NoteFinding[] = [];
+  const findings: DigestFinding[] = []; // report_finding commits, in report order
   const paidResults: PaidResultRef[] = []; // compaction targets
   let toolCallsUsed = 0;
 
@@ -265,11 +279,12 @@ export async function runAgent(deps: AgentDeps): Promise<RunResult> {
     }
     if (deps.spendCapped()) {
       const w = await wrapUp(deps, messages, paidResults, "spend-cap");
-      return { digest: w.digest, status: "incomplete", stoppedAt: w.stoppedAt, notes };
+      return { digest: w.digest, findings, status: "incomplete", stoppedAt: w.stoppedAt, notes };
     }
-    // The paid tools come off the menu once their budget is cut; the notepad stays.
+    // The paid tools come off the menu once their budget is cut; the notepad and the finding
+    // tool stay.
     const cutOff = toolCallsUsed >= MAX_TOOL_CALLS;
-    const msg = await deps.chat(messages, cutOff ? TOOLS_NOTES_ONLY : TOOLS_ALL);
+    const msg = await deps.chat(messages, cutOff ? toolsNotesOnly : toolsAll);
     messages.push(msg);
     const toolCalls = msg.tool_calls ?? [];
     if (toolCalls.length === 0) {
@@ -281,10 +296,17 @@ export async function runAgent(deps: AgentDeps): Promise<RunResult> {
         if (!(err instanceof SyntaxError)) {
           throw err;
         }
-        return { digest: unparseableFloor(err), status: "incomplete", stoppedAt: "unparseable-answer", notes };
+        return {
+          digest: unparseableFloor(err),
+          findings,
+          status: "incomplete",
+          stoppedAt: "unparseable-answer",
+          notes,
+        };
       }
       return {
         digest,
+        findings,
         status: cutOff ? "incomplete" : "complete",
         stoppedAt: cutOff ? "tool-cap" : "done",
         notes,
@@ -299,6 +321,29 @@ export async function runAgent(deps: AgentDeps): Promise<RunResult> {
           notes.push(...readFindings(args));
         }
         messages.push({ role: "tool", tool_call_id: tc.id, content: JSON.stringify(result) });
+        continue;
+      }
+      if (deps.findingTool && tc.function.name === deps.findingTool.function.name) {
+        if (!deps.validateFindingCall) {
+          messages.push({
+            role: "tool",
+            tool_call_id: tc.id,
+            content: JSON.stringify({ status: "invalid", reason: "finding validation is not wired" }),
+          });
+          continue;
+        }
+        // Free and local — one finding per call, strictly validated; an invalid call is fed
+        // back with its reason so the model can correct it in the next hop. The accepted
+        // finding lives in this run's accumulation (and in the conversation's call args).
+        let result: string;
+        try {
+          const finding = deps.validateFindingCall(JSON.parse(tc.function.arguments));
+          findings.push(finding);
+          result = JSON.stringify({ status: "ok", recorded: findings.length });
+        } catch (err) {
+          result = JSON.stringify({ status: "invalid", reason: String((err as Error).message).slice(0, 300) });
+        }
+        messages.push({ role: "tool", tool_call_id: tc.id, content: result });
         continue;
       }
       // Over budget: answered, not an error (assistant pattern — a call the model makes anyway is
@@ -316,5 +361,5 @@ export async function runAgent(deps: AgentDeps): Promise<RunResult> {
     }
   }
   const w = await wrapUp(deps, messages, paidResults, "max-hops");
-  return { digest: w.digest, status: "incomplete", stoppedAt: w.stoppedAt, notes };
+  return { digest: w.digest, findings, status: "incomplete", stoppedAt: w.stoppedAt, notes };
 }

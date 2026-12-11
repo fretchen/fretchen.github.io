@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import {
   MAX_HOPS,
   MAX_TOOL_CALLS,
+  PAID_TOOLS,
   markListingUrls,
   parseFinal,
   runAgent,
@@ -10,7 +11,9 @@ import {
   type ChatMessage,
   type ToolCall,
 } from "../agent.js";
-import { otConfig } from "../digest-config.js";
+import { fiConfig, otConfig } from "../digest-config.js";
+import { noteFindingsTool } from "@fretchen/notes";
+import type { DigestFinding } from "../store.js";
 
 const today = "2026-11-28";
 
@@ -56,7 +59,27 @@ function makeDeps(responses: AssistantMsg[], overrides: DepsOverrides = {}) {
   return { deps, seen };
 }
 
-const finalAnswer = JSON.stringify({ narrative: "Nothing new.", findings: [] });
+const finalAnswer = JSON.stringify({ narrative: "Nothing new." });
+
+/** The test finding validator: the generic shape gate digest.ts wires, in miniature. */
+const validateFindingCall = (args: unknown): DigestFinding => {
+  const f = args as DigestFinding;
+  if (!f.title || !f.url || !f.date || !f.weakness || !f.summary) {
+    throw new Error("finding is missing required field(s)");
+  }
+  return f;
+};
+
+const validFinding = (title: string): DigestFinding =>
+  ({
+    title,
+    source: "NVD",
+    url: `https://nvd.nist.gov/vuln/detail/${title}`,
+    date: "2026-11-20",
+    weakness: "identity",
+    fleetScenario: "unclear",
+    summary: "A factual assessment.",
+  }) as DigestFinding;
 
 /** One hop that asks for several searches — the model can spend the tool budget faster than hops. */
 const searches = (hop: number, n: number): AssistantMsg =>
@@ -71,7 +94,7 @@ describe("parseFinal", () => {
   });
 
   it("tolerates code fences defensively", () => {
-    expect(parseFinal("```json\n" + finalAnswer + "\n```").findings).toEqual([]);
+    expect(parseFinal("```json\n" + finalAnswer + "\n```").narrative).toBe("Nothing new.");
   });
 });
 
@@ -228,7 +251,7 @@ describe("runAgent", () => {
     const run = await runAgent(failing);
     expect(run.status).toBe("incomplete");
     expect(run.stoppedAt).toBe("wrap-up-timeout");
-    expect(run.digest.findings).toEqual([]);
+    expect(run.findings).toEqual([]);
     expect(run.digest.narrative).toContain("40-second limit");
     expect(run.notes).toEqual([{ claim: "a claim" }]);
   });
@@ -256,7 +279,7 @@ describe("runAgent", () => {
     const run = await runAgent(deps);
     expect(run.status).toBe("incomplete");
     expect(run.stoppedAt).toBe("wrap-up-failed");
-    expect(run.digest.findings).toEqual([]);
+    expect(run.findings).toEqual([]);
     expect(run.digest.narrative).toContain("seller side");
     expect(run.notes).toEqual([{ claim: "a claim" }]);
   });
@@ -267,7 +290,7 @@ describe("runAgent", () => {
     const run = await runAgent(deps);
     expect(run.status).toBe("incomplete");
     expect(run.stoppedAt).toBe("unparseable-answer");
-    expect(run.digest.findings).toEqual([]);
+    expect(run.findings).toEqual([]);
     expect(run.digest.narrative).toContain("not valid JSON");
     expect(run.notes).toEqual([{ claim: "a claim" }]);
   });
@@ -296,5 +319,135 @@ describe("runAgent", () => {
     expect(run.stoppedAt).toBe("unparseable-answer");
     expect(run.digest.narrative).toContain("not valid JSON");
     expect(run.notes).toEqual([{ claim: "a claim" }]);
+  });
+});
+
+describe("report_finding tool", () => {
+  const findingDeps = (responses: AssistantMsg[], overrides: DepsOverrides = {}) => {
+    const { deps, seen } = makeDeps(responses, overrides);
+    return {
+      deps: {
+        ...deps,
+        findingTool: otConfig.findingTool,
+        validateFindingCall,
+      } as AgentDeps,
+      seen,
+    };
+  };
+
+  it("rides every tools menu alongside the notepad", async () => {
+    const { deps, seen } = findingDeps([assistant(finalAnswer)]);
+    await runAgent(deps);
+    expect((seen[0].tools as { function: { name: string } }[]).map((t) => t.function.name)).toEqual([
+      "search_web",
+      "fetch_url",
+      "note_findings",
+      "report_finding",
+    ]);
+  });
+
+  it("accumulates findings in report order and answers each call with the counter", async () => {
+    const first = validFinding("CVE-2026-1");
+    const second = validFinding("CVE-2026-2");
+    const { deps, seen } = findingDeps([
+      assistant(null, [call("r1", "report_finding", first as never)]),
+      assistant(null, [call("r2", "report_finding", second as never)]),
+      assistant(finalAnswer),
+    ]);
+    const run = await runAgent(deps);
+    expect(run.status).toBe("complete");
+    expect(run.findings).toEqual([first, second]); // report order
+    const r1 = seen[1].messages.find((m) => m.role === "tool" && m.tool_call_id === "r1");
+    const r2 = seen[2].messages.find((m) => m.role === "tool" && m.tool_call_id === "r2");
+    expect(JSON.parse(r1!.content!)).toEqual({ status: "ok", recorded: 1 });
+    expect(JSON.parse(r2!.content!)).toEqual({ status: "ok", recorded: 2 });
+  });
+
+  it("feeds an invalid call back with the reason and does not accumulate it", async () => {
+    const good = validFinding("CVE-2026-1");
+    const { deps, seen } = findingDeps([
+      assistant(null, [call("r1", "report_finding", { title: "no url" } as never)]),
+      assistant(null, [call("r2", "report_finding", good as never)]),
+      assistant(finalAnswer),
+    ]);
+    const run = await runAgent(deps);
+    expect(run.findings).toEqual([good]);
+    const r1 = seen[1].messages.find((m) => m.role === "tool" && m.tool_call_id === "r1");
+    const parsed = JSON.parse(r1!.content!) as { status: string; reason?: string };
+    expect(parsed.status).toBe("invalid");
+    expect(parsed.reason).toContain("missing required field");
+  });
+
+  it("tolerates malformed call arguments (not JSON) as invalid, not a crash", async () => {
+    const bad: ToolCall = { id: "r1", function: { name: "report_finding", arguments: "{not json" } };
+    const { deps } = findingDeps([assistant(null, [bad]), assistant(finalAnswer)]);
+    const run = await runAgent(deps);
+    expect(run.findings).toEqual([]);
+    expect(run.status).toBe("complete");
+  });
+
+  it("stays on the free menu once the paid budget is cut", async () => {
+    const execPaid = vi.fn(async () => JSON.stringify({ status: "ok" }));
+    // 6 hops x 4 calls spend MAX_TOOL_CALLS; hop 7 is cut off but may still report a finding
+    const responses = [
+      ...Array.from({ length: 6 }, (_, i) => searches(i + 1, 4)),
+      assistant(null, [call("r1", "report_finding", validFinding("CVE-2026-1") as never)]),
+      assistant(finalAnswer),
+    ];
+    const { deps, seen } = findingDeps(responses, { execPaid });
+    const run = await runAgent(deps);
+    expect(execPaid).toHaveBeenCalledTimes(MAX_TOOL_CALLS);
+    expect(run.status).toBe("incomplete");
+    expect(run.stoppedAt).toBe("tool-cap");
+    expect((seen[6].tools as { function: { name: string } }[]).map((t) => t.function.name)).toEqual([
+      "note_findings",
+      "report_finding",
+    ]);
+    expect(run.findings).toEqual([validFinding("CVE-2026-1")]);
+  });
+
+  it("keeps reported findings through every floor", async () => {
+    const reported = validFinding("CVE-2026-1");
+    let capped = false;
+    let hop = 0;
+    const deps: AgentDeps = {
+      today,
+      systemPrompt: "test system prompt",
+      spendCapped: () => capped,
+      execPaid: async () => JSON.stringify({ status: "ok" }),
+      findingTool: otConfig.findingTool,
+      // the reported finding trips the cap, so the next iteration is the wrap-up — whose
+      // chat throws the twin's 40 s bound on both attempts (the digest-level retry)
+      validateFindingCall: (args) => {
+        const f = validateFindingCall(args);
+        capped = true;
+        return f;
+      },
+      chat: async () => {
+        hop++;
+        if (hop === 1) {
+          return assistant(null, [call("r1", "report_finding", reported as never)]);
+        }
+        throw new Error('llm seller HTTP 500: {"error":"LLM completion exceeded the twin\'s 40 s bound"}');
+      },
+    };
+    const run = await runAgent(deps);
+    expect(run.status).toBe("incomplete");
+    expect(run.stoppedAt).toBe("wrap-up-timeout");
+    expect(run.findings).toEqual([reported]); // the wrap-up only ever owed the narrative
+  });
+});
+
+describe("tool-menu byte budget", () => {
+  // The llm seller caps the serialized tools array (bunny_js/src/llm_schemas.ts
+  // MAX_TOOLS_BYTES); the menu the loop actually sends is measured here, never guessed.
+  const MAX_TOOLS_BYTES = 8192;
+
+  it("every digest's full tool menu fits the seller's byte cap", () => {
+    for (const config of [otConfig, fiConfig]) {
+      const menu = [...PAID_TOOLS, noteFindingsTool, config.findingTool];
+      const bytes = JSON.stringify(menu).length;
+      expect(bytes, `${config.id} menu is ${bytes} bytes`).toBeLessThanOrEqual(MAX_TOOLS_BYTES);
+    }
   });
 });

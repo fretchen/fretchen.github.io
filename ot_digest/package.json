@@ -1,13 +1,13 @@
 {
   "name": "ot-digest",
   "version": "1.0.0",
-  "description": "Bi-weekly agentic PV-inverter security digest: an x402 buyer running the research loop against the repo's llm/web sellers, stored as public-read JSON + markdown in Scaleway S3",
+  "description": "Agentic security digests (bi-weekly PV-inverter OT, monthly KfW client FI): x402 buyers running the research loop against the repo's llm/web sellers, stored as public-read JSON + markdown in Scaleway S3",
   "type": "module",
   "main": "dist/digest.js",
   "scripts": {
     "build": "tsdown",
     "compile-prompt": "tsx scripts/compile-prompt.mts",
-    "dedupe": "tsx scripts/dedupe-store.mts",
+    "dedupe": "tsx scripts/dedupe-store.mts ot",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
@@ -17,12 +17,16 @@
     "format:check": "prettier --check \"**/*.{ts,js,json,md}\"",
     "typecheck": "tsc --noEmit",
     "check": "npm run lint && npm run format:check && npm run typecheck && npm run test:coverage",
-    "dev": "NODE_ENV=test OT_STORAGE=file npx tsx dev.ts",
-    "dev:live": "NODE_ENV=test npx tsx dev.ts",
+    "dev": "NODE_ENV=test OT_STORAGE=file npx tsx dev.ts ot",
+    "dev:live": "NODE_ENV=test npx tsx dev.ts ot",
     "deploy": "npm run build && serverless deploy",
     "info": "serverless info",
     "logs": "serverless logs -f otdigest",
-    "remove": "serverless remove"
+    "remove": "serverless remove",
+    "dev:fi": "NODE_ENV=test OT_STORAGE=file npx tsx dev.ts fi",
+    "dev:fi:live": "NODE_ENV=test npx tsx dev.ts fi",
+    "dedupe:fi": "tsx scripts/dedupe-store.mts fi",
+    "smoke": "NODE_ENV=test OT_STORAGE=file npx tsx scripts/smoke-report.mts"
   },
   "keywords": [
     "ot-security",

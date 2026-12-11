@@ -1,0 +1,45 @@
+{
+  "$comment": "Trimmed replay of the notes from the real fi run 2026-12-11T06:55:55Z (state/, not committed): research found real in-window events, the model deferred every report_finding, and the single big-completion wrap-up hit the seller's 40 s bound twice — 0 findings. Fixture for the fresh wrap-up phase tests.",
+  "notes": [
+    {
+      "claim": "CERT-In (India) advisory of 2026-11-04 designates AI-assisted threat actor 'CRAFTY FALCON' escalating a campaign (orig. advisory CIAD-2026-0046, 2026-10-09) exploiting payment/disbursement APIs of BFSI entities (NBFCs, fintechs, payment aggregators, PSPs, crypto exchanges) for unauthorized fund transfers; ~20 institutions reportedly hit in Oct 2026. Sources: cert-in.org.in current activity page, inc42.com, indiatvnews.com.",
+      "source_url": "https://www.cert-in.org.in/s2cMainServlet?pageid=PUBWEL03"
+    },
+    {
+      "claim": "Ghana: coordinated cyberattack wave 25-27 Nov 2026 froze mobile banking apps, instant interbank transfers, GhQR, bank-to-wallet transfers at Access Bank, GCB, Fidelity, First Atlantic, Stanbic and others; BoG acknowledged 29 Nov 2026 and imposed temporary limits. Source: modernghana.com 2026-12-08.",
+      "source_url": "https://www.modernghana.com/news/1551653/when-the-vault-is-digital-ghanas-november-2026.html"
+    },
+    {
+      "claim": "Nigeria: DSS prosecutes Ogunwobi Ayodeji for allegedly hacking MoMo Payment Service Bank (MTN Nigeria subsidiary) platform May-Aug 2026 and diverting ~N340m; trial set Jan 13, 2027. Source: leadership.ng 2026-12-01 (press report).",
+      "source_url": "https://leadership.ng/n340m-fraud-court-fixes-jan-13-for-trial-of-man-accused-of-hacking-mtns-momo-bank/"
+    },
+    {
+      "claim": "CISA KEV additions 2026-12-09: CVE-2026-23871 WhatsApp, CVE-2026-52910 Linux BPF, CVE-2026-131530 Cisco Secure Email Gateway, CVE-2026-142748 .NET Framework (NemesIIS, mass exploitation from Dec 9, fix shipped Dec 8), CVE-2026-144435 F5 AI Guardrails SSRF, CVE-2026-145717 F5 BIG-IP APM eval injection. F5 BIG-IP and .NET/IIS are common perimeter tech at banks. Source: cisa.gov alert 2026-12-09.",
+      "source_url": "https://www.cisa.gov/news-events/alerts/2026/12/09/cisa-adds-six-known-exploited-vulnerabilities-catalog"
+    },
+    {
+      "claim": "SWIFT CSCF v2026 attestation window closes 31 Dec 2026; control 2.4 Back Office Data Flow Security now mandatory, customer client connectors (APIs/middleware) in mandatory scope; Type B institutions may need Type A4. Compliance deadline, not an incident. Sources: finextra 2026-11-26, dts-solution 2026-11-24.",
+      "source_url": "https://www.finextra.com/blogposting/33583/cscf-v2026-what-last-years-assessment-does-not-cover"
+    },
+    {
+      "claim": "CERT-In advisory CIAD-2026-0062 (2026-11-20, Critical): 'Abuse of Business Payment Workflows and Use of AI-Driven Agentic Offensive Frameworks across Sectors' — alteration of business records/approval relationships then use of legitimate payment processes; gaps in independent verification/reconciliation. Companion to CIAD-2026-0046. Permalink: cert-in.org.in PUBVLNOTES02 VLCODE=CIAD-2026-0062.",
+      "source_url": "https://www.cert-in.org.in/s2cMainServlet?pageid=PUBVLNOTES02&VLCODE=CIAD-2026-0062"
+    },
+    {
+      "claim": "Mastercard marketing data (incl. African customers) leaked 2026-11-19 by ransomware group n0n after hacking third-party vendors of Visa/Mastercard/JPMorgan; ~2,000 Mastercard entries per Cybernews; contact/marketing details, not card numbers. Press report (Reuters via techpoint.africa 2026-11-20).",
+      "source_url": "https://techpoint.africa/news/mastercard-vendor-hack-africa/"
+    },
+    {
+      "claim": "Malawi: officials arrested over ~US$201,000 diverted from National Cancer Centre payment to a foreign account (25 Nov 2026); central bank responded 8 Dec 2026. Press report via zandekha.com Africa incidents roundup 2026-12-08.",
+      "source_url": "https://blog.zandekha.com/articles/africa-s-november-december-2026-cyber-incidents-what-happened-and-why/"
+    },
+    {
+      "claim": "Ransomware group n0n claimed HSBC Holdings breach (286 GB, ~593k objects US personal lending data) on leak site 2026-12-09; unconfirmed claim. QPulse 2026-12-09.",
+      "source_url": "https://qpulse.quasarcybertech.com/news/10249/ransomware-group-n0n-claims-data-breach-of-hsbc-holdings-plc"
+    },
+    {
+      "claim": "Nigeria: Agent-X Intelligence report (legit.ng 2026-12-06) — personal data of Nigerian banks/military/security agencies circulating in criminal markets; 281,500 leaked accounts in early 2026, 24.1m historically; every assessed financial institution had data exposure. Press report.",
+      "source_url": "https://www.newsminimalist.com/articles/nigerian-banks-and-security-agencies-face-rising-cyber-threats-as-data-leaks-hit-markets-1957fe89"
+    }
+  ]
+}

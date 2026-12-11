@@ -54,8 +54,13 @@ export type PaidFetch = (input: string, init?: RequestInit) => Promise<Response>
 export const NETWORK = "eip155:8453"; // Base mainnet
 /** Deposit floor, in whole units of the PAID token: ESCROW (refundable via withdraw), not spend. */
 export const DEPOSIT_FLOOR = 0.5;
-/** HARD SPEND STOP per run, in whole units of the PAID token: charges may not exceed this. */
-export const SPEND_CAP = 0.25;
+/**
+ * HARD SPEND STOP per run, in whole units of the PAID token: charges may not exceed this.
+ * Contract, not a tuning knob — raising it needs the user's explicit say-so. The
+ * OT_DIGEST_SPEND_CAP env exists so LOCAL TEST RUNS can cost a few cents (e.g. 0.05 in .env);
+ * the deployed functions keep the default unless the env is set in the Scaleway Console.
+ */
+export const SPEND_CAP = Number(process.env.OT_DIGEST_SPEND_CAP ?? 0.25);
 
 /** Whole units -> atomic, per the token's own decimals (6 for USDC, 18 for EURe). Never assume 6. */
 const unitsToAtomic = (units: number, decimals: number): bigint =>
@@ -293,16 +298,21 @@ export class SpendLedger {
     // `last` tracks the context on EVERY record, header or fallback, so a fallback delta
     // never spans calls the header already counted.
     const cum = this.storage.chargedTotalAtomic();
-    // The seller's own report of what it settled — the primary source. Unusable header
-    // (absent, malformed, non-numeric amount) degrades to the delta, never crashes: this
-    // runs AFTER the call was paid for, and a format quirk must not lose the run.
+    // The seller's settlement receipt (X-Payment-Response) — the primary source. The
+    // facilitator reports the charge in two places: `extra.chargedAmount` on per-call
+    // voucher settlements (batch-settlement moves nothing on-chain per call — the charge IS
+    // the voucher delta), and top-level `amount` on claim/settle receipts (the claim cron's
+    // on-chain moves). An unusable header (absent, malformed, empty fields) degrades to the
+    // delta, never crashes: this runs AFTER the call was paid for, and a format quirk must
+    // not lose the run.
     let amount: bigint | undefined;
     const header = res.headers.get("x-payment-response");
     if (header) {
       try {
-        const settled = JSON.parse(header) as { amount?: string };
-        if (settled.amount !== undefined && settled.amount !== "") {
-          amount = BigInt(settled.amount);
+        const settled = JSON.parse(header) as { amount?: string; extra?: { chargedAmount?: string } };
+        const charged = settled.extra?.chargedAmount ?? settled.amount;
+        if (typeof charged === "string" && charged !== "") {
+          amount = BigInt(charged);
         }
       } catch (err) {
         console.warn(`X-Payment-Response not usable (${(err as Error).message}) — falling back to the context delta`);

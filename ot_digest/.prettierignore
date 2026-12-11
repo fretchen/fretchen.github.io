@@ -2,3 +2,4 @@
 # embedded JSON contract (that would drift prompts/digest.md from prompt.generated.ts).
 prompts/
 prompt.generated.ts
+fi-prompt.generated.ts

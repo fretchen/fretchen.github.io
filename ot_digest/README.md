@@ -145,7 +145,9 @@ npm run logs      # invocation logs
 Budget: ~0.25/run x 26 OT runs + 12 FI runs per year ~ 9.50 per year (EURe or USDC) plus the
 0.50 escrow, all from the one shared wallet. When the wallet runs dry
 the first paid call fails with `402 cumulative_exceeds_balance` and the run logs a clear 500 —
-fund the wallet, don't touch the code.
+fund the wallet, don't touch the code. A transient `402 channel_busy` (a seller-side claim
+sweep holding the channel lock — nothing settles on a rejected 402) is retried with backoff
+(2s/4s/8s) before the run gives up with a clear message; just retry the run.
 
 ## Known limitations
 

@@ -3,7 +3,7 @@
  * the channel context lives in the MemoryStore — no network, no money. Verifies the wiring the
  * unit tests cannot see: the chat retry, the spend ledger, the merge, and the three artifacts.
  */
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { makeFindingValidator, renderMarkdown, runDigest } from "../digest.js";
 import { fiConfig, otConfig, type FiFinding } from "../digest-config.js";
 import { StoreChannelStorage, type Buyer } from "../buyer.js";
@@ -296,6 +296,41 @@ describe("runDigest (fake buyer)", () => {
     // the stale channel record was deleted (reset) — and the artifact was written normally
     expect(store.deletes).toEqual([channelKey(USDC.address, CHANNEL_ID)]);
     expect(store.objects.has(STORE_KEY)).toBe(true);
+  });
+
+  it("retries a transient 402 channel_busy with backoff and completes the run", async () => {
+    vi.useFakeTimers();
+    try {
+      const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
+      // a seller-side claim holds the channel lock for the first two attempts; a rejected
+      // 402 settles nothing, so the retries are free and the third attempt completes
+      const busy402 = () =>
+        new Response(JSON.stringify({ error: "invalid_batch_settlement_evm_channel_busy" }), { status: 402 });
+      const buyer = makeBuyer(store, [busy402(), busy402(), finalMsg]);
+      const run = runDigest({ updatedAt: "", findings: [] }, { buyer, store, now }, otConfig);
+      await vi.advanceTimersByTimeAsync(8000); // flush the 2s + 4s backoff sleeps
+      const { artifact } = await run;
+      expect(artifact.status).toBe("complete");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("fails with a clear message when 402 channel_busy persists past the retries", async () => {
+    vi.useFakeTimers();
+    try {
+      const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
+      const busy402 = () =>
+        new Response(JSON.stringify({ error: "invalid_batch_settlement_evm_channel_busy" }), { status: 402 });
+      const buyer = makeBuyer(store, Array.from({ length: 5 }, busy402));
+      const run = expect(runDigest({ updatedAt: "", findings: [] }, { buyer, store, now }, otConfig)).rejects.toThrow(
+        /channel_busy persists after 3 retries.*retry the run/s,
+      );
+      await vi.advanceTimersByTimeAsync(20000); // flush the 2s + 4s + 8s backoff sleeps
+      await run;
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("counts spend from the seller-reported settlement header (the typical paid flow)", async () => {

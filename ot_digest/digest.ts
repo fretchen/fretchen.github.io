@@ -41,6 +41,8 @@ import {
 } from "./store.js";
 
 const LLM_SELLER = "https://llm-agent.fretchen.eu"; // POST / — Mistral chat completions, metered per request
+/** Backoff between channel-busy retries: a seller-side claim holds the lock for seconds. */
+const CHANNEL_BUSY_WAITS_MS = [2000, 4000, 8000];
 const WEB_SELLER = "https://web-agent.fretchen.eu"; // GET /search?q=…, GET /fetch?url=… — flat $0.005/call
 const MODEL = "mistral-large-latest";
 
@@ -180,18 +182,32 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts, config: Dige
   // "fund the buyer wallet" message, which is then honest.
   let channelResetDone = false;
   const fetchWithPayment: PaidFetch = async (input, init) => {
-    const res = await buyer.fetchWithPayment(input, init);
-    const isStaleRecord402 = res.status === 402 && (await res.clone().text()).includes("cumulative_exceeds_balance");
-    if (isStaleRecord402 && !channelResetDone) {
-      channelResetDone = true;
-      console.warn(
-        "402 cumulative_exceeds_balance: channel record over-claims escrow (seller-side claim/refund invisible locally) — resetting channel records, retrying once",
-      );
-      await buyer.storage.reset();
-      await buyer.storage.hydrate();
-      return buyer.fetchWithPayment(input, init);
+    // Transient 402 channel_busy: a seller-side claim (the llmx402cron sweep) holds the
+    // channel lock for a few seconds. A rejected 402 settles nothing, so retries are free —
+    // without them one overlapping claim sweep kills the whole run (observed 2026-12-11).
+    for (let busy = 0; ;) {
+      const res = await buyer.fetchWithPayment(input, init);
+      const body402 = res.status === 402 ? await res.clone().text() : "";
+      if (body402.includes("channel_busy") && busy < CHANNEL_BUSY_WAITS_MS.length) {
+        const waitMs = CHANNEL_BUSY_WAITS_MS[busy];
+        busy++;
+        console.log(
+          `402 channel_busy (a seller-side claim holds the lock, nothing settled) — retrying in ${waitMs}ms (${busy}/${CHANNEL_BUSY_WAITS_MS.length})`,
+        );
+        await new Promise((resolve) => setTimeout(resolve, waitMs));
+        continue;
+      }
+      if (body402.includes("cumulative_exceeds_balance") && !channelResetDone) {
+        channelResetDone = true;
+        console.warn(
+          "402 cumulative_exceeds_balance: channel record over-claims escrow (seller-side claim/refund invisible locally) — resetting channel records, retrying once",
+        );
+        await buyer.storage.reset();
+        await buyer.storage.hydrate();
+        continue;
+      }
+      return res;
     }
-    return res;
   };
 
   // One paid chat hop, retried once on the twin's 40 s timeout: the bunny edge kills requests at
@@ -222,6 +238,11 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts, config: Dige
         if (res.status === 402 && text.includes("cumulative_exceeds_balance")) {
           throw new Error(
             `llm seller 402 cumulative_exceeds_balance: the channel record claims escrow the chain does not have — fund the buyer wallet (>= 0.50 EURe — or USDC — on Base) or reset the channel records. ${text.slice(0, 120)}`,
+          );
+        }
+        if (res.status === 402 && text.includes("channel_busy")) {
+          throw new Error(
+            `llm seller 402 channel_busy persists after ${CHANNEL_BUSY_WAITS_MS.length} retries — a seller-side claim keeps holding the channel lock; retry the run in a minute. ${text.slice(0, 120)}`,
           );
         }
         throw new Error(`llm seller HTTP ${res.status}: ${text}`);

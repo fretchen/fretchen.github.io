@@ -8,11 +8,12 @@
  * Three loop policies are ported from website/utils/toolLoop.ts because they are what makes a
  * budget-limited run degrade gracefully instead of breaking:
  *
- * - **Compaction** — a paid tool's raw result is replaced by a stub two hops after it arrived;
- *   the model sees the raw text for one hop, takes notes, and only the notes are re-billed.
- * - **Stop & answer** — when the spend cap or the hop budget is exhausted, one final no-tools
- *   hop ("answer now from your notes") instead of throwing. Cap exhaustion produces an
- *   `incomplete` artifact, never a crashed run.
+ * - **Compaction** — a paid tool's raw result is replaced by a stub two steps after it arrived;
+ *   the model sees the raw text for one step, takes notes, and only the notes are re-billed.
+ * - **Stop & answer** — when the spend cap or the research deadline ends the research, the
+ *   wrap-up phase takes over: a flush hop (free tools, so deferred report_finding commits are
+ *   not lost) and a tool-less narrative hop. Either guard produces an `incomplete` artifact,
+ *   never a crashed run.
  * - **notes ride along** — `note_findings` (shared/notes) is free and local; its findings live
  *   in the conversation as the call's own arguments.
  *
@@ -28,11 +29,18 @@ import {
 } from "@fretchen/notes";
 import type { DigestFinding, RunStatus, StopReason } from "./store.js";
 
-export const MAX_HOPS = 12; // paid LLM calls per run
-export const MAX_TOOL_CALLS = 24; // paid search/fetch calls per run
 export const TOOL_RESULT_CHARS = 6000; // truncate each tool result before replaying it to the model
 /** Loop-mechanics defaults (OT cadence) — the digest config overrides them per sector. */
 export const WINDOW_DAYS = 14;
+/**
+ * The wall-clock bound on the research phase. The two guards of a run are the spend cap
+ * (digest.ts, 0.25) and this deadline — hop counters were removed as derived complexity: a
+ * runaway loop is bounded by money anyway, and the only dimension they covered that money
+ * does not is time. Must fit the Scaleway function timeout (serverless.yml: 900s) with room
+ * for the wrap-up phase (flush + narrative, worst case ~2 min on 40 s timeouts) and the S3
+ * writes.
+ */
+export const RESEARCH_DEADLINE_MS = 8 * 60_000;
 
 // --- Seller-facing types (OpenAI shape, as forwarded by bunny_js/src/llm_routes.ts) ----------
 
@@ -84,8 +92,6 @@ export const PAID_TOOLS: AgentTool[] = [
   },
 ];
 const TOOLS_ALL: AgentTool[] = [...PAID_TOOLS, noteFindingsTool];
-// Offered once the paid budget is cut: the free notepad stays so the model can note and answer.
-const TOOLS_NOTES_ONLY: AgentTool[] = [noteFindingsTool];
 
 // Compaction, ported from website/utils/toolLoop.ts: a paid tool's raw result is replaced by this
 // stub two hops after it arrived — every hop re-sends the whole conversation as input tokens.
@@ -174,51 +180,168 @@ export interface AgentDeps {
    *  generic shape + the config's sector rules). Returns the finding, or throws with the
    *  reason — the loop feeds the reason back to the model instead of accumulating. */
   validateFindingCall?: (args: unknown) => DigestFinding;
+  /** Wall clock in ms, for the research deadline — injectable so tests can time-travel.
+   *  Default: Date.now. */
+  clock?: () => number;
 }
 
+/** A paid tool result's compaction anchor: the conversation step it arrived in. */
 interface PaidResultRef {
   message: ChatMessage;
-  hop: number;
+  step: number;
+}
+
+/** What the wrap-up phase and the research loop share: the run's accumulations. */
+interface RunAccumulators {
+  notes: NoteFinding[];
+  findings: DigestFinding[];
 }
 
 /**
- * Stop & answer: one final no-tools hop, so an exhausted budget ends in an answer, not an error.
- * Deliberately allowed past the spend cap — overshoot bounded by one metered call. The raw paid
- * results are all compacted first (the model answers from its notes, and the smaller input is
- * faster and cheaper); the output is the narrative alone — findings never ride the wrap-up. If the wrap-up hop
- * fails at all (twin's 40 s bound, upstream 5xx, …), the caller's floor keeps the notes instead
- * of crashing — a failed wrap-up settles nothing.
+ * The tool result for a free tool call (note_findings / report_finding), or null when the call
+ * is not one of them. Mutates the run's accumulators on success.
+ */
+function freeToolResult(tc: ToolCall, deps: AgentDeps, acc: RunAccumulators): string | null {
+  if (tc.function.name === "note_findings") {
+    // free and local — the findings live in the conversation as this call's own arguments
+    const args = JSON.parse(tc.function.arguments) as Record<string, unknown>;
+    const result = validateFindings(args);
+    if (result.status === "ok") {
+      acc.notes.push(...readFindings(args));
+    }
+    return JSON.stringify(result);
+  }
+  if (deps.findingTool && tc.function.name === deps.findingTool.function.name) {
+    if (!deps.validateFindingCall) {
+      return JSON.stringify({ status: "invalid", reason: "finding validation is not wired" });
+    }
+    // Free and local — one finding per call, strictly validated; an invalid call is fed
+    // back with its reason so the model can correct it in the next hop.
+    try {
+      const finding = deps.validateFindingCall(JSON.parse(tc.function.arguments));
+      acc.findings.push(finding);
+      return JSON.stringify({ status: "ok", recorded: acc.findings.length });
+    } catch (err) {
+      return JSON.stringify({ status: "invalid", reason: String((err as Error).message).slice(0, 300) });
+    }
+  }
+  return null;
+}
+
+/** The final answer of the run, parsed — or the unparseable floor when it is not JSON. */
+function finalAnswer(content: string | null, reason: StopReason): { digest: DigestResult; stoppedAt: StopReason } {
+  try {
+    return { digest: parseFinal(content), stoppedAt: reason };
+  } catch (err) {
+    if (err instanceof SyntaxError) {
+      return { digest: unparseableFloor(err), stoppedAt: "unparseable-answer" };
+    }
+    throw err;
+  }
+}
+
+/** The floor for a wrap-up-phase hop that fails: the flush and narrative hops owe nothing that
+ *  a retry could save — findings and notes are kept by the loop, and the floor keeps the run
+ *  from crashing. A failed hop settles nothing, so nothing is lost but the attempt. */
+function wrapUpFloor(err: unknown): { digest: DigestResult; stoppedAt: StopReason } {
+  if (String((err as Error).message).includes("40 s bound")) {
+    return { digest: WRAP_UP_TIMEOUT_FLOOR, stoppedAt: "wrap-up-timeout" };
+  }
+  return { digest: wrapUpFailedFloor(err), stoppedAt: "wrap-up-failed" };
+}
+
+/** Bounded runaway guard for the wrap-up phase: it commits and synthesizes, it does not
+ *  re-research. The wrap-up overshoot past the spend cap is bounded by this hop count (~0.02). */
+export const MAX_WRAPUP_HOPS = 3;
+
+/** fetch_url, lifted out of PAID_TOOLS for the wrap-up menu: verification of a note's url is
+ *  allowed after research ends; search_web (new discovery) is not. */
+const FETCH_URL_TOOL = PAID_TOOLS[1];
+
+/**
+ * The wrap-up phase, run when a research guard fires (spend cap or wall-clock deadline) — a
+ * FRESH, small conversation, not the research transcript:
+ *
+ * - The input is data: the system prompt (audience/narrative rules still apply), the research
+ *   notes verbatim, and the committed findings' titles. The research conversation — 50+ messages
+ *   by then — is discarded: raw results are compaction stubs anyway, and a big input is what
+ *   blew the seller's 40 s bound on the single-big-completion wrap-ups.
+ * - **Commit hops (safety net, never the primary path)** — findings belong in report_finding
+ *   the moment they consolidate, during research. If a verified note was never committed, the
+ *   model can commit it here (fetch_url is offered so the citation rule stays satisfiable;
+ *   search_web is answered off — verification, not discovery). Natural termination: an answer
+ *   without tool calls IS the final answer, so nothing-to-commit degenerates to a single hop.
+ * - **Forced final hop** — if the hop limit is spent committing, one tool-less hop closes the
+ *   narrative.
+ *
+ * Every hop is a metered LLM call, deliberately allowed past the spend cap; the overshoot is
+ * bounded by MAX_WRAPUP_HOPS.
  */
 async function wrapUp(
   deps: AgentDeps,
-  messages: ChatMessage[],
-  paidResults: PaidResultRef[],
-  reason: "spend-cap" | "max-hops",
+  acc: RunAccumulators,
+  reason: "spend-cap" | "deadline",
 ): Promise<{ digest: DigestResult; stoppedAt: StopReason }> {
-  for (const r of paidResults) {
-    r.message.content = COMPACTED_RESULT;
+  const notes =
+    acc.notes.length > 0
+      ? acc.notes.map((n) => `- ${n.claim}${n.source_url ? ` (${n.source_url})` : ""}`).join("\n")
+      : "(none)";
+  const committed = acc.findings.length > 0 ? acc.findings.map((f) => `- ${f.title}`).join("\n") : "(none)";
+  const menu: AgentTool[] = deps.findingTool
+    ? [noteFindingsTool, FETCH_URL_TOOL, deps.findingTool]
+    : ([noteFindingsTool, FETCH_URL_TOOL] as AgentTool[]);
+  const messages: ChatMessage[] = [
+    { role: "system", content: deps.systemPrompt },
+    {
+      role: "user",
+      content:
+        `The research phase is over (${reason}). Your research notes and the findings already ` +
+        "committed are below. If a note describes a verified finding that was never committed, " +
+        "commit it now with report_finding — one call per finding; you may verify a note's url " +
+        "with fetch_url (search_web is not available anymore; do not re-research). " +
+        'Then answer with the final JSON: {"narrative": "..."} — the narrative only, from your notes.\n\n' +
+        `Research notes:\n${notes}\n\nAlready committed findings (do not re-report):\n${committed}`,
+    },
+  ];
+  for (let hop = 1; hop <= MAX_WRAPUP_HOPS; hop++) {
+    let msg: AssistantMsg;
+    try {
+      msg = await deps.chat(messages, menu);
+    } catch (err) {
+      return wrapUpFloor(err);
+    }
+    messages.push(msg);
+    const calls = msg.tool_calls ?? [];
+    if (calls.length === 0) {
+      // natural termination: the model's answer without tool calls IS the final answer
+      return finalAnswer(msg.content, reason);
+    }
+    for (const tc of calls) {
+      const free = freeToolResult(tc, deps, acc);
+      let content: string;
+      if (free !== null) {
+        content = free;
+      } else if (tc.function.name === "fetch_url") {
+        // verification stays possible after research — the citation rule survives the wrap-up
+        content = await deps.execPaid(tc);
+      } else {
+        content = JSON.stringify({ status: "off", hint: "research is over — verification only, no new searches" });
+      }
+      messages.push({ role: "tool", tool_call_id: tc.id, content });
+    }
   }
   messages.push({
     role: "user",
-    content: `Research budget exhausted (${reason}). Answer NOW with the JSON object — the narrative only; your findings are already reported (report_finding). Use your noted findings (note_findings); drop anything unverified.`,
+    content:
+      "Answer NOW with the JSON object — the narrative only; your findings are already reported (report_finding).",
   });
+  let msg: AssistantMsg;
   try {
-    const msg = await deps.chat(messages, undefined);
-    return { digest: parseFinal(msg.content), stoppedAt: reason };
+    msg = await deps.chat(messages, undefined);
   } catch (err) {
-    if (String((err as Error).message).includes("40 s bound")) {
-      return { digest: WRAP_UP_TIMEOUT_FLOOR, stoppedAt: "wrap-up-timeout" };
-    }
-    if (err instanceof SyntaxError) {
-      // A paid-for wrap-up that answers in prose must not crash the run — floor it like a
-      // wrap-up timeout: notes kept, nothing further charged.
-      return { digest: unparseableFloor(err), stoppedAt: "unparseable-answer" };
-    }
-    // Any other wrap-up failure (e.g. the seller's upstream 5xx, "Could not reach Mistral") also
-    // settles nothing and must not crash the run: the notes are the valuable part of a
-    // budget-exhausted run, so floor it the same way.
-    return { digest: wrapUpFailedFloor(err), stoppedAt: "wrap-up-failed" };
+    return wrapUpFloor(err);
   }
+  return finalAnswer(msg.content, reason);
 }
 
 /** Floor for a wrap-up that still hits the twin's 40 s bound twice (nothing charged): keep the
@@ -253,11 +376,13 @@ function wrapUpFailedFloor(err: unknown): DigestResult {
 }
 
 export async function runAgent(deps: AgentDeps): Promise<RunResult> {
-  const maxHops = MAX_HOPS;
-  // The finding tool rides every menu the notepad rides — including the free menu offered
-  // once the paid budget is cut (a finding reported late is still worth keeping).
+  const clock = deps.clock ?? Date.now;
+  const startedAt = clock();
+  // Two guards bound the research phase: the spend cap (deps.spendCapped, read before every
+  // paid call) and the wall-clock deadline (RESEARCH_DEADLINE_MS) — it also catches free-tool
+  // loops money would never stop. Both end in the wrap-up phase, never a crash.
+  const deadlineHit = () => clock() - startedAt >= RESEARCH_DEADLINE_MS;
   const toolsAll = deps.findingTool ? [...TOOLS_ALL, deps.findingTool] : TOOLS_ALL;
-  const toolsNotesOnly = deps.findingTool ? [...TOOLS_NOTES_ONLY, deps.findingTool] : TOOLS_NOTES_ONLY;
   const messages: ChatMessage[] = [
     { role: "system", content: deps.systemPrompt },
     {
@@ -265,26 +390,44 @@ export async function runAgent(deps: AgentDeps): Promise<RunResult> {
       content: `Produce the digest for the last ${deps.windowDays ?? WINDOW_DAYS} days ending ${deps.today}. Use search_web and fetch_url for the research.`,
     },
   ];
-  const notes: NoteFinding[] = [];
-  const findings: DigestFinding[] = []; // report_finding commits, in report order
+  const acc: RunAccumulators = {
+    notes: [],
+    findings: [], // report_finding commits, in report order
+  };
   const paidResults: PaidResultRef[] = []; // compaction targets
-  let toolCallsUsed = 0;
+  let step = 0;
 
-  for (let hop = 1; hop <= maxHops; hop++) {
-    // Compaction: raw paid results survive one full hop, then drop (website/utils/toolLoop.ts).
+  // The loop runs until the model answers, the spend cap is hit or the deadline passes —
+  // the deadline is the hard bound, so no hop counter is needed.
+  while (true) {
+    step++;
+    // Compaction: raw paid results survive one full step, then drop (website/utils/toolLoop.ts).
     for (const r of paidResults) {
-      if (hop - r.hop >= 2) {
+      if (step - r.step >= 2) {
         r.message.content = COMPACTED_RESULT;
       }
     }
     if (deps.spendCapped()) {
-      const w = await wrapUp(deps, messages, paidResults, "spend-cap");
-      return { digest: w.digest, findings, status: "incomplete", stoppedAt: w.stoppedAt, notes };
+      const w = await wrapUp(deps, acc, "spend-cap");
+      return {
+        digest: w.digest,
+        findings: acc.findings,
+        status: "incomplete",
+        stoppedAt: w.stoppedAt,
+        notes: acc.notes,
+      };
     }
-    // The paid tools come off the menu once their budget is cut; the notepad and the finding
-    // tool stay.
-    const cutOff = toolCallsUsed >= MAX_TOOL_CALLS;
-    const msg = await deps.chat(messages, cutOff ? toolsNotesOnly : toolsAll);
+    if (deadlineHit()) {
+      const w = await wrapUp(deps, acc, "deadline");
+      return {
+        digest: w.digest,
+        findings: acc.findings,
+        status: "incomplete",
+        stoppedAt: w.stoppedAt,
+        notes: acc.notes,
+      };
+    }
+    const msg = await deps.chat(messages, toolsAll);
     messages.push(msg);
     const toolCalls = msg.tool_calls ?? [];
     if (toolCalls.length === 0) {
@@ -298,68 +441,34 @@ export async function runAgent(deps: AgentDeps): Promise<RunResult> {
         }
         return {
           digest: unparseableFloor(err),
-          findings,
+          findings: acc.findings,
           status: "incomplete",
           stoppedAt: "unparseable-answer",
-          notes,
+          notes: acc.notes,
         };
       }
       return {
         digest,
-        findings,
-        status: cutOff ? "incomplete" : "complete",
-        stoppedAt: cutOff ? "tool-cap" : "done",
-        notes,
+        findings: acc.findings,
+        status: "complete",
+        stoppedAt: "done",
+        notes: acc.notes,
       };
     }
     for (const tc of toolCalls) {
-      if (tc.function.name === "note_findings") {
-        // free and local — the findings live in the conversation as this call's own arguments
-        const args = JSON.parse(tc.function.arguments) as Record<string, unknown>;
-        const result = validateFindings(args);
-        if (result.status === "ok") {
-          notes.push(...readFindings(args));
-        }
-        messages.push({ role: "tool", tool_call_id: tc.id, content: JSON.stringify(result) });
+      const free = freeToolResult(tc, deps, acc);
+      if (free !== null) {
+        messages.push({ role: "tool", tool_call_id: tc.id, content: free });
         continue;
       }
-      if (deps.findingTool && tc.function.name === deps.findingTool.function.name) {
-        if (!deps.validateFindingCall) {
-          messages.push({
-            role: "tool",
-            tool_call_id: tc.id,
-            content: JSON.stringify({ status: "invalid", reason: "finding validation is not wired" }),
-          });
-          continue;
-        }
-        // Free and local — one finding per call, strictly validated; an invalid call is fed
-        // back with its reason so the model can correct it in the next hop. The accepted
-        // finding lives in this run's accumulation (and in the conversation's call args).
-        let result: string;
-        try {
-          const finding = deps.validateFindingCall(JSON.parse(tc.function.arguments));
-          findings.push(finding);
-          result = JSON.stringify({ status: "ok", recorded: findings.length });
-        } catch (err) {
-          result = JSON.stringify({ status: "invalid", reason: String((err as Error).message).slice(0, 300) });
-        }
-        messages.push({ role: "tool", tool_call_id: tc.id, content: result });
-        continue;
-      }
-      // Over budget: answered, not an error (assistant pattern — a call the model makes anyway is
-      // not run, and not paid).
-      let content: string;
-      if (toolCallsUsed >= MAX_TOOL_CALLS || deps.spendCapped()) {
-        content = JSON.stringify({ status: "off", hint: "paid-tool budget exhausted" });
-      } else {
-        toolCallsUsed++;
-        content = await deps.execPaid(tc);
-      }
+      // Cap check per paid call, not per step: a step can carry many searches, and the
+      // ledger updates with every settlement — the cap binds as soon as it is reached.
+      const content = deps.spendCapped()
+        ? JSON.stringify({ status: "off", hint: "spend cap reached" })
+        : await deps.execPaid(tc);
       const message: ChatMessage = { role: "tool", tool_call_id: tc.id, content };
       messages.push(message);
-      paidResults.push({ message, hop });
+      paidResults.push({ message, step });
     }
   }
-  const w = await wrapUp(deps, messages, paidResults, "max-hops");
-  return { digest: w.digest, findings, status: "incomplete", stoppedAt: w.stoppedAt, notes };
 }

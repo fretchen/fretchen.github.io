@@ -69,8 +69,9 @@ const otFindingTool: AgentTool = {
   function: {
     name: "report_finding",
     description:
-      "Commit ONE verified finding for the digest. Call as soon as the finding is confirmed " +
-      "with fetch_url — findings ride this tool, never the final answer.",
+      "Commit ONE verified finding for the digest — in the same message as the results that " +
+      "confirmed it, never deferred: there is no write-up phase. Findings ride this tool, " +
+      "never the final answer.",
     parameters: {
       type: "object",
       properties: {
@@ -218,8 +219,9 @@ const fiFindingTool: AgentTool = {
   function: {
     name: "report_finding",
     description:
-      "Commit ONE verified finding for the digest. Call as soon as the finding is confirmed " +
-      "with fetch_url — findings ride this tool, never the final answer.",
+      "Commit ONE verified finding for the digest — in the same message as the results that " +
+      "confirmed it, never deferred: there is no write-up phase. Findings ride this tool, " +
+      "never the final answer.",
     parameters: {
       type: "object",
       properties: {

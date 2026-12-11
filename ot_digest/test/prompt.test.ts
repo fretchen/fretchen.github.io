@@ -93,6 +93,15 @@ describe("fillPrompt", () => {
     expect(filled).toContain("Finding fields (report_finding)");
     expect(filled).toContain('"narrative"');
     expect(filled).not.toContain("At most");
+    // the anti-deferral levers: same-message rule, no write-up phase, early re-report
+    expect(filled).toContain("SAME assistant message");
+    expect(filled).toContain("no write-up phase");
+    expect(filled).toContain("newest facts win");
+    // the research rhythm: candidate-driven, small note batches, no end verification phase
+    expect(filled).toContain("candidate-driven");
+    expect(filled).toContain("search narrowly");
+    expect(filled).toContain("Do not plan a verification phase at the end");
+    expect(filled).toContain("1-3 claims per note_findings call");
   });
 });
 

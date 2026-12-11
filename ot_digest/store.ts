@@ -72,8 +72,18 @@ export interface OtLatest {
 }
 
 export type RunStatus = "complete" | "incomplete";
+/** Why a run ended. "deadline" is the wall-clock research bound (agent.ts); "tool-cap" and
+ *  "max-hops" are legacy values from runs made before the hop budgets were removed — the old
+ *  artifacts in the bucket still carry them. */
 export type StopReason =
-  "done" | "spend-cap" | "tool-cap" | "max-hops" | "wrap-up-timeout" | "wrap-up-failed" | "unparseable-answer";
+  | "done"
+  | "spend-cap"
+  | "deadline"
+  | "tool-cap"
+  | "max-hops"
+  | "wrap-up-timeout"
+  | "wrap-up-failed"
+  | "unparseable-answer";
 
 /** The per-run artifact written to ot/digests/<runAt>.json. */
 export interface DigestArtifact {

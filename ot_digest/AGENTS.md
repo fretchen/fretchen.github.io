@@ -25,6 +25,16 @@ for the data layout, schedule, commands and deployment.
   `report_finding` tool during research (one call per finding, no cap); the final answer is
   narrative-only — never reintroduce a findings array in the final answer or a `maxFindings`
   cap; that single-shot contract was why large windows hit the seller's 40 s completion bound.
+- Two guards bound a run: the spend cap (0.25, checked before EVERY paid call) and the
+  wall-clock research deadline (`RESEARCH_DEADLINE_MS`, 8 min — must fit the `timeout: 900s`
+  in serverless.yml with the wrap-up tail). No hop/tool counters in research — they were
+  derived complexity: money bounds paid runaways, the clock bounds free ones. Both guards end
+  in the wrap-up phase, never a crash: a FRESH conversation from the run's data (notes +
+  committed finding titles — the research transcript is discarded, that transcript is what
+  blew the seller's 40 s bound on the old wrap-ups), up to MAX_WRAPUP_HOPS (3) commit hops
+  (fetch_url allowed for verification, search_web answered off), then a forced tool-less
+  narrative hop. The wrap-up is a safety net — findings belong in report_finding during
+  research, the moment they consolidate.
 - `shared/notes` and `shared/s3-utils` are `file:` dependencies: run `npm run build` there
   before `npm ci`/build here (CI does this in `test-ot-digest.yml`).
 - `dev.ts` and `scripts/*.mts` are local-run helpers, not tsdown entries — keep them out of

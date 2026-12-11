@@ -345,6 +345,26 @@ describe("runDigest (fake buyer)", () => {
     expect(store.objects.has(STORE_KEY)).toBe(true); // the run ended in an artifact, not a crash
   });
 
+  it("the flush commits findings the model deferred during research", async () => {
+    const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
+    // the observed failure case: the model researched, never called report_finding, and the
+    // budget ended — the flush hop is where the deferred findings get committed
+    const searchMsg = {
+      role: "assistant" as const,
+      content: null,
+      tool_calls: [{ id: "s1", function: { name: "search_web", arguments: JSON.stringify({ q: "bank fraud" }) } }],
+    };
+    const buyer = makeBuyer(store, [searchMsg, reportCall(), finalMsg], () => {
+      void buyer.storage.set(CHANNEL_ID, { chargedCumulativeAmount: "260000" } as never);
+    });
+    const { artifact, added } = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now }, otConfig);
+    expect(artifact.status).toBe("incomplete");
+    expect(artifact.stoppedAt).toBe("spend-cap");
+    expect(artifact.findings).toHaveLength(1); // committed in the flush, written to the store
+    expect(added).toBe(1);
+    expect((await loadStore(store)).findings).toHaveLength(1);
+  });
+
   it("throws on a wrongly-shaped final answer without writing artifacts", async () => {
     const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
     const wrongShape = { role: "assistant" as const, content: JSON.stringify({ prose: "not the contract" }) };

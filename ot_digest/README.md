@@ -53,9 +53,17 @@ Every run ends in an artifact. Findings are committed step-by-step during resear
 free `report_finding` tool (one call per finding, validated at call time with the reason fed
 back on rejection; no cap on how many) — the final answer is the narrative only, so the
 completion's size is decoupled from the finding count and a large window can no longer blow
-the LLM seller's completion bound. A run stopped by the spend cap or the hop budget is
-`status: "incomplete"` with the stop reason (`spend-cap`, `tool-cap`, `max-hops`,
-`wrap-up-timeout`, `wrap-up-failed`, `unparseable-answer`) recorded — reported findings and
+the LLM seller's completion bound. A run stopped by one of the two guards — the spend cap
+(0.25 per run) or the wall-clock research deadline (8 min, `RESEARCH_DEADLINE_MS`; the
+functions run with `timeout: 900s` so the wrap-up phase and the S3 writes always fit) — is
+`status: "incomplete"` with the stop reason (`spend-cap`, `deadline`,
+`wrap-up-timeout`, `wrap-up-failed`, `unparseable-answer`) recorded. The cap is checked
+before every paid call, so the overshoot is bounded by the wrap-up hops. When a guard fires,
+the wrap-up phase runs — a FRESH conversation built from the run's data (the system prompt,
+the notes verbatim, the committed findings' titles; the research transcript is discarded): up
+to `MAX_WRAPUP_HOPS` (3) commit hops as a safety net for findings the model verified but never
+committed (fetch_url stays available for verification; search_web is answered off —
+verification, not discovery), then a forced tool-less narrative hop. Reported findings and
 notes survive every stop; only hard failures (no buyer key, a mid-loop seller outage, a final
 answer that is valid JSON but the wrong shape) exit 500. LLM-seller 5xx responses settle
 nothing (settlement happens only after a completed answer), so each hop retries any 5xx once
@@ -127,7 +135,8 @@ fund the wallet, don't touch the code.
 
 ## Known limitations
 
-- The digest covers what the model finds within 12 hops / 24 tool calls — a research digest,
+- The digest covers what the model finds within the spend cap and the 8-minute research
+  deadline — a research digest,
   not an exhaustive CVE ingest. If CVE coverage proves too shallow, the documented fallback
   is a hybrid with a deterministic NVD/KEV fetcher.
 - `findings.json` has no website reader yet — the page, assistant tool and llms.txt entry are

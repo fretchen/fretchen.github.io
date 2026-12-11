@@ -34,6 +34,9 @@ functions:
   # ot/digests/<runAt>.{json,md} as public-read objects.
   otdigest:
     handler: dist/digest.handle
+    # The research deadline is 8 min (agent.ts); the tail (flush + narrative wrap-up, S3
+    # writes) needs the rest. Scaleway's default (300s) would kill a normal run.
+    timeout: 900s
     description: "Bi-weekly agentic OT security digest: x402 buyer (llm + web sellers) -> S3 (ot/findings.json + ot/digests/)"
     events:
       - schedule:
@@ -53,6 +56,8 @@ functions:
   # different function; the two buyers share one channel, runs are sequential minutes.
   fidigest:
     handler: dist/fi.handle
+    # Same wall-clock contract as otdigest: 8 min research deadline + wrap-up tail.
+    timeout: 900s
     description: "Monthly agentic KfW client FI security digest: x402 buyer (llm + web sellers) -> S3 (fi/findings.json + fi/digests/)"
     events:
       - schedule:

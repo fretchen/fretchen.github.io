@@ -7,6 +7,7 @@ on:
   pull_request:
     paths:
       - "ot_digest/**"
+      - "shared/agent-kit/**"
       - "shared/chain-utils/**"
       - "shared/notes/**"
       - "shared/s3-utils/**"
@@ -16,6 +17,7 @@ on:
       - main
     paths:
       - "ot_digest/**"
+      - "shared/agent-kit/**"
       - "shared/chain-utils/**"
       - "shared/notes/**"
       - "shared/s3-utils/**"
@@ -36,6 +38,7 @@ jobs:
           cache: "npm"
           cache-dependency-path: |
             ot_digest/package-lock.json
+            shared/agent-kit/package-lock.json
             shared/chain-utils/package-lock.json
             shared/notes/package-lock.json
             shared/s3-utils/package-lock.json
@@ -49,6 +52,7 @@ jobs:
           (cd chain-utils && npm ci && npm run build)
           (cd notes && npm ci && npm run build)
           (cd s3-utils && npm ci && npm run build)
+          (cd agent-kit && npm ci && npm run build)
 
       - name: Install dependencies
         working-directory: ./ot_digest

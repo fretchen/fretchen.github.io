@@ -1,16 +1,11 @@
 import { describe, it, expect } from "vitest";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import {
-  channelKey,
   dedupeCatalog,
   digestJsonKey,
   digestMdKey,
   extractCveIds,
   loadStore,
   mergeFindings,
-  FileStore,
   STORE_KEY,
   type DigestFinding,
   type OtStore,
@@ -33,10 +28,6 @@ describe("key helpers", () => {
     const runAt = "2026-11-28T13:45:15.628Z";
     expect(digestJsonKey(runAt)).toBe("ot/digests/2026-11-28T13-45-15.628Z.json");
     expect(digestMdKey(runAt)).toBe("ot/digests/2026-11-28T13-45-15.628Z.md");
-  });
-
-  it("lowercases channel ids into the private prefix", () => {
-    expect(channelKey("0xTokenC0de", "0xABCdef")).toBe("ot-internal/channels/0xtokenc0de/0xabcdef.json");
   });
 });
 
@@ -220,24 +211,5 @@ describe("loadStore", () => {
     const loaded = await loadStore(store);
     expect(loaded.updatedAt).toBe("2026-11-01T08:00:00Z");
     expect(loaded.findings).toHaveLength(1);
-  });
-});
-
-describe("FileStore (local state/)", () => {
-  it("lists the entries inside a trailing-slash prefix — the channel hydrate must never read a directory", async () => {
-    const root = await mkdtemp(path.join(tmpdir(), "ot-filestore-"));
-    try {
-      const store = new FileStore(root);
-      await store.put("ot-internal/channels/0xtoken/0xchannel.json", "{}");
-      // the exact listing the buyer's hydrate makes against an EXISTING token dir — this
-      // returned the directory itself and made get() EISDIR on the first fi dev run
-      const keys = await store.list("ot-internal/channels/0xtoken/");
-      expect(keys).toEqual(["ot-internal/channels/0xtoken/0xchannel.json"]);
-      expect(await store.get(keys[0])).toBe("{}");
-      // unknown token: empty list, no throw
-      expect(await store.list("ot-internal/channels/0xunknown/")).toEqual([]);
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
   });
 });

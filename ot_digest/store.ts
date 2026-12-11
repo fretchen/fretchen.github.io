@@ -1,23 +1,36 @@
 /**
- * Data model + storage for the OT digest.
+ * Data model + storage for the digests.
  *
- * Three layers in the shared bucket (see @fretchen/s3-utils):
+ * Three layers in the shared bucket (the KeyValueStore itself comes from
+ * @fretchen/agent-kit — S3 in production, a local state/ dir when OT_STORAGE=file):
  *
- * - `ot/findings.json` — the full cumulative store, overwritten every run. This is the object
- *   the website (and later llms.txt / an assistant tool) reads. Public-read by design.
- * - `ot/digests/<runAt>.json` and `.md` — append-only, one object per run: the rendered digest
- *   and the machine-readable run artifact (status, stop reason, spend, narrative, findings,
- *   research notes). The audit trail of what each run did, and a readable digest link.
+ * - `ot/findings.json` (per digest prefix: `<id>/findings.json`) — the full cumulative
+ *   store, overwritten every run. This is the object the website (and later llms.txt /
+ *   an assistant tool) reads. Public-read by design.
+ * - `<id>/digests/<runAt>.json` and `.md` — append-only, one object per run: the rendered
+ *   digest and the machine-readable run artifact (status, stop reason, spend, narrative,
+ *   findings, research notes). The audit trail of what each run did, and a readable digest
+ *   link.
  * - `ot-internal/channels/` — the buyer's x402 channel context. Private by the ACL policy
  *   (no `acl` header, bucket default): it is client state, not a digest artifact.
  *
  * The store grows unboundedly by design — it is a catalog, nothing is deleted.
  */
-import type { Dirent } from "node:fs";
-import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
-import path from "node:path";
-import { deleteS3Object, getS3Object, listObjects, putS3Object } from "@fretchen/s3-utils";
+import {
+  channelKey as agentChannelKey,
+  createStore,
+  PRIVATE_PUT_OPTS,
+  type KeyValueStore,
+  type PutOpts,
+  type RunStatus,
+  type StopReason,
+} from "@fretchen/agent-kit";
 import type { Finding as NoteFinding } from "@fretchen/notes";
+
+// Re-exported so the engine's call sites (digest.ts, dev.ts, scripts, tests) keep their
+// imports: the storage primitives live in the agent kit now.
+export { createStore, PRIVATE_PUT_OPTS };
+export type { KeyValueStore, PutOpts, RunStatus, StopReason };
 
 /** One finding as the digest agent reports it (strict-JSON final answer shape). */
 export interface DigestFinding {
@@ -60,7 +73,7 @@ export interface OtStore {
   findings: DigestFinding[];
 }
 
-/** The ot/latest.json pointer: the newest run's summary plus the keys of its full artifacts. */
+/** The <id>/latest.json pointer: the newest run's summary plus the keys of its full artifacts. */
 export interface OtLatest {
   runAt: string;
   status: RunStatus;
@@ -71,21 +84,7 @@ export interface OtLatest {
   digestMd: string;
 }
 
-export type RunStatus = "complete" | "incomplete";
-/** Why a run ended. "deadline" is the wall-clock research bound (agent.ts); "tool-cap" and
- *  "max-hops" are legacy values from runs made before the hop budgets were removed — the old
- *  artifacts in the bucket still carry them. */
-export type StopReason =
-  | "done"
-  | "spend-cap"
-  | "deadline"
-  | "tool-cap"
-  | "max-hops"
-  | "wrap-up-timeout"
-  | "wrap-up-failed"
-  | "unparseable-answer";
-
-/** The per-run artifact written to ot/digests/<runAt>.json. */
+/** The per-run artifact written to <id>/digests/<runAt>.json. */
 export interface DigestArtifact {
   runAt: string;
   /** The reporting window's end (YYYY-MM-DD) — `runAt` is when the run physically executed,
@@ -102,21 +101,6 @@ export interface DigestArtifact {
   narrative: string;
   findings: DigestFinding[];
   notes: NoteFinding[];
-}
-
-export interface PutOpts {
-  contentType: string;
-  /** Same policy as @fretchen/s3-utils: omit `acl` and the object stays private (bucket
-   *  default). `public-read` is the only explicit value — a visible opt-in. */
-  acl?: "public-read";
-  cacheControl?: string;
-}
-
-export interface KeyValueStore {
-  get(key: string): Promise<string | null>;
-  put(key: string, body: string, opts: PutOpts): Promise<void>;
-  delete(key: string): Promise<void>;
-  list(prefix: string): Promise<string[]>;
 }
 
 export const STORE_KEY = "ot/findings.json";
@@ -153,8 +137,9 @@ const OT_KEYS = storeKeys("ot");
 export const runStamp = (runAt: string): string => runAt.replaceAll(":", "-");
 export const digestJsonKey = OT_KEYS.digestJsonKey;
 export const digestMdKey = OT_KEYS.digestMdKey;
+/** The channel context's key under the digests' private prefix (the kit's channelKey, bound). */
 export const channelKey = (tokenAddress: string, channelId: string): string =>
-  `${CHANNEL_PREFIX}${tokenAddress.toLowerCase()}/${channelId.toLowerCase()}.json`;
+  agentChannelKey(CHANNEL_PREFIX, tokenAddress, channelId);
 
 /** Changes bi-weekly: short browser/edge cache is enough. */
 export const STORE_PUT_OPTS: PutOpts = {
@@ -176,91 +161,16 @@ export const DIGEST_MD_PUT_OPTS: PutOpts = {
   cacheControl: "public, max-age=31536000, immutable",
 };
 
-/** Private by omission: no `acl` header, the bucket default applies. */
-export const PRIVATE_PUT_OPTS: PutOpts = {
-  contentType: "application/json",
-};
-
-class S3Store implements KeyValueStore {
-  async get(key: string): Promise<string | null> {
-    return getS3Object(key);
-  }
-
-  async put(key: string, body: string, opts: PutOpts): Promise<void> {
-    await putS3Object(key, body, opts);
-  }
-
-  async delete(key: string): Promise<void> {
-    await deleteS3Object(key);
-  }
-
-  async list(prefix: string): Promise<string[]> {
-    return listObjects(prefix);
-  }
-}
-
-/** Local stand-in for dev runs (`OT_STORAGE=file`): same keys under state/. Exported for
- * tests — the S3 prefix semantics must hold locally too. */
-export class FileStore implements KeyValueStore {
-  constructor(private readonly root: string) {}
-
-  private file(key: string): string {
-    return path.join(this.root, key);
-  }
-
-  async get(key: string): Promise<string | null> {
-    try {
-      return await readFile(this.file(key), "utf-8");
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === "ENOENT") {
-        return null;
-      }
-      throw err;
-    }
-  }
-
-  async put(key: string, body: string): Promise<void> {
-    const file = this.file(key);
-    await mkdir(path.dirname(file), { recursive: true });
-    await writeFile(file, body);
-  }
-
-  async delete(key: string): Promise<void> {
-    await rm(this.file(key), { force: true });
-  }
-
-  async list(prefix: string): Promise<string[]> {
-    // A trailing slash is S3 semantics: the entries INSIDE that directory, keyed by the full
-    // prefix. Without one, the last component is a basename filter within the parent — which
-    // for a trailing-slash prefix returned the directory itself and made the channel hydrate
-    // readFile() a directory (EISDIR, hit by the first fi run against an existing channel dir).
-    let dir: string;
-    let base: string;
-    let keyPrefix: string;
-    if (prefix.endsWith("/")) {
-      dir = path.join(this.root, prefix);
-      base = "";
-      keyPrefix = prefix;
-    } else {
-      dir = path.join(this.root, path.dirname(prefix));
-      base = path.basename(prefix);
-      keyPrefix = path.dirname(prefix) + "/";
-    }
-    let entries: Dirent[];
-    try {
-      entries = await readdir(dir, { withFileTypes: true });
-    } catch {
-      return [];
-    }
-    return entries.filter((e) => e.isFile() && e.name.startsWith(base)).map((e) => keyPrefix + e.name);
-  }
-}
-
 /**
- * The one store the deployed function uses. `OT_STORAGE=file` selects the
- * local variant for `npm run dev` — same switch as analytics' ANALYTICS_STORAGE.
+ * The one store the deployed functions use. `OT_STORAGE=file` selects the local variant for
+ * `npm run dev` — same switch as analytics' ANALYTICS_STORAGE. The store itself is the
+ * agent kit's createStore with full keys (the digests own their `ot/`, `fi/` and
+ * `ot-internal/` prefixes explicitly).
  */
-export const defaultStore: KeyValueStore = process.env.OT_STORAGE === "file" ? new FileStore("state") : new S3Store();
+export const defaultStore: KeyValueStore = createStore({
+  backend: process.env.OT_STORAGE === "file" ? "file" : "s3",
+  fileDir: "state",
+});
 
 /** Loads a digest's store — `storeKey` selects the digest's prefix (default: the OT catalog). */
 export async function loadStore(store: KeyValueStore, storeKey: string = STORE_KEY): Promise<OtStore> {

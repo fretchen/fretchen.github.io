@@ -13,16 +13,17 @@
  * which the handler turns into a 500 with the error logged.
  */
 import type { AgentTool } from "@fretchen/notes";
+import { makeWebExec } from "@fretchen/agent-kit";
 import {
-  TOOL_RESULT_CHARS,
   markListingUrls,
+  onWrapUpFailure,
   runAgent,
+  unparseableFloor,
   type AssistantMsg,
   type ChatMessage,
-  type ToolCall,
 } from "./agent.js";
 import { otConfig, type DigestConfig } from "./digest-config.js";
-import { createBuyer, SpendLedger, type Buyer, type PaidFetch } from "./buyer.js";
+import { createBuyer, SpendLedger, SPEND_CAP, type Buyer, type PaidFetch } from "./buyer.js";
 import {
   defaultStore,
   DIGEST_MD_PUT_OPTS,
@@ -169,7 +170,7 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts, config: Dige
     throw new Error("runDigest needs a privateKey or an injected buyer");
   }
   const buyer = opts.buyer ?? (await createBuyer({ privateKey: opts.privateKey!, store }));
-  const ledger = new SpendLedger(buyer.storage, buyer.token);
+  const ledger = new SpendLedger(buyer.storage, buyer.token, SPEND_CAP);
 
   // Self-healing channel recovery. A 402 cumulative_exceeds_balance means the persisted
   // channel record over-claims escrow: seller-side sweeps claim vouchers and refund the
@@ -256,35 +257,11 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts, config: Dige
     }
   };
 
-  // Executes one paid search/fetch call against the web seller and truncates before replaying:
-  // tool results are input tokens on every later hop, and the seller caps the messages array
-  // (MAX_MESSAGES_BYTES) and the tools array (MAX_TOOLS_BYTES).
-  const execPaid = async (tc: ToolCall): Promise<string> => {
-    // A malformed call must answer as a tool result, never crash the run with no artifact.
-    let args: { q?: string; url?: string };
-    try {
-      args = JSON.parse(tc.function.arguments) as { q?: string; url?: string };
-    } catch (err) {
-      return JSON.stringify({ error: `malformed arguments: ${String((err as Error).message).slice(0, 120)}` });
-    }
-    let res: Response;
-    let kind: string;
-    if (tc.function.name === "search_web") {
-      kind = `search_web "${(args.q ?? "").slice(0, 60)}"`;
-      res = await fetchWithPayment(`${WEB_SELLER}/search?q=${encodeURIComponent(args.q ?? "")}`);
-    } else if (tc.function.name === "fetch_url") {
-      kind = `fetch_url ${(args.url ?? "").slice(0, 80)}`;
-      res = await fetchWithPayment(`${WEB_SELLER}/fetch?url=${encodeURIComponent(args.url ?? "")}`);
-    } else {
-      return JSON.stringify({ error: `unknown tool ${tc.function.name}` });
-    }
-    ledger.record(kind, res);
-    if (!res.ok) {
-      return JSON.stringify({ error: `HTTP ${res.status}: ${(await res.text()).slice(0, 300)}` });
-    }
-    const body: unknown = await res.json();
-    return (JSON.stringify(body) ?? "").slice(0, TOOL_RESULT_CHARS);
-  };
+  // Executes one paid search/fetch call against the web seller (the kit's web tools —
+  // truncated before replaying: tool results are input tokens on every later hop, and the
+  // seller caps the messages array (MAX_MESSAGES_BYTES) and the tools array (MAX_TOOLS_BYTES)),
+  // recording the charge in the ledger.
+  const execTool = makeWebExec({ fetchWithPayment, sellerUrl: WEB_SELLER, ledger });
 
   console.log(
     `${config.id}-digest run ${runAt} | window ending ${asOf} | buyer ${buyer.address} | ${buyer.token.symbol}`,
@@ -313,19 +290,21 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts, config: Dige
   };
   const run = await runAgent({
     chat,
-    execPaid,
+    execTool,
     spendCapped: () => ledger.spendCapped(),
-    today: asOf,
+    taskMessage: `Produce the digest for the last ${config.windowDays} days ending ${asOf}. Use search_web and fetch_url for the research.`,
     systemPrompt: config.fillPrompt(asOf, knownCatalog(prev, asOf)),
-    windowDays: config.windowDays,
     findingTool: config.findingTool,
     validateFindingCall,
     onFinding,
+    // the digest's own wrap-up floor narratives (the kit's defaults are generic)
+    onWrapUpFailure,
+    unparseableFloor,
   });
 
-  const digest = run.digest;
-  if (typeof digest.narrative !== "string") {
-    throw new Error("final JSON has wrong shape: " + JSON.stringify(digest).slice(0, 300));
+  const answer = run.answer;
+  if (typeof answer.narrative !== "string") {
+    throw new Error("final JSON has wrong shape: " + JSON.stringify(answer).slice(0, 300));
   }
   // Every committed finding was validated and entity-stamped at commit time (the WAL persists
   // exactly that), so the run-end pass is a plain artifact build — no second validation round.
@@ -346,7 +325,7 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts, config: Dige
     spend: ledger.runSpend(),
     token: buyer.token.symbol,
     paidCalls: ledger.paidCalls,
-    narrative: digest.narrative,
+    narrative: answer.narrative,
     findings,
     notes: run.notes,
   };

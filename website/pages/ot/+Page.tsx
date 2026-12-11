@@ -1,10 +1,19 @@
-import React from "react";
+import React, { useState } from "react";
 import { css } from "../../styled-system/css";
 import { titleBar } from "../../layouts/shared";
 import { Link } from "../../components/Link";
 import { useIsMounted } from "../../hooks/useIsMounted";
-import { useOtFindings, useOtLatest } from "../../hooks/useOtFindings";
-import { OT_BASE_URL, type OtFinding } from "../../utils/otApi";
+import { useFiFindings, useFiLatest, useOtFindings, useOtLatest } from "../../hooks/useOtFindings";
+import {
+  OT_BASE_URL,
+  type FiFinding,
+  type FiEvidenceQuality,
+  type FiInstitutionType,
+  type FiLayer,
+  type FiRegion,
+  type FiSystemicScenario,
+  type OtFinding,
+} from "../../utils/otApi";
 import { vendorOf, vendorStats } from "../../utils/otVendor";
 
 // ===== Styles =====
@@ -23,6 +32,8 @@ const errorBanner = css({
 });
 
 const subline = css({ fontSize: "sm", color: "textMuted", marginBottom: "lg" });
+
+const topicNav = css({ display: "flex", gap: "sm", marginBottom: "md" });
 
 const sectionTitle = css({ fontSize: "xl", fontWeight: "bold", color: "text", marginBottom: "sm" });
 
@@ -104,7 +115,46 @@ const displayTitle = (title: string): string => title.replace(/\s*\(CVSS[^)]*\)/
 /** The store contract says boolean, but early runs stored the string "true" — tolerate both. */
 const isFleetRisk = (f: OtFinding): boolean => f.fleetScenario === true || (f.fleetScenario as unknown) === "true";
 
-function Finding({ finding }: { finding: OtFinding }) {
+// FI label maps — the raw enums are jargon for the audience; the readable values mirror
+// ot_digest's digest-config.ts (FI_LAYER_LABELS & co.), kept in sync manually.
+const FI_LAYER_LABELS: Record<FiLayer, string> = {
+  "transfer-rail": "transfer rail",
+  "client-software": "client software stack",
+  "institution-incident": "institution incident",
+  "vendor-report": "vendor/threat-actor report",
+};
+
+const FI_REGION_LABELS: Record<FiRegion, string> = {
+  africa: "Africa",
+  "south-east-east-asia": "South/Southeast/East Asia",
+  "eastern-europe-eap": "Eastern Europe/Eastern Partnership",
+  mena: "MENA",
+  "latin-america": "Latin America",
+  global: "global",
+};
+
+const FI_INSTITUTION_LABELS: Record<FiInstitutionType, string> = {
+  "commercial-bank": "commercial bank",
+  mfi: "microfinance institution",
+  psp: "payment service provider",
+  fintech: "fintech",
+  "mobile-money": "mobile money",
+  "transfer-rail": "transfer rail",
+  multiple: "multiple institution types",
+};
+
+const FI_EVIDENCE_LABELS: Record<FiEvidenceQuality, string> = {
+  "verified-advisory": "verified advisory",
+  "press-report": "press report",
+};
+
+const FI_SCENARIO_LABELS: Partial<Record<FiSystemicScenario, string>> = {
+  "fraudulent-disbursement": "fraudulent-disbursement scenario",
+  "correlated-vendor-risk": "correlated vendor risk",
+  "portfolio-outage": "portfolio-wide outage scenario",
+};
+
+function OtFindingCard({ finding }: { finding: OtFinding }) {
   const linkable = !finding.urlIsListing && isHttpUrl(finding.url);
   // schema v2 carries the vendor; older stored findings fall back to deriving it from the title
   const vendor = vendorOf(finding);
@@ -143,28 +193,116 @@ function Finding({ finding }: { finding: OtFinding }) {
   );
 }
 
+function FiFindingCard({ finding }: { finding: FiFinding }) {
+  const linkable = !finding.urlIsListing && isHttpUrl(finding.url);
+  // The FI digest orders by layer/region — vendor is free text ("Bank of Ghana / GhIPSS
+  // and affected client banks …"), too long for a chip, so it stays out of the meta row.
+  const scenario = FI_SCENARIO_LABELS[finding.systemicScenario];
+  return (
+    <article className={item}>
+      {linkable ? (
+        <a className={itemTitle} href={finding.url}>
+          {finding.title}
+        </a>
+      ) : (
+        <>
+          <div className={itemTitle}>{finding.title}</div>
+          <div className={caveat}>
+            {finding.urlIsListing
+              ? "Citation is an index page, not the exact entry."
+              : "Citation is not a web link and is shown unlinked."}
+          </div>
+        </>
+      )}
+      <div className={meta}>
+        <span className={chip}>{FI_LAYER_LABELS[finding.layer]}</span>
+        <span className={chip}>{FI_REGION_LABELS[finding.region]}</span>
+        <span className={chip}>{FI_INSTITUTION_LABELS[finding.institutionType]}</span>
+        <span className={chip}>{finding.date}</span>
+        <span className={chip}>{finding.source}</span>
+        {finding.severity && (
+          <span className={finding.severity === "serious" ? fleetNote : chip}>{finding.severity}</span>
+        )}
+        <span className={chip}>{FI_EVIDENCE_LABELS[finding.evidenceQuality]}</span>
+        {finding.exploited === "yes" && <span className={fleetNote}>actively exploited</span>}
+        {scenario && <span className={fleetNote}>{scenario}</span>}
+      </div>
+      <p className={summary}>{finding.summary}</p>
+      {finding.impact && <p className={impact}>{finding.impact}</p>}
+      {finding.portfolioRelevance && <p className={impact}>{finding.portfolioRelevance}</p>}
+    </article>
+  );
+}
+
 /** Actively exploited first, then newest first. */
-const byRelevance = (a: OtFinding, b: OtFinding): number =>
+const byRelevance = (a: { exploited?: string; date: string }, b: { exploited?: string; date: string }): number =>
   (a.exploited === "yes" ? 0 : 1) - (b.exploited === "yes" ? 0 : 1) || b.date.localeCompare(a.date);
+
+type Topic = "ot" | "fi";
+
+const TOPICS: { id: Topic; label: string }[] = [
+  { id: "ot", label: "Solar" },
+  { id: "fi", label: "Finance" },
+];
+
+const HEADINGS: Record<Topic, { title: string; window: string; cadence: string }> = {
+  ot: {
+    title: "OT Security Digest",
+    window: "the last 14 days",
+    cadence: "runs on the 1st and 15th of each month",
+  },
+  fi: {
+    title: "DFI Client FI Security Digest",
+    window: "the last 30 days",
+    cadence: "runs monthly",
+  },
+};
 
 export default function Page() {
   // The page is prerendered statically; the store is fetched in the browser only.
   // The mounted guard keeps the prerendered HTML and the first client render
   // identical instead of flashing the fetched state (analytics-page pattern).
   const hasMounted = useIsMounted();
-  const latest = useOtLatest();
-  const { data: store, isPending, error } = useOtFindings();
+  // PoC topic toggle: plain client state, no URL — deep links and per-topic routes
+  // are the planned refinement once this proves out.
+  const [topic, setTopic] = useState<Topic>("ot");
+  const otLatest = useOtLatest();
+  const ot = useOtFindings();
+  const fiLatest = useFiLatest();
+  const fi = useFiFindings();
+
+  const isOt = topic === "ot";
+  const latest = isOt ? otLatest : fiLatest;
+  const { data: store, isPending, error } = isOt ? ot : fi;
+  const heading = HEADINGS[topic];
 
   const findings = [...(store?.findings ?? [])].sort(byRelevance);
-  const stats = vendorStats(store?.findings ?? []);
+  const stats = isOt ? vendorStats(ot.data?.findings ?? []) : [];
 
   return (
     <div className={container}>
-      <h1 className={titleBar.title}>OT Security Digest</h1>
+      <div className={topicNav}>
+        {TOPICS.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            className={topic === t.id ? vendorChip : chip}
+            onClick={() => setTopic(t.id)}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+      <h1 className={titleBar.title}>{heading.title}</h1>
       <p className={subline}>
-        Compiled by an autonomous AI agent — a snapshot of the last 14 days, not a complete picture.
-        {latest.data && <> Stand: {latest.data.runAt.slice(0, 10)}.</>} <Link href="/blog/40/">How this is made</Link>:
-        the agent pays for its own LLM and web-search calls.
+        Compiled by an autonomous AI agent — a snapshot of {heading.window}, not a complete picture.
+        {latest.data && <> Stand: {latest.data.runAt.slice(0, 10)}.</>}
+        {isOt && (
+          <>
+            {" "}
+            <Link href="/blog/40/">How this is made</Link>: the agent pays for its own LLM and web-search calls.
+          </>
+        )}
       </p>
 
       {!hasMounted ? (
@@ -189,7 +327,7 @@ export default function Page() {
             </section>
           )}
 
-          {stats.length > 0 && (
+          {isOt && stats.length > 0 && (
             <section className={latestBox}>
               <h2 className={subSectionTitle}>By vendor</h2>
               {stats.map((s) => (
@@ -221,12 +359,12 @@ export default function Page() {
               </div>
 
               {findings.length === 0 ? (
-                <p className={infoBox}>No findings yet — the digest runs on the 1st and 15th of each month.</p>
+                <p className={infoBox}>No findings yet — the digest {heading.cadence}.</p>
               ) : (
                 <div className={list}>
-                  {findings.map((finding) => (
-                    <Finding key={finding.url} finding={finding} />
-                  ))}
+                  {isOt
+                    ? (findings as OtFinding[]).map((finding) => <OtFindingCard key={finding.url} finding={finding} />)
+                    : (findings as FiFinding[]).map((finding) => <FiFindingCard key={finding.url} finding={finding} />)}
                 </div>
               )}
             </>

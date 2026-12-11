@@ -25,7 +25,8 @@
     "remove": "serverless remove",
     "dev:fi": "NODE_ENV=test OT_STORAGE=file npx tsx dev.ts fi",
     "dev:fi:live": "NODE_ENV=test npx tsx dev.ts fi",
-    "dedupe:fi": "tsx scripts/dedupe-store.mts fi"
+    "dedupe:fi": "tsx scripts/dedupe-store.mts fi",
+    "smoke": "NODE_ENV=test OT_STORAGE=file npx tsx scripts/smoke-report.mts"
   },
   "keywords": [
     "ot-security",

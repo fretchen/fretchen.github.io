@@ -124,6 +124,32 @@ export function knownCatalog(prev: OtStore, asOf: string): string {
   return lines.length > 0 ? lines.join("\n") : "nothing yet";
 }
 
+/**
+ * The report_finding gate: one call, one finding — the generic shape plus the digest's sector
+ * rules. Run at tool time (invalid calls are fed back to the model with the reason) and again
+ * over the accumulated findings at run end — belt and braces, but a finding that still fails
+ * at run end is DROPPED with a warning instead of throwing: one bad finding must not cost the
+ * run's whole research. Exported so the smoke script (scripts/smoke-report.mts) validates
+ * exactly like a real run.
+ */
+export function makeFindingValidator(config: DigestConfig): (args: unknown) => DigestFinding {
+  return (args: unknown): DigestFinding => {
+    const f = args as DigestFinding;
+    if (!f.title || !f.url || !f.date || !f.weakness || !f.summary) {
+      throw new Error("finding is missing required field(s): title, url, date, weakness, summary");
+    }
+    // The prompt contracts `true | false | "unclear"`, but models emit the strings "true"/"false"
+    // — coerce here so the artifact honors its own type (a 2026-12-03 run stored "true").
+    if (f.fleetScenario === ("true" as unknown)) {
+      f.fleetScenario = true;
+    } else if (f.fleetScenario === ("false" as unknown)) {
+      f.fleetScenario = false;
+    }
+    config.validateFinding(f);
+    return f;
+  };
+}
+
 export async function runDigest(prev: OtStore, opts: RunDigestOpts, config: DigestConfig): Promise<RunDigestResult> {
   const now = opts.now ?? new Date();
   const runAt = now.toISOString();
@@ -229,26 +255,7 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts, config: Dige
   console.log(
     `${config.id}-digest run ${runAt} | window ending ${asOf} | buyer ${buyer.address} | ${buyer.token.symbol}`,
   );
-  // The report_finding gate: one call, one finding — the generic shape plus the digest's
-  // sector rules. Run at tool time (invalid calls are fed back to the model with the reason)
-  // and again over the accumulated findings at run end — belt and braces, but a finding that
-  // still fails at run end is DROPPED with a warning instead of throwing: one bad finding
-  // must not cost the run's whole research.
-  const validateFindingCall = (args: unknown): DigestFinding => {
-    const f = args as DigestFinding;
-    if (!f.title || !f.url || !f.date || !f.weakness || !f.summary) {
-      throw new Error("finding is missing required field(s): title, url, date, weakness, summary");
-    }
-    // The prompt contracts `true | false | "unclear"`, but models emit the strings "true"/"false"
-    // — coerce here so the artifact honors its own type (a 2026-12-03 run stored "true").
-    if (f.fleetScenario === ("true" as unknown)) {
-      f.fleetScenario = true;
-    } else if (f.fleetScenario === ("false" as unknown)) {
-      f.fleetScenario = false;
-    }
-    config.validateFinding(f);
-    return f;
-  };
+  const validateFindingCall = makeFindingValidator(config);
   const run = await runAgent({
     chat,
     execPaid,

@@ -33,7 +33,12 @@ npm run dev
 
 The run prints one cost line per paid call plus a final summary, and writes under `state/`:
 `ot/findings.json` (cumulative store) and `ot/digests/<runAt>.{json,md}` (this run's artifact
-and rendered digest). `npm run dev:live` runs the same against real S3 (needs
+and rendered digest). `npm run smoke` (~0.01, one paid hop) proves the report_finding commit
+path end to end against the real seller — tool schema accepted, model emits the call, the
+digest validator accepts the finding — before you trust a full run; `npm run smoke -- fi` for
+the FI config; add `--write` to also persist the synthetic finding into the local catalog
+(`state/<id>/findings.json` — allowed only with `OT_STORAGE=file`, never the public bucket).
+`npm run dev:live` runs the same against real S3 (needs
 `SCW_ACCESS_KEY`/`SCW_SECRET_KEY`). `npm run dev:live -- ot 2026-12-01` re-runs a past
 reporting window: the digest reports the 14 days ending on that date (`asOf`), no matter when
 the run physically executes. The FI digest mirrors all of it under `fi/`:

@@ -6,9 +6,18 @@
  */
 import { describe, it, expect } from "vitest";
 import { getSettlementTokens, type SettlementTokenInfo } from "@fretchen/chain-utils";
-import { selectBuyerToken, SpendLedger, StoreChannelStorage, DEPOSIT_FLOOR, SPEND_CAP, NETWORK } from "../buyer.js";
-import { channelKey } from "../store.js";
+import {
+  channelKey,
+  selectBuyerToken,
+  SpendLedger,
+  StoreChannelStorage,
+  DEPOSIT_FLOOR,
+  SPEND_CAP,
+  NETWORK,
+} from "../src/index.js";
 import { MemoryStore } from "./memoryStore.js";
+
+const CHANNEL_PREFIX = "test-internal/channels/";
 
 const eure = (address = "0x" + "e".repeat(40)): SettlementTokenInfo => ({
   symbol: "EURe",
@@ -75,6 +84,17 @@ describe("selectBuyerToken", () => {
     expect(() => selectBuyerToken([eure(), usdc()], {})).toThrow(/0\.5 EURe/);
   });
 
+  it("honors a custom deposit floor (the option createBuyer passes through)", () => {
+    const [e, u] = [eure(), usdc()];
+    const balances = {
+      [e.address.toLowerCase()]: floor(e), // funds the default 0.50 floor…
+      [u.address.toLowerCase()]: floor(u) - 1n,
+    };
+    expect(selectBuyerToken([e, u], balances).symbol).toBe("EURe");
+    // …but not a raised 1.00 floor
+    expect(() => selectBuyerToken([e, u], balances, 1.0)).toThrow(/1 EURe/);
+  });
+
   it("prefers EURe over EURC even when both are funded (EURC is outside the preference)", () => {
     const [e, c] = [eure(), eurc()];
     const chosen = selectBuyerToken([c, e], {
@@ -134,7 +154,7 @@ describe("SpendLedger in an 18-decimal token", () => {
   it("converts seller-reported settle amounts with the token's decimals, not an assumed 6", async () => {
     const token = eure();
     const store = new MemoryStore();
-    const storage = new StoreChannelStorage(store, token.address);
+    const storage = new StoreChannelStorage(store, token.address, CHANNEL_PREFIX);
     await storage.set("0xchannel", { chargedCumulativeAmount: "0" } as never);
     const ledger = new SpendLedger(storage, token);
 
@@ -151,10 +171,20 @@ describe("SpendLedger in an 18-decimal token", () => {
     expect(DEPOSIT_FLOOR).toBe(0.5);
   });
 
+  it("honors a custom spend cap (the option the caller's env override passes through)", async () => {
+    const token = eure();
+    const store = new MemoryStore();
+    const storage = new StoreChannelStorage(store, token.address, CHANNEL_PREFIX);
+    await storage.set("0xchannel", { chargedCumulativeAmount: "0" } as never);
+    const ledger = new SpendLedger(storage, token, 0.005);
+    ledger.record("llm hop", settled(6n * 10n ** 15n)); // 0.006 EURe > the 0.005 cap
+    expect(ledger.spendCapped()).toBe(true);
+  });
+
   it("counts the voucher receipt's extra.chargedAmount — the per-call charge of a batch-settlement settlement", async () => {
     const token = eure();
     const store = new MemoryStore();
-    const storage = new StoreChannelStorage(store, token.address);
+    const storage = new StoreChannelStorage(store, token.address, CHANNEL_PREFIX);
     await storage.set("0xchannel", { chargedCumulativeAmount: "0" } as never);
     const ledger = new SpendLedger(storage, token);
 
@@ -187,7 +217,7 @@ describe("SpendLedger in an 18-decimal token", () => {
   it("falls back to the context delta when the seller reports no settlement header", async () => {
     const token = eure();
     const store = new MemoryStore();
-    const storage = new StoreChannelStorage(store, token.address);
+    const storage = new StoreChannelStorage(store, token.address, CHANNEL_PREFIX);
     await storage.set("0xchannel", { chargedCumulativeAmount: "0" } as never);
     const ledger = new SpendLedger(storage, token);
 
@@ -200,7 +230,7 @@ describe("SpendLedger in an 18-decimal token", () => {
   it("degrades to the delta on a malformed settlement header instead of crashing", async () => {
     const token = eure();
     const store = new MemoryStore();
-    const storage = new StoreChannelStorage(store, token.address);
+    const storage = new StoreChannelStorage(store, token.address, CHANNEL_PREFIX);
     await storage.set("0xchannel", { chargedCumulativeAmount: "0" } as never);
     const ledger = new SpendLedger(storage, token);
 
@@ -222,7 +252,7 @@ describe("SpendLedger in an 18-decimal token", () => {
   it("does not double-count a header-counted call in a later fallback delta", async () => {
     const token = eure();
     const store = new MemoryStore();
-    const storage = new StoreChannelStorage(store, token.address);
+    const storage = new StoreChannelStorage(store, token.address, CHANNEL_PREFIX);
     await storage.set("0xchannel", { chargedCumulativeAmount: "0" } as never);
     const ledger = new SpendLedger(storage, token);
 
@@ -234,10 +264,10 @@ describe("SpendLedger in an 18-decimal token", () => {
     expect(ledger.runSpend()).toBeCloseTo(0.011, 10);
   });
 
-  it("ignores a corrective jump of the channel's lifetime cumulative (2026-12-03 phantom cap)", async () => {
+  it("ignores a corrective jump of the channel's lifetime cumulative (the phantom cap)", async () => {
     const token = eure();
     const store = new MemoryStore();
-    const storage = new StoreChannelStorage(store, token.address);
+    const storage = new StoreChannelStorage(store, token.address, CHANNEL_PREFIX);
     // a fresh context against a channel with history: local cumulative 0, but the first
     // paid call corrective-syncs the context to the channel's LIFETIME charges — here the
     // 0.2534 EURe a previous run charged into the same server-side channel.
@@ -255,17 +285,29 @@ describe("SpendLedger in an 18-decimal token", () => {
   it("reads only this token's channel records — a USDC record never pollutes an EURe ledger", async () => {
     const [e, u] = [eure("0x" + "e".repeat(40)), usdc("0x" + "u".repeat(40))];
     const store = new MemoryStore();
-    const eureStorage = new StoreChannelStorage(store, e.address);
-    const usdcStorage = new StoreChannelStorage(store, u.address);
+    const eureStorage = new StoreChannelStorage(store, e.address, CHANNEL_PREFIX);
+    const usdcStorage = new StoreChannelStorage(store, u.address, CHANNEL_PREFIX);
     await usdcStorage.set("0xusdcchannel", { chargedCumulativeAmount: "999999" } as never);
     await eureStorage.hydrate();
     expect(eureStorage.chargedTotalAtomic()).toBe(0n); // the USDC record stays out
   });
 
+  it("persists channel contexts under the caller's channel prefix", async () => {
+    const token = eure();
+    const store = new MemoryStore();
+    const storage = new StoreChannelStorage(store, token.address, CHANNEL_PREFIX);
+    await storage.set("0xAAA", { chargedCumulativeAmount: "100" } as never);
+    expect(store.objects.has(channelKey(CHANNEL_PREFIX, token.address, "0xaaa"))).toBe(true);
+    // private by omission: no acl header at all
+    expect(store.puts[0].opts.acl).toBeUndefined();
+    await storage.hydrate();
+    expect(storage.chargedTotalAtomic()).toBe(100n);
+  });
+
   it("reset() deletes every persisted context of the token and clears the memory copy", async () => {
     const token = eure();
     const store = new MemoryStore();
-    const storage = new StoreChannelStorage(store, token.address);
+    const storage = new StoreChannelStorage(store, token.address, CHANNEL_PREFIX);
     await storage.set("0xaaa", { chargedCumulativeAmount: "100" } as never);
     await storage.set("0xbbb", { chargedCumulativeAmount: "200" } as never);
     expect(storage.chargedTotalAtomic()).toBe(300n);
@@ -273,7 +315,10 @@ describe("SpendLedger in an 18-decimal token", () => {
     await storage.reset();
 
     expect(storage.chargedTotalAtomic()).toBe(0n);
-    expect(await store.list("ot-internal/channels/")).toEqual([]);
-    expect(store.deletes).toEqual([channelKey(token.address, "0xaaa"), channelKey(token.address, "0xbbb")]);
+    expect(await store.list(CHANNEL_PREFIX)).toEqual([]);
+    expect(store.deletes).toEqual([
+      channelKey(CHANNEL_PREFIX, token.address, "0xaaa"),
+      channelKey(CHANNEL_PREFIX, token.address, "0xbbb"),
+    ]);
   });
 });

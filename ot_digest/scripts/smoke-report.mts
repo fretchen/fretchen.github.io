@@ -15,7 +15,7 @@
  * OT_DIGEST_BUYER_PRIVATE_KEY in .env. Local helper — not a tsdown entry, not deployed.
  */
 import "dotenv/config";
-import { createBuyer, SpendLedger } from "../buyer.js";
+import { createBuyer, SpendLedger, SPEND_CAP } from "../buyer.js";
 import { defaultStore, extractCveIds, loadStore, mergeFindings, storeKeys, STORE_PUT_OPTS } from "../store.js";
 import { fiConfig, otConfig, type DigestConfig, type FiFinding } from "../digest-config.js";
 import { makeFindingValidator } from "../digest.js";
@@ -69,7 +69,7 @@ function smokeFinding(): Record<string, unknown> {
 }
 
 const buyer = await createBuyer({ privateKey, store: defaultStore });
-const ledger = new SpendLedger(buyer.storage, buyer.token);
+const ledger = new SpendLedger(buyer.storage, buyer.token, SPEND_CAP);
 console.log(`smoke (${config.id}) | buyer ${buyer.address} | paying in ${buyer.token.symbol}`);
 
 const messages = [

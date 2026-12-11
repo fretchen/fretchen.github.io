@@ -7,8 +7,11 @@ import { describe, it, expect, vi } from "vitest";
 import { makeFindingValidator, renderMarkdown, runDigest } from "../digest.js";
 import { fiConfig, otConfig, type FiFinding } from "../digest-config.js";
 import { StoreChannelStorage, type Buyer } from "../buyer.js";
+import { PAID_TOOLS } from "../agent.js";
+import { noteFindingsTool } from "@fretchen/notes";
 import type { SettlementTokenInfo } from "@fretchen/chain-utils";
 import {
+  CHANNEL_PREFIX,
   channelKey,
   digestJsonKey,
   digestMdKey,
@@ -39,7 +42,7 @@ function makeBuyer(
   llmResponses: unknown[],
   onLlm?: (body: Record<string, unknown>) => void,
 ): Buyer {
-  const storage = new StoreChannelStorage(store, USDC.address);
+  const storage = new StoreChannelStorage(store, USDC.address, CHANNEL_PREFIX);
   let llmCall = 0;
   const fetchWithPayment = async (input: string, init?: RequestInit): Promise<Response> => {
     if (input.startsWith("https://llm-agent")) {
@@ -605,5 +608,19 @@ describe("renderMarkdown", () => {
     expect(md).toContain("actively exploited");
     expect(md).not.toContain("fleet-scale risk");
     expect(md).not.toContain("severity:");
+  });
+});
+
+describe("tool-menu byte budget", () => {
+  // The llm seller caps the serialized tools array (bunny_js/src/llm_schemas.ts
+  // MAX_TOOLS_BYTES); the menu the loop actually sends is measured here, never guessed.
+  const MAX_TOOLS_BYTES = 8192;
+
+  it("every digest's full tool menu fits the seller's byte cap", () => {
+    for (const config of [otConfig, fiConfig]) {
+      const menu = [...PAID_TOOLS, noteFindingsTool, config.findingTool];
+      const bytes = JSON.stringify(menu).length;
+      expect(bytes, `${config.id} menu is ${bytes} bytes`).toBeLessThanOrEqual(MAX_TOOLS_BYTES);
+    }
   });
 });

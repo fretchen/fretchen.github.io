@@ -28,6 +28,7 @@ Monorepo for a blockchain-based AI service platform. Each subdirectory is an ind
 | `observability/`      | Log CLI + Loki alert rules for all Scaleway functions                                                                        | [`README`](observability/README.md) · [`AGENTS.md`](observability/AGENTS.md)           |
 | `shared/chain-utils/` | Shared blockchain utility library (Viem peer dep)                                                                            | [`README`](shared/chain-utils/README.md) · [`AGENTS.md`](shared/chain-utils/AGENTS.md) |
 | `shared/notes/`       | The shared `note_findings` research notepad (website assistant + ot_digest agent)                                             | [`README`](shared/notes/README.md) · [`AGENTS.md`](shared/notes/AGENTS.md)               |
+| `shared/agent-kit/`   | Shared backend-agent kit (store, x402 buyer, tool loop, web tools) — used by ot_digest and growth-agent                    | [`README`](shared/agent-kit/README.md) · [`AGENTS.md`](shared/agent-kit/AGENTS.md)         |
 | `notebooks/`          | Python Jupyter notebooks for analysis                                                                                        | [`README`](notebooks/README.md)                                                        |
 
 ## Commands
@@ -35,9 +36,9 @@ Monorepo for a blockchain-based AI service platform. Each subdirectory is an ind
 Each package documents its own commands in its `README.md`. Three ordering rules that are not obvious from `package.json`:
 
 - **`website/`** — run `npm run prepare` (Panda codegen) before the first dev or build.
-- **`shared/chain-utils/`, `shared/notes/`, `shared/s3-utils/`** — they are local file
-  dependencies (`"file:../shared/…"`). Run `npm run build` there before rebuilding any
-  dependent package.
+- **`shared/chain-utils/`, `shared/s3-utils/`, `shared/notes/`, `shared/agent-kit/`** — they are
+  local file dependencies (`"file:../shared/…"`). Build them in dependency order
+  (chain-utils → s3-utils → notes → agent-kit) before rebuilding any dependent package.
 - **`eth/`** — after changing a contract, run `npx hardhat run scripts/export-abi.ts`, then update the website's ABI imports.
 
 ## Git Workflow

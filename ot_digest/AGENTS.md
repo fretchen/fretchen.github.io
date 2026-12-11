@@ -39,8 +39,10 @@ for the data layout, schedule, commands and deployment.
   (the batch shape mirrors note_findings; a runtime nudge in the loop reminds the model every
   3rd step while notes exist and no commit happened). Every accepted commit is persisted
   immediately (WAL via AgentDeps.onFinding — never reintroduce write-at-end for the catalog).
-- `shared/notes` and `shared/s3-utils` are `file:` dependencies: run `npm run build` there
-  before `npm ci`/build here (CI does this in `test-ot-digest.yml`).
+- `shared/agent-kit` (and, transitively, `shared/chain-utils`, `shared/s3-utils`,
+  `shared/notes`) are `file:` dependencies: build them in order (chain-utils → s3-utils →
+  notes → agent-kit) before `npm ci`/build here (CI does this in `test-ot-digest.yml`
+  and `test-agent-kit.yml`). The store/buyer/loop engine itself lives in the kit now.
 - `dev.ts` and `scripts/*.mts` are local-run helpers, not tsdown entries — keep them out of
   `tsdown.config.ts` `entry` and out of `serverless.yml`. Local runs spend **real money**
   (bounded by the 0.25/run cap, per digest).

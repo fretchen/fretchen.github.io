@@ -20,9 +20,11 @@ deployed functions keep the default) —
 paid token. The first paid call also escrows a one-time 0.50 deposit (refundable via withdraw).
 
 ```bash
-# 1. Build the two local file: dependencies (CI does the same, see test-ot-digest.yml)
-(cd ../shared/notes && npm ci && npm run build)
+# 1. Build the local file: dependencies in order (CI does the same, see test-ot-digest.yml)
+(cd ../shared/chain-utils && npm ci && npm run build)
 (cd ../shared/s3-utils && npm ci && npm run build)
+(cd ../shared/notes && npm ci && npm run build)
+(cd ../shared/agent-kit && npm ci && npm run build)
 
 # 2. Buyer key: a dedicated wallet funded with >= 0.50 EURe on Base (USDC works too —
 #    the run picks EURe when funded, else USDC, else fails with a funding hint

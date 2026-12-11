@@ -22,6 +22,7 @@ export default defineConfig({
     // package.json, no node_modules, so nothing left as external can be
     // resolved at runtime. Every real dependency has to be bundled.
     alwaysBundle: [
+      "@fretchen/agent-kit",
       "@fretchen/chain-utils",
       "@fretchen/notes",
       "@fretchen/s3-utils",

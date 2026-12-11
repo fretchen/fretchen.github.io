@@ -1,0 +1,69 @@
+name: Test agent-kit
+
+permissions:
+  contents: read
+
+on:
+  pull_request:
+    paths:
+      - "shared/agent-kit/**"
+      - "shared/chain-utils/**"
+      - "shared/notes/**"
+      - "shared/s3-utils/**"
+      - "ot_digest/**"
+      - ".github/workflows/test-agent-kit.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "shared/agent-kit/**"
+      - "shared/chain-utils/**"
+      - "shared/notes/**"
+      - "shared/s3-utils/**"
+      - "ot_digest/**"
+      - ".github/workflows/test-agent-kit.yml"
+
+jobs:
+  test-agent-kit:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          cache: "npm"
+          cache-dependency-path: |
+            shared/chain-utils/package-lock.json
+            shared/s3-utils/package-lock.json
+            shared/notes/package-lock.json
+            shared/agent-kit/package-lock.json
+            ot_digest/package-lock.json
+
+      # The shared packages must exist with a built dist/ before any dependent's
+      # npm ci — the file: dependency snapshots them into node_modules at
+      # install time, so building after would leave node_modules without dist.
+      # Build order is a dependency chain: chain-utils -> s3-utils -> notes -> agent-kit.
+      - name: Build shared dependencies in order
+        working-directory: ./shared
+        run: |
+          (cd chain-utils && npm ci && npm run build)
+          (cd s3-utils && npm ci && npm run build)
+          (cd notes && npm ci && npm run build)
+          (cd agent-kit && npm ci && npm run build)
+
+      # npm run check = lint + format + test:coverage.
+      - name: Install + run quality checks in shared/agent-kit
+        working-directory: ./shared/agent-kit
+        run: npm ci && NODE_ENV=test CI=true npm run check
+
+      # ot_digest consumes the kit as a file: dependency — its npm ci snapshots the
+      # agent-kit dist built above. Its coverage run includes test/bundle.test.ts,
+      # which rebuilds dist/ with the real tsdown.config.ts and loads the handler in
+      # a child process without node_modules.
+      - name: Install + run quality checks in ot_digest
+        working-directory: ./ot_digest
+        run: npm ci && NODE_ENV=test CI=true npm run check

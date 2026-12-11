@@ -372,6 +372,29 @@ describe("report_finding tool", () => {
     ]);
   });
 
+  it("logs every tool call with its outcome — free calls are invisible in the paid log", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      const { deps } = findingDeps([
+        assistant(null, [
+          call("n1", "note_findings", { findings: [{ claim: "a claim", status: "open" }] }),
+          call("r1", "report_finding", validFinding("CVE-2026-1") as never),
+          call("r2", "report_finding", { title: "broken" } as never),
+        ]),
+        assistant(finalAnswer),
+      ]);
+      await runAgent(deps);
+      const lines = log.mock.calls.map((c) => String(c[0]));
+      expect(lines.some((l) => l.includes("note_findings ok recorded=1"))).toBe(true);
+      expect(lines.some((l) => l.includes("report_finding ok recorded=1") && l.includes("CVE-2026-1"))).toBe(true);
+      expect(lines.some((l) => l.includes("report_finding invalid") && l.includes("missing required field"))).toBe(
+        true,
+      );
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it("accumulates findings in report order and answers each call with the counter", async () => {
     const first = validFinding("CVE-2026-1");
     const second = validFinding("CVE-2026-2");

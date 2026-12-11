@@ -228,6 +228,33 @@ function freeToolResult(tc: ToolCall, deps: AgentDeps, acc: RunAccumulators): st
   return null;
 }
 
+/**
+ * One log line per tool call. Free calls (note_findings, report_finding) are invisible in the
+ * paid ledger log, so without this you cannot tell whether the model commits at all — with it,
+ * every commit attempt and every validation rejection shows up in the run output.
+ */
+function logToolCall(label: string, tc: ToolCall, content: string): void {
+  let outcome: string;
+  try {
+    const r = JSON.parse(content) as { status?: string; recorded?: number; reason?: string; hint?: string };
+    outcome =
+      r.status === "ok"
+        ? `ok${r.recorded !== undefined ? ` recorded=${r.recorded}` : ""}`
+        : `${r.status ?? "?"}${r.reason ? ` (${String(r.reason).slice(0, 120)})` : ""}${r.hint ? ` — ${r.hint}` : ""}`;
+  } catch {
+    outcome = content.slice(0, 80);
+  }
+  let title = "";
+  if (tc.function.name === "report_finding") {
+    try {
+      title = ` — ${String((JSON.parse(tc.function.arguments) as { title?: string }).title ?? "").slice(0, 80)}`;
+    } catch {
+      /* malformed args — the invalid outcome already says so */
+    }
+  }
+  console.log(`[${label}] ${tc.function.name} ${outcome}${title}`);
+}
+
 /** The final answer of the run, parsed — or the unparseable floor when it is not JSON. */
 function finalAnswer(content: string | null, reason: StopReason): { digest: DigestResult; stoppedAt: StopReason } {
   try {
@@ -327,6 +354,7 @@ async function wrapUp(
       } else {
         content = JSON.stringify({ status: "off", hint: "research is over — verification only, no new searches" });
       }
+      logToolCall(`wrap-up ${hop}`, tc, content);
       messages.push({ role: "tool", tool_call_id: tc.id, content });
     }
   }
@@ -458,6 +486,7 @@ export async function runAgent(deps: AgentDeps): Promise<RunResult> {
     for (const tc of toolCalls) {
       const free = freeToolResult(tc, deps, acc);
       if (free !== null) {
+        logToolCall(`step ${step}`, tc, free);
         messages.push({ role: "tool", tool_call_id: tc.id, content: free });
         continue;
       }
@@ -466,6 +495,7 @@ export async function runAgent(deps: AgentDeps): Promise<RunResult> {
       const content = deps.spendCapped()
         ? JSON.stringify({ status: "off", hint: "spend cap reached" })
         : await deps.execPaid(tc);
+      logToolCall(`step ${step}`, tc, content);
       const message: ChatMessage = { role: "tool", tool_call_id: tc.id, content };
       messages.push(message);
       paidResults.push({ message, step });

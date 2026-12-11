@@ -4,7 +4,7 @@
  * unit tests cannot see: the chat retry, the spend ledger, the merge, and the three artifacts.
  */
 import { describe, it, expect } from "vitest";
-import { renderMarkdown, runDigest } from "../digest.js";
+import { makeFindingValidator, renderMarkdown, runDigest } from "../digest.js";
 import { fiConfig, otConfig, type FiFinding } from "../digest-config.js";
 import { StoreChannelStorage, type Buyer } from "../buyer.js";
 import type { SettlementTokenInfo } from "@fretchen/chain-utils";
@@ -499,6 +499,16 @@ describe("runDigest with the fi config (fake buyer)", () => {
     const buyer = makeBuyer(store, [pressMsg, fiFinal]);
     const { artifact } = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now }, fiConfig);
     expect(artifact.findings[0].urlIsListing).toBe(true);
+  });
+});
+
+describe("makeFindingValidator (the ingest gate)", () => {
+  it("rejects a finding url that is not an https permalink", async () => {
+    const validate = makeFindingValidator(otConfig);
+    for (const bad of ["javascript:alert(1)", "http://example.org/a", "example.org/a", "data:text/html,x"]) {
+      expect(() => validate({ ...completeFinding, url: bad } as never)).toThrow(/must be an https permalink/);
+    }
+    expect(() => validate({ ...completeFinding })).not.toThrow();
   });
 });
 

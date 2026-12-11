@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import {
   PAID_TOOLS,
+  MAX_WRAPUP_FETCHES,
   MAX_WRAPUP_HOPS,
   RESEARCH_DEADLINE_MS,
   markListingUrls,
@@ -654,6 +655,22 @@ describe("batched report_finding", () => {
     expect(nudge).toBeTruthy();
     expect(nudge!.content).toContain("You have noted 2 findings");
     expect(run.findings).toEqual([validFinding("CVE-2026-1")]); // the nudge did its job
+  });
+
+  it("answers wrap-up fetches past the verification budget with off, not executed", async () => {
+    const execPaid = vi.fn(async (_tc: ToolCall) => JSON.stringify({ raw: "page text" }));
+    // one hop with 12 fetch calls: the first MAX_WRAPUP_FETCHES run, the rest are answered off
+    const calls = Array.from({ length: 12 }, (_, i) => call(`f${i}`, "fetch_url", { url: `https://example.org/${i}` }));
+    const { deps, seen } = findingDeps([assistant(null, calls), assistant(finalAnswer)], {
+      execPaid,
+      spendCapped: () => true,
+    });
+    await runAgent(deps);
+    expect(execPaid).toHaveBeenCalledTimes(MAX_WRAPUP_FETCHES);
+    const off = seen[1].messages.filter(
+      (m) => m.role === "tool" && (m.content ?? "").includes("verification budget is exhausted"),
+    );
+    expect(off).toHaveLength(2);
   });
 
   it("compacts wrap-up fetch results after the hop that used them", async () => {

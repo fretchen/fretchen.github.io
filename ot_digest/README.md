@@ -58,8 +58,8 @@ dedupe` applies the same merge to the whole store (one-time correction for dupli
 the url-keyed era; idempotent, writes only on change).
 
 Every run ends in an artifact. Findings are committed step-by-step during research through the
-free `report_finding` tool (up to 3 findings per call, each validated with its reason fed
-back on rejection; no cap on how many; a runtime nudge reminds the model every 3rd step
+free `report_finding` tool (up to 3 findings per call, each validated at commit time — shape,
+https-only permalink url, the digest's enums — with the reason fed back on rejection; no cap on how many; a runtime nudge reminds the model every 3rd step
 while notes pile up but nothing was committed — the literature's explicit "call it now"
 remedy, injected at the decision point) — the final answer is the narrative only, so the
 completion's size is decoupled from the finding count and a large window can no longer blow
@@ -72,7 +72,8 @@ before every paid call, so the overshoot is bounded by the wrap-up hops. When a 
 the wrap-up phase runs — a FRESH conversation built from the run's data (the system prompt,
 the notes verbatim, the committed findings' titles; the research transcript is discarded).
 Each commit hop asks for up to three findings (a big single completion is what the seller's
-40 s bound kills), up to `MAX_WRAPUP_HOPS` (5 hops x 3 findings rescue capacity); fetch_url stays available for verification,
+40 s bound kills), up to `MAX_WRAPUP_HOPS` (5 hops x 3 findings rescue capacity); fetch_url stays available for verification up to
+`MAX_WRAPUP_FETCHES` (10 per phase — the deterministic bound on the cap overshoot),
 search_web is answered off — verification, not discovery. Then a forced tool-less narrative
 hop. Every accepted report_finding commit is persisted to the catalog IMMEDIATELY
 (write-ahead, one merge+put per finding) — a hard kill (timeout, crash, Ctrl-C) loses the

@@ -138,6 +138,13 @@ export function makeFindingValidator(config: DigestConfig): (args: unknown) => D
     if (!f.title || !f.url || !f.date || !f.weakness || !f.summary) {
       throw new Error("finding is missing required field(s): title, url, date, weakness, summary");
     }
+    // The finding url is published (catalog, markdown artifact, website link) — model output
+    // shaped by fetched web content, so only real web links may pass: a javascript:-style href
+    // would be stored XSS in every artifact reader the website's own isHttpUrl gate does not
+    // cover. The prompt and the tool schema already say https permalink; this enforces it.
+    if (!/^https:\/\//.test(f.url)) {
+      throw new Error(`finding url must be an https permalink, got: ${String(f.url).slice(0, 120)}`);
+    }
     // The prompt contracts `true | false | "unclear"`, but models emit the strings "true"/"false"
     // — coerce here so the artifact honors its own type (a 2026-12-03 run stored "true").
     if (f.fleetScenario === ("true" as unknown)) {
@@ -299,23 +306,9 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts, config: Dige
   if (typeof digest.narrative !== "string") {
     throw new Error("final JSON has wrong shape: " + JSON.stringify(digest).slice(0, 300));
   }
-  // Belt and braces over the accumulated findings — invalid ones drop with a warning.
-  const findings: DigestFinding[] = [];
-  for (const f of run.findings) {
-    try {
-      validateFindingCall(f);
-      findings.push(f);
-    } catch (err) {
-      console.warn(`dropping invalid finding: ${String((err as Error).message)} — ${JSON.stringify(f).slice(0, 200)}`);
-    }
-  }
-  // Stamp the entity key (title+url extraction) so the artifact and the store agree on identity.
-  for (const f of findings) {
-    const ids = f.cveIds ?? extractCveIds(`${f.title} ${f.url}`);
-    if (ids.length > 0) {
-      f.cveIds = ids;
-    }
-  }
+  // Every committed finding was validated and entity-stamped at commit time (the WAL persists
+  // exactly that), so the run-end pass is a plain artifact build — no second validation round.
+  const findings = run.findings;
   const listingCount = markListingUrls(findings, config.listingUrls);
   if (listingCount > 0) {
     console.log(

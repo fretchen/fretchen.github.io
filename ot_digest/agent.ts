@@ -330,6 +330,13 @@ function wrapUpFloor(err: unknown): { digest: DigestResult; stoppedAt: StopReaso
  *  upper bound of findings the wrap-up can rescue — the overshoot past the spend cap is bounded
  *  by this hop count (~0.03). */
 export const MAX_WRAPUP_HOPS = 5;
+/**
+ * The wrap-up's fetch budget: verification (not discovery) is deliberately allowed past the
+ * spend cap — this counter is what bounds that overshoot deterministically (~0.01 worst case)
+ * instead of relying on the model's good behavior (an injected page could otherwise steer
+ * dozens of fetches per hop).
+ */
+export const MAX_WRAPUP_FETCHES = 10;
 
 /** fetch_url, lifted out of PAID_TOOLS for the wrap-up menu: verification of a note's url is
  *  allowed after research ends; search_web (new discovery) is not. */
@@ -386,6 +393,7 @@ async function wrapUp(
   // then a stub — without this, each commit hop re-bills every earlier fetch's ~6000 chars,
   // and the later hops creep toward the seller's 40 s bound (observed 2026-12-11).
   const wrapPaidResults: PaidResultRef[] = [];
+  let wrapFetches = 0;
   for (let hop = 1; hop <= MAX_WRAPUP_HOPS; hop++) {
     for (const r of wrapPaidResults) {
       if (hop - r.step >= 2) {
@@ -409,11 +417,15 @@ async function wrapUp(
       let content: string;
       if (free !== null) {
         content = free;
-      } else if (tc.function.name === "fetch_url") {
+      } else if (tc.function.name === "fetch_url" && wrapFetches < MAX_WRAPUP_FETCHES) {
         // verification stays possible after research — the citation rule survives the wrap-up
+        wrapFetches++;
         content = await deps.execPaid(tc);
       } else {
-        content = JSON.stringify({ status: "off", hint: "research is over — verification only, no new searches" });
+        content = JSON.stringify({
+          status: "off",
+          hint: "research is over — verification only, no new searches; the verification budget is exhausted",
+        });
       }
       logToolCall(`wrap-up ${hop}`, tc, content);
       const message: ChatMessage = { role: "tool", tool_call_id: tc.id, content };

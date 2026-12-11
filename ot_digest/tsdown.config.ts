@@ -37,5 +37,10 @@ export default defineConfig({
     // into the emitted chunk and is not the dev-only external above fails the
     // build, instead of shipping a dist that cannot load without node_modules.
     onlyImport: ["dotenv"],
+    // Bundling everything IS the deploy model here (dist-only zip, above), so
+    // tsdown's "unintended bundling" hint is a false positive — silence it.
+    // Deliberately not an onlyBundle list: an unlisted dependency would be
+    // externalized and the deployed cron would fail to resolve it.
+    onlyBundle: false,
   },
 });

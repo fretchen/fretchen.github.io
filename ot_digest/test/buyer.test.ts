@@ -101,6 +101,32 @@ const settled = (amountAtomic: bigint): Response =>
     headers: { "X-Payment-Response": JSON.stringify({ success: true, amount: amountAtomic.toString() }) },
   });
 
+/** The live shape of a per-call batch-settlement voucher receipt: top-level `amount` is
+ *  empty (no on-chain move per call — the charge lands when the claim cron sweeps), the
+ *  per-call charge rides in `extra.chargedAmount`. Captured from a real paid web-seller
+ *  call after the facilitator settle-amount deploy. */
+const voucherReceipt = (chargedAtomic: string): Response =>
+  new Response("{}", {
+    headers: {
+      "X-Payment-Response": JSON.stringify({
+        success: true,
+        payer: "0xc794d9f8159fd667de2d530d2c512fd46eb67fa7",
+        transaction: "",
+        network: "eip155:8453",
+        amount: "",
+        extra: {
+          channelState: {
+            channelId: "0xa459c6723630cffea2cfe94a607f14c3875ce47d3ac1a93bf5d6819741003298",
+            balance: "1926426000000000000",
+            totalClaimed: "1426426000000000000",
+            chargedCumulativeAmount: "1594969000000000000",
+          },
+          chargedAmount: chargedAtomic,
+        },
+      }),
+    },
+  });
+
 /** A paid response with no settlement header — the ledger falls back to the context delta. */
 const bare = (): Response => new Response("{}");
 
@@ -123,6 +149,39 @@ describe("SpendLedger in an 18-decimal token", () => {
     expect(ledger.spendCapped()).toBe(true);
     expect(SPEND_CAP).toBe(0.25);
     expect(DEPOSIT_FLOOR).toBe(0.5);
+  });
+
+  it("counts the voucher receipt's extra.chargedAmount — the per-call charge of a batch-settlement settlement", async () => {
+    const token = eure();
+    const store = new MemoryStore();
+    const storage = new StoreChannelStorage(store, token.address);
+    await storage.set("0xchannel", { chargedCumulativeAmount: "0" } as never);
+    const ledger = new SpendLedger(storage, token);
+
+    // the live probe shape: top-level amount is "", extra.chargedAmount carries the 0.005
+    // EURe search price (5*10^15 atomic at 18 decimals)
+    ledger.record("search_web", voucherReceipt(String(5n * 10n ** 15n)));
+    expect(ledger.runSpend()).toBeCloseTo(0.005, 10);
+
+    // a BOTH-fields receipt prefers the per-call charge over the cron-style on-chain amount
+    const both = new Response("{}", {
+      headers: {
+        "X-Payment-Response": JSON.stringify({
+          amount: String(10n ** 16n),
+          extra: { chargedAmount: String(2n * 10n ** 15n) },
+        }),
+      },
+    });
+    ledger.record("llm hop", both);
+    expect(ledger.runSpend()).toBeCloseTo(0.007, 10);
+
+    // empty chargedAmount AND empty amount: no usable charge → context delta, no crash
+    await storage.set("0xchannel", { chargedCumulativeAmount: String(3n * 10n ** 15n) } as never);
+    const emptyBoth = new Response("{}", {
+      headers: { "X-Payment-Response": JSON.stringify({ amount: "", extra: { chargedAmount: "" } }) },
+    });
+    expect(() => ledger.record("search_web", emptyBoth)).not.toThrow();
+    expect(ledger.runSpend()).toBeCloseTo(0.01, 10);
   });
 
   it("falls back to the context delta when the seller reports no settlement header", async () => {

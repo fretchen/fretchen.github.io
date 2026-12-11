@@ -375,6 +375,58 @@ describe("facilitator routes (verify + settle)", () => {
       expect(body.extensions.facilitatorFees.info.model).toBe("flat");
     });
 
+    it("should forward the settled amount onto the wire when settlePayment returns one", async () => {
+      // The receipt's charge reaches buyers only if this assembly forwards it: sellers
+      // serialize the facilitator's response body verbatim into PAYMENT-RESPONSE, so a
+      // field dropped here is invisible to every client downstream.
+      settlePayment.mockResolvedValue({
+        success: true,
+        payer: "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
+        transaction: "0xabc123",
+        network: "eip155:10",
+        amount: "9000",
+      });
+
+      const res = await handleFacilitatorRequest(
+        request(
+          "POST",
+          "/settle",
+          JSON.stringify({
+            paymentPayload: { accepted: { network: "eip155:10" } },
+            paymentRequirements: { amount: "1000000" },
+          }),
+        ),
+      );
+
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.amount).toBe("9000");
+    });
+
+    it("should omit the amount when settlePayment returns none — never invent one", async () => {
+      settlePayment.mockResolvedValue({
+        success: true,
+        payer: "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
+        transaction: "0xabc123",
+        network: "eip155:10",
+      });
+
+      const res = await handleFacilitatorRequest(
+        request(
+          "POST",
+          "/settle",
+          JSON.stringify({
+            paymentPayload: { accepted: { network: "eip155:10" } },
+            paymentRequirements: { amount: "1000000" },
+          }),
+        ),
+      );
+
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.amount).toBeUndefined();
+    });
+
     it("should return failed settlement with error reason", async () => {
       settlePayment.mockResolvedValue({
         success: false,

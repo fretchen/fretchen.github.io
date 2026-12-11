@@ -179,6 +179,13 @@ async function handlePaymentRequest(req: Request, isSettle: boolean): Promise<Re
         if (result.extra) {
           responseBody.extra = result.extra;
         }
+        // The charge the settlement moved (claim/settle commands only — see
+        // SettleResponseSchema.amount). Hand-assembled here like its siblings above,
+        // so an amount settlePayment ever starts returning cannot be silently dropped
+        // at the wire boundary.
+        if (result.amount !== undefined) {
+          responseBody.amount = result.amount;
+        }
         return jsonResponse(200, responseBody);
       }
 

@@ -13,6 +13,7 @@
  *
  * The store grows unboundedly by design — it is a catalog, nothing is deleted.
  */
+import type { Dirent } from "node:fs";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { deleteS3Object, getS3Object, listObjects, putS3Object } from "@fretchen/s3-utils";
@@ -37,7 +38,10 @@ export interface DigestFinding {
   source: string;
   url: string;
   date: string; // YYYY-MM-DD of the publication
-  weakness: "identity" | "ota" | "cloud" | "local" | "exposure" | "unknown";
+  /** The vulnerability class — a bounded enum per digest (the config's JSON contract fixes
+   *  the values, e.g. identity/ota/cloud/local/exposure for the OT digest); the core keeps it
+   *  a string so sector finding types can narrow it. */
+  weakness: string;
   fleetScenario: boolean | "unclear";
   /** Known active exploitation (CISA KEV / in-the-wild reports), not just a disclosure. */
   exploited?: "yes" | "no" | "unknown";
@@ -68,8 +72,18 @@ export interface OtLatest {
 }
 
 export type RunStatus = "complete" | "incomplete";
+/** Why a run ended. "deadline" is the wall-clock research bound (agent.ts); "tool-cap" and
+ *  "max-hops" are legacy values from runs made before the hop budgets were removed — the old
+ *  artifacts in the bucket still carry them. */
 export type StopReason =
-  "done" | "spend-cap" | "tool-cap" | "max-hops" | "wrap-up-timeout" | "wrap-up-failed" | "unparseable-answer";
+  | "done"
+  | "spend-cap"
+  | "deadline"
+  | "tool-cap"
+  | "max-hops"
+  | "wrap-up-timeout"
+  | "wrap-up-failed"
+  | "unparseable-answer";
 
 /** The per-run artifact written to ot/digests/<runAt>.json. */
 export interface DigestArtifact {
@@ -114,10 +128,31 @@ export const LATEST_KEY = "ot/latest.json";
  *  ledger, and a channel's identity derives from the token — so records cannot mix. */
 export const CHANNEL_PREFIX = "ot-internal/channels/";
 
+/** Per-digest S3 keys: each digest owns its prefix (`ot/`, `fi/`, …) under the same bucket.
+ *  Same shapes as above, parameterized for the multi-digest package. */
+export interface StoreKeys {
+  storeKey: string;
+  latestKey: string;
+  digestJsonKey: (runAt: string) => string;
+  digestMdKey: (runAt: string) => string;
+}
+
+export const storeKeys = (prefix: string): StoreKeys => {
+  const stamp = (runAt: string): string => runAt.replaceAll(":", "-");
+  return {
+    storeKey: `${prefix}/findings.json`,
+    latestKey: `${prefix}/latest.json`,
+    digestJsonKey: (runAt: string): string => `${prefix}/digests/${stamp(runAt)}.json`,
+    digestMdKey: (runAt: string): string => `${prefix}/digests/${stamp(runAt)}.md`,
+  };
+};
+
+const OT_KEYS = storeKeys("ot");
+
 /** Colons are legal in S3 keys but awkward in URLs — sanitize the run timestamp. */
 export const runStamp = (runAt: string): string => runAt.replaceAll(":", "-");
-export const digestJsonKey = (runAt: string): string => `ot/digests/${runStamp(runAt)}.json`;
-export const digestMdKey = (runAt: string): string => `ot/digests/${runStamp(runAt)}.md`;
+export const digestJsonKey = OT_KEYS.digestJsonKey;
+export const digestMdKey = OT_KEYS.digestMdKey;
 export const channelKey = (tokenAddress: string, channelId: string): string =>
   `${CHANNEL_PREFIX}${tokenAddress.toLowerCase()}/${channelId.toLowerCase()}.json`;
 
@@ -164,8 +199,9 @@ class S3Store implements KeyValueStore {
   }
 }
 
-/** Local stand-in for dev runs (`OT_STORAGE=file`): same keys under state/. */
-class FileStore implements KeyValueStore {
+/** Local stand-in for dev runs (`OT_STORAGE=file`): same keys under state/. Exported for
+ * tests — the S3 prefix semantics must hold locally too. */
+export class FileStore implements KeyValueStore {
   constructor(private readonly root: string) {}
 
   private file(key: string): string {
@@ -194,15 +230,29 @@ class FileStore implements KeyValueStore {
   }
 
   async list(prefix: string): Promise<string[]> {
-    const dir = path.join(this.root, path.dirname(prefix));
-    let entries: string[];
+    // A trailing slash is S3 semantics: the entries INSIDE that directory, keyed by the full
+    // prefix. Without one, the last component is a basename filter within the parent — which
+    // for a trailing-slash prefix returned the directory itself and made the channel hydrate
+    // readFile() a directory (EISDIR, hit by the first fi run against an existing channel dir).
+    let dir: string;
+    let base: string;
+    let keyPrefix: string;
+    if (prefix.endsWith("/")) {
+      dir = path.join(this.root, prefix);
+      base = "";
+      keyPrefix = prefix;
+    } else {
+      dir = path.join(this.root, path.dirname(prefix));
+      base = path.basename(prefix);
+      keyPrefix = path.dirname(prefix) + "/";
+    }
+    let entries: Dirent[];
     try {
-      entries = await readdir(dir);
+      entries = await readdir(dir, { withFileTypes: true });
     } catch {
       return [];
     }
-    const base = path.basename(prefix);
-    return entries.filter((name) => name.startsWith(base)).map((name) => path.join(path.dirname(prefix), name));
+    return entries.filter((e) => e.isFile() && e.name.startsWith(base)).map((e) => keyPrefix + e.name);
   }
 }
 
@@ -212,8 +262,9 @@ class FileStore implements KeyValueStore {
  */
 export const defaultStore: KeyValueStore = process.env.OT_STORAGE === "file" ? new FileStore("state") : new S3Store();
 
-export async function loadStore(store: KeyValueStore): Promise<OtStore> {
-  const raw = await store.get(STORE_KEY);
+/** Loads a digest's store — `storeKey` selects the digest's prefix (default: the OT catalog). */
+export async function loadStore(store: KeyValueStore, storeKey: string = STORE_KEY): Promise<OtStore> {
+  const raw = await store.get(storeKey);
   if (!raw) {
     return { updatedAt: "", findings: [] };
   }

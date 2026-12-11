@@ -23,7 +23,7 @@ Monorepo for a blockchain-based AI service platform. Each subdirectory is an ind
 | `x402_facilitator/`   | Weekly facilitator wallet report (Scaleway Functions) — the EIP-3009 facilitator itself moved to `bunny_js/src/facilitator/` | [`README`](x402_facilitator/README.md) · [`AGENTS.md`](x402_facilitator/AGENTS.md)     |
 | `comment_service/`    | Blog comment backend (Scaleway Functions)                                                                                    | [`README`](comment_service/README.md) · [`AGENTS.md`](comment_service/AGENTS.md)       |
 | `analytics/`          | Serverless pageview counter (Scaleway Functions, S3-backed)                                                                  | [`README`](analytics/README.md) · [`AGENTS.md`](analytics/AGENTS.md)                   |
-| `ot_digest/`          | Bi-weekly OT security digest cron: **agentic x402 buyer** (llm + web sellers, S3-backed)                                       | [`README`](ot_digest/README.md) · [`AGENTS.md`](ot_digest/AGENTS.md)                     |
+| `ot_digest/`          | The two agentic security digest crons — bi-weekly PV-inverter OT + monthly KfW client FI: **x402 buyers** (llm + web sellers, S3-backed)  | [`README`](ot_digest/README.md) · [`AGENTS.md`](ot_digest/AGENTS.md)                     |
 | `growth-agent/`       | AI growth agent cron container (Python, LangGraph)                                                                           | [`README`](growth-agent/README.md) · [`AGENTS.md`](growth-agent/AGENTS.md)             |
 | `observability/`      | Log CLI + Loki alert rules for all Scaleway functions                                                                        | [`README`](observability/README.md) · [`AGENTS.md`](observability/AGENTS.md)           |
 | `shared/chain-utils/` | Shared blockchain utility library (Viem peer dep)                                                                            | [`README`](shared/chain-utils/README.md) · [`AGENTS.md`](shared/chain-utils/AGENTS.md) |
@@ -80,8 +80,9 @@ skill before writing or reviewing anything that names an x402 role — it carrie
 vocabulary, this repo's verified role map, and links to the spec. The role map is counterintuitive and has
 been published wrong: `/imagegen` and `/assistent` (scw_js) are **buyers** (they spend USDC);
 the `*-agent.fretchen.eu` endpoints they call are the **sellers** (image gen on Scaleway,
-llm/web/MCP on the bunny_js Edge Scripts). `ot_digest/` is the repo's only **backend**
-buyer: the cron function spends USDC against the same sellers from the server side.
+llm/web/MCP on the bunny_js Edge Scripts). `ot_digest/` holds the repo's **backend**
+buyers: its two cron functions (bi-weekly OT, monthly FI) pay the same sellers from the
+server side, sharing one dedicated wallet.
 
 Three traps, each documented in detail where it belongs:
 
@@ -100,7 +101,7 @@ See [`.github/THREAT_MODEL.md`](.github/THREAT_MODEL.md) for the full asset inve
 - Agent wallet `0xAAEBC1…` — backend-only, whitelisted on GenImNFTv4 via `authorizeAgentWallet()`.
 - Facilitator wallet — stored as a `--secret` on the bunny facilitator script (the retired Scaleway facilitator function and its secret copy are deleted; `walletreportcron` still carries the key, only to derive the wallet address for the weekly report — a public-address env would remove that copy); receives fees in the settled tokens (USDC; EURC/EURe on Base). Its pull semantics: `bunny_js/README.md` → _Facilitator: the fee pull_.
 - Receiver-authorizer key (`RECEIVER_AUTHORIZER_PRIVATE_KEY`, scw_js Scaleway secret) — signs batch-settlement channel-config and refund authorizations for the `/assistent` sellers; never sends transactions. Compromise means revenue denial (early refunds, stalled claims), not fund redirection.
-- OT-digest buyer key (`OT_DIGEST_BUYER_PRIVATE_KEY`, ot_digest Scaleway secret) — a dedicated funded wallet (~5 EURe on Base, USDC fallback) that pays the llm/web sellers for the bi-weekly digest cron, the repo's only backend buyer. Spend is bounded client-side at 0.25/run plus a refundable 0.50 escrow; compromise drains only that wallet's balance. Never reuse the agent wallet (it is the sellers' `payTo`) or a personal key for this.
+- Digest buyer key (`OT_DIGEST_BUYER_PRIVATE_KEY`, ot_digest Scaleway secret) — a dedicated funded wallet (EURe on Base, USDC fallback) that pays the llm/web sellers for BOTH digest crons (bi-weekly OT, monthly FI), the repo's backend buyers. Spend is bounded client-side at 0.25/run per digest plus a refundable 0.50 escrow (one shared channel); compromise drains only that wallet's balance. Never reuse the agent wallet (it is the sellers' `payTo`) or a personal key for this.
 
 Rules that apply everywhere:
 

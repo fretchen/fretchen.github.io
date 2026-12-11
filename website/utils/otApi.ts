@@ -65,3 +65,63 @@ export interface OtLatest {
   digestJson: string;
   digestMd: string;
 }
+
+/** The fi/ prefix of the same bucket: the monthly DFI client financial-institution digest
+ *  written by the `fidigest` cron. Same manual-sync convention as the OT types above —
+ *  shapes mirrored from `ot_digest/digest-config.ts` (`FiFinding`), no cross-package import. */
+export const FI_FINDINGS_URL = `${OT_BASE_URL}fi/findings.json`;
+export const FI_LATEST_URL = `${OT_BASE_URL}fi/latest.json`;
+
+export type FiLayer = "transfer-rail" | "client-software" | "institution-incident" | "vendor-report";
+export type FiRegion = "africa" | "south-east-east-asia" | "eastern-europe-eap" | "mena" | "latin-america" | "global";
+export type FiInstitutionType =
+  "commercial-bank" | "mfi" | "psp" | "fintech" | "mobile-money" | "transfer-rail" | "multiple";
+export type FiEvidenceQuality = "verified-advisory" | "press-report";
+export type FiSystemicScenario =
+  "fraudulent-disbursement" | "correlated-vendor-risk" | "portfolio-outage" | "none" | "unclear";
+
+export interface FiFinding {
+  title: string;
+  /** The affected institution/rail, e.g. "Bank of Ghana / GhIPSS" — free text on FI findings,
+   *  often too long for a chip; the layer/region chips order the list instead. */
+  vendor?: string;
+  /** The affected system, e.g. "GhIPSS payment switch and bank digital channels". */
+  product?: string;
+  severity?: "serious" | "moderate" | "minor";
+  source: string;
+  /** Permalink of the exact entry — a listing page instead is marked `urlIsListing`. */
+  url: string;
+  /** YYYY-MM-DD of the publication. */
+  date: string;
+  /** The FI vulnerability class — kept a string (not a bounded enum) mirroring the store
+   *  contract (`DigestFinding.weakness`); the values in the store are the config's enums
+   *  (identity, software, third-party, protocol, fraud, none, unclear). */
+  weakness: string;
+  /** Where in the DFI portfolio the finding sits — the FI digest's ordering principle. */
+  layer: FiLayer;
+  region: FiRegion;
+  institutionType: FiInstitutionType;
+  /** Verified advisory vs press report — the digest's evidence-quality separation. */
+  evidenceQuality: FiEvidenceQuality;
+  /** The systemic scenario the finding feeds, from the FI digest's portfolio assessment. */
+  systemicScenario: FiSystemicScenario;
+  /** Known active exploitation, not just a disclosure. */
+  exploited?: "yes" | "no" | "unknown";
+  summary: string;
+  /** Plain-language sentence about the finding's effect. */
+  impact?: string;
+  /** One plain sentence — what this means for a typical client institution of a DFI. */
+  portfolioRelevance?: string;
+  /** Set by the digest's listing-URL gate: the url is an index page, not the exact entry. */
+  urlIsListing?: boolean;
+  /** ISO timestamp of the run that first added this url to the catalog. */
+  firstSeen?: string;
+}
+
+export interface FiStore {
+  updatedAt: string;
+  findings: FiFinding[];
+}
+
+/** The fi/latest.json pointer — the same shape as the OT pointer, different prefix. */
+export type FiLatest = OtLatest;

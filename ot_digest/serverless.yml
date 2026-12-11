@@ -29,11 +29,14 @@ package:
 
 functions:
   # Cron-only: no HTTP endpoint, so no CORS headers (same as analytics' rollup).
-  # The repo's first backend x402 buyer: runs the digest agent against
+  # The repo's first backend x402 buyer: runs the OT digest agent against
   # llm-agent/web-agent.fretchen.eu and writes ot/findings.json plus
   # ot/digests/<runAt>.{json,md} as public-read objects.
   otdigest:
     handler: dist/digest.handle
+    # The research deadline is 8 min (agent.ts); the tail (flush + narrative wrap-up, S3
+    # writes) needs the rest. Scaleway's default (300s) would kill a normal run.
+    timeout: 900s
     description: "Bi-weekly agentic OT security digest: x402 buyer (llm + web sellers) -> S3 (ot/findings.json + ot/digests/)"
     events:
       - schedule:
@@ -46,3 +49,16 @@ functions:
       - schedule:
           # 15th of the month, 08:00 UTC.
           rate: "0 8 15 * *"
+
+  # The monthly FI digest — same engine, same shared buyer wallet, same sellers;
+  # writes fi/findings.json plus fi/digests/<runAt>.{json,md} as public-read objects.
+  # Monthly on the 1st, 08:00 UTC — same time as the OT digest's first run, but a
+  # different function; the two buyers share one channel, runs are sequential minutes.
+  fidigest:
+    handler: dist/fi.handle
+    # Same wall-clock contract as otdigest: 8 min research deadline + wrap-up tail.
+    timeout: 900s
+    description: "Monthly agentic DFI client FI security digest: x402 buyer (llm + web sellers) -> S3 (fi/findings.json + fi/digests/)"
+    events:
+      - schedule:
+          rate: "0 8 1 * *"

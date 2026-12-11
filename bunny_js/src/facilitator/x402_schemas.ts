@@ -141,6 +141,19 @@ export const SettleResponseSchema = z.object({
         "errorReason settlement_pending it carries the broadcast-but-unconfirmed hash to reconcile.",
     ),
   network: z.string().optional().describe("CAIP-2 network id the settlement ran on."),
+  amount: z
+    .string()
+    .optional()
+    .describe(
+      "Present only on confirmed batch-settlement claim and settle commands: the value " +
+        "this settlement actually moved on-chain, in atomic units of the settled token " +
+        "(6 decimals USDC, 18 EURe). For claims that is each channel's cumulative target " +
+        "minus its on-chain already-claimed total; for settle commands the swept value. " +
+        "Absent for deposits, vouchers and refunds (their SDK amounts are escrow or " +
+        "payer-bound refunds — the opposite direction of a charge), for every failure " +
+        "(settlement_pending included: the outcome is unknown), and when a transient " +
+        "read failure made the claim amount underivable.",
+    ),
   errorReason: z.string().optional().describe("Present when success is false."),
   fee: z
     .object({

@@ -14,28 +14,24 @@
  */
 import type { AgentTool } from "@fretchen/notes";
 import {
-  MAX_FINDINGS,
   TOOL_RESULT_CHARS,
-  WINDOW_DAYS,
   markListingUrls,
   runAgent,
   type AssistantMsg,
   type ChatMessage,
   type ToolCall,
 } from "./agent.js";
+import { otConfig, type DigestConfig } from "./digest-config.js";
 import { createBuyer, SpendLedger, type Buyer, type PaidFetch } from "./buyer.js";
 import {
   defaultStore,
   DIGEST_MD_PUT_OPTS,
   DIGEST_PUT_OPTS,
-  digestJsonKey,
-  digestMdKey,
   extractCveIds,
   findingIds,
-  LATEST_KEY,
   loadStore,
   mergeFindings,
-  STORE_KEY,
+  storeKeys,
   STORE_PUT_OPTS,
   type DigestArtifact,
   type DigestFinding,
@@ -45,27 +41,19 @@ import {
 } from "./store.js";
 
 const LLM_SELLER = "https://llm-agent.fretchen.eu"; // POST / — Mistral chat completions, metered per request
+/** Backoff between channel-busy retries: a seller-side claim holds the lock for seconds. */
+const CHANNEL_BUSY_WAITS_MS = [2000, 4000, 8000];
 const WEB_SELLER = "https://web-agent.fretchen.eu"; // GET /search?q=…, GET /fetch?url=… — flat $0.005/call
 const MODEL = "mistral-large-latest";
 
-/** Plain-language label for a weakness class — the raw enum value is jargon for the audience. */
-const WEAKNESS_LABELS: Record<DigestFinding["weakness"], string> = {
-  identity: "authentication",
-  ota: "firmware/update path",
-  cloud: "cloud platform",
-  local: "local interface",
-  exposure: "internet exposure",
-  unknown: "uncategorized",
-};
-
-/** Renders the run as the public markdown digest (ot/digests/<runAt>.md). Plain labels only —
+/** Renders the run as the public markdown digest (<prefix>/digests/<runAt>.md). Plain labels only —
  *  the raw schema fields (class, fleet/blackout, CNA parentheticals) are for machines, not readers.
  *  The title carries the reporting window's end (asOf), not the physical run time — a re-run
  *  of an old window re-renders that window, not today. */
-export function renderMarkdown(artifact: DigestArtifact): string {
+export function renderMarkdown(artifact: DigestArtifact, config: DigestConfig): string {
   const day = artifact.asOf;
   return [
-    `# PV Inverter Security Digest ${day}${artifact.status === "incomplete" ? ` (incomplete: ${artifact.stoppedAt})` : ""}`,
+    `# ${config.title} ${day}${artifact.status === "incomplete" ? ` (incomplete: ${artifact.stoppedAt})` : ""}`,
     ``,
     artifact.narrative,
     ``,
@@ -76,7 +64,8 @@ export function renderMarkdown(artifact: DigestArtifact): string {
         .replace(/\s+/g, " ")
         .trim();
       const tags = [
-        WEAKNESS_LABELS[f.weakness] ?? f.weakness,
+        ...(config.extraTags?.(f) ?? []),
+        config.weaknessLabels[f.weakness] ?? f.weakness,
         f.severity ? `severity: ${f.severity}` : null,
         f.fleetScenario === true
           ? "fleet-scale risk possible: yes"
@@ -137,10 +126,44 @@ export function knownCatalog(prev: OtStore, asOf: string): string {
   return lines.length > 0 ? lines.join("\n") : "nothing yet";
 }
 
-export async function runDigest(prev: OtStore, opts: RunDigestOpts): Promise<RunDigestResult> {
+/**
+ * The report_finding gate: one call, one finding — the generic shape plus the digest's sector
+ * rules. Run at tool time (invalid calls are fed back to the model with the reason) and again
+ * over the accumulated findings at run end — belt and braces, but a finding that still fails
+ * at run end is DROPPED with a warning instead of throwing: one bad finding must not cost the
+ * run's whole research. Exported so the smoke script (scripts/smoke-report.mts) validates
+ * exactly like a real run.
+ */
+export function makeFindingValidator(config: DigestConfig): (args: unknown) => DigestFinding {
+  return (args: unknown): DigestFinding => {
+    const f = args as DigestFinding;
+    if (!f.title || !f.url || !f.date || !f.weakness || !f.summary) {
+      throw new Error("finding is missing required field(s): title, url, date, weakness, summary");
+    }
+    // The finding url is published (catalog, markdown artifact, website link) — model output
+    // shaped by fetched web content, so only real web links may pass: a javascript:-style href
+    // would be stored XSS in every artifact reader the website's own isHttpUrl gate does not
+    // cover. The prompt and the tool schema already say https permalink; this enforces it.
+    if (!/^https:\/\//.test(f.url)) {
+      throw new Error(`finding url must be an https permalink, got: ${String(f.url).slice(0, 120)}`);
+    }
+    // The prompt contracts `true | false | "unclear"`, but models emit the strings "true"/"false"
+    // — coerce here so the artifact honors its own type (a 2026-12-03 run stored "true").
+    if (f.fleetScenario === ("true" as unknown)) {
+      f.fleetScenario = true;
+    } else if (f.fleetScenario === ("false" as unknown)) {
+      f.fleetScenario = false;
+    }
+    config.validateFinding(f);
+    return f;
+  };
+}
+
+export async function runDigest(prev: OtStore, opts: RunDigestOpts, config: DigestConfig): Promise<RunDigestResult> {
   const now = opts.now ?? new Date();
   const runAt = now.toISOString();
   const asOf = opts.asOf ?? runAt.slice(0, 10);
+  const keys = storeKeys(config.id);
   const store = opts.store ?? defaultStore;
   if (!opts.buyer && !opts.privateKey) {
     throw new Error("runDigest needs a privateKey or an injected buyer");
@@ -159,18 +182,32 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts): Promise<Run
   // "fund the buyer wallet" message, which is then honest.
   let channelResetDone = false;
   const fetchWithPayment: PaidFetch = async (input, init) => {
-    const res = await buyer.fetchWithPayment(input, init);
-    const isStaleRecord402 = res.status === 402 && (await res.clone().text()).includes("cumulative_exceeds_balance");
-    if (isStaleRecord402 && !channelResetDone) {
-      channelResetDone = true;
-      console.warn(
-        "402 cumulative_exceeds_balance: channel record over-claims escrow (seller-side claim/refund invisible locally) — resetting channel records, retrying once",
-      );
-      await buyer.storage.reset();
-      await buyer.storage.hydrate();
-      return buyer.fetchWithPayment(input, init);
+    // Transient 402 channel_busy: a seller-side claim (the llmx402cron sweep) holds the
+    // channel lock for a few seconds. A rejected 402 settles nothing, so retries are free —
+    // without them one overlapping claim sweep kills the whole run (observed 2026-12-11).
+    for (let busy = 0; ;) {
+      const res = await buyer.fetchWithPayment(input, init);
+      const body402 = res.status === 402 ? await res.clone().text() : "";
+      if (body402.includes("channel_busy") && busy < CHANNEL_BUSY_WAITS_MS.length) {
+        const waitMs = CHANNEL_BUSY_WAITS_MS[busy];
+        busy++;
+        console.log(
+          `402 channel_busy (a seller-side claim holds the lock, nothing settled) — retrying in ${waitMs}ms (${busy}/${CHANNEL_BUSY_WAITS_MS.length})`,
+        );
+        await new Promise((resolve) => setTimeout(resolve, waitMs));
+        continue;
+      }
+      if (body402.includes("cumulative_exceeds_balance") && !channelResetDone) {
+        channelResetDone = true;
+        console.warn(
+          "402 cumulative_exceeds_balance: channel record over-claims escrow (seller-side claim/refund invisible locally) — resetting channel records, retrying once",
+        );
+        await buyer.storage.reset();
+        await buyer.storage.hydrate();
+        continue;
+      }
+      return res;
     }
-    return res;
   };
 
   // One paid chat hop, retried once on the twin's 40 s timeout: the bunny edge kills requests at
@@ -203,6 +240,11 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts): Promise<Run
             `llm seller 402 cumulative_exceeds_balance: the channel record claims escrow the chain does not have — fund the buyer wallet (>= 0.50 EURe — or USDC — on Base) or reset the channel records. ${text.slice(0, 120)}`,
           );
         }
+        if (res.status === 402 && text.includes("channel_busy")) {
+          throw new Error(
+            `llm seller 402 channel_busy persists after ${CHANNEL_BUSY_WAITS_MS.length} retries — a seller-side claim keeps holding the channel lock; retry the run in a minute. ${text.slice(0, 120)}`,
+          );
+        }
         throw new Error(`llm seller HTTP ${res.status}: ${text}`);
       }
       const parsed = (await res.json()) as { choices?: { message?: AssistantMsg }[] };
@@ -218,7 +260,13 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts): Promise<Run
   // tool results are input tokens on every later hop, and the seller caps the messages array
   // (MAX_MESSAGES_BYTES) and the tools array (MAX_TOOLS_BYTES).
   const execPaid = async (tc: ToolCall): Promise<string> => {
-    const args = JSON.parse(tc.function.arguments) as { q?: string; url?: string };
+    // A malformed call must answer as a tool result, never crash the run with no artifact.
+    let args: { q?: string; url?: string };
+    try {
+      args = JSON.parse(tc.function.arguments) as { q?: string; url?: string };
+    } catch (err) {
+      return JSON.stringify({ error: `malformed arguments: ${String((err as Error).message).slice(0, 120)}` });
+    }
     let res: Response;
     let kind: string;
     if (tc.function.name === "search_web") {
@@ -238,41 +286,51 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts): Promise<Run
     return (JSON.stringify(body) ?? "").slice(0, TOOL_RESULT_CHARS);
   };
 
-  console.log(`ot-digest run ${runAt} | window ending ${asOf} | buyer ${buyer.address} | ${buyer.token.symbol}`);
+  console.log(
+    `${config.id}-digest run ${runAt} | window ending ${asOf} | buyer ${buyer.address} | ${buyer.token.symbol}`,
+  );
+  const validateFindingCall = makeFindingValidator(config);
+  // WAL at store level: every accepted report_finding commit is merged into the catalog and
+  // persisted IMMEDIATELY — a hard kill (function timeout, crash, Ctrl-C) must not lose a
+  // committed finding, exactly as the model is told that reporting consolidates it. The
+  // run-end merge below is then idempotent and only stamps the run's updatedAt.
+  let catalog = prev;
+  let addedTotal = 0;
+  let updatedTotal = 0;
+  const onFinding = async (f: DigestFinding): Promise<void> => {
+    const ids = f.cveIds ?? extractCveIds(`${f.title} ${f.url}`);
+    if (ids.length > 0) {
+      f.cveIds = ids;
+    }
+    const res = mergeFindings(catalog, [f], runAt);
+    catalog = res.next;
+    if (res.added.length > 0) {
+      addedTotal++;
+    } else {
+      updatedTotal++;
+    }
+    await store.put(keys.storeKey, JSON.stringify(catalog, null, 2) + "\n", STORE_PUT_OPTS);
+  };
   const run = await runAgent({
     chat,
     execPaid,
     spendCapped: () => ledger.spendCapped(),
     today: asOf,
-    knownList: knownCatalog(prev, asOf),
+    systemPrompt: config.fillPrompt(asOf, knownCatalog(prev, asOf)),
+    windowDays: config.windowDays,
+    findingTool: config.findingTool,
+    validateFindingCall,
+    onFinding,
   });
 
   const digest = run.digest;
-  if (typeof digest.narrative !== "string" || !Array.isArray(digest.findings)) {
+  if (typeof digest.narrative !== "string") {
     throw new Error("final JSON has wrong shape: " + JSON.stringify(digest).slice(0, 300));
   }
-  for (const f of digest.findings) {
-    if (!f.title || !f.url || !f.date || !f.weakness) {
-      throw new Error("finding missing fields: " + JSON.stringify(f).slice(0, 200));
-    }
-    // The prompt contracts `true | false | "unclear"`, but models emit the strings "true"/
-    // "false" — coerce here so the artifact honors its own type (a 2026-12-03 run stored "true").
-    if (f.fleetScenario === ("true" as unknown)) {
-      f.fleetScenario = true;
-    } else if (f.fleetScenario === ("false" as unknown)) {
-      f.fleetScenario = false;
-    }
-  }
-  // Cap defensively too — the prompt bounds the model, this bounds the artifact.
-  const findings = digest.findings.slice(0, MAX_FINDINGS);
-  // Stamp the entity key (title+url extraction) so the artifact and the store agree on identity.
-  for (const f of findings) {
-    const ids = f.cveIds ?? extractCveIds(`${f.title} ${f.url}`);
-    if (ids.length > 0) {
-      f.cveIds = ids;
-    }
-  }
-  const listingCount = markListingUrls(findings);
+  // Every committed finding was validated and entity-stamped at commit time (the WAL persists
+  // exactly that), so the run-end pass is a plain artifact build — no second validation round.
+  const findings = run.findings;
+  const listingCount = markListingUrls(findings, config.listingUrls);
   if (listingCount > 0) {
     console.log(
       `citation warning: ${listingCount} finding(s) cite a listing page, not the exact entry (marked urlIsListing)`,
@@ -282,7 +340,7 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts): Promise<Run
   const artifact: DigestArtifact = {
     runAt,
     asOf,
-    windowDays: WINDOW_DAYS,
+    windowDays: config.windowDays,
     status: run.status,
     stoppedAt: run.stoppedAt,
     spend: ledger.runSpend(),
@@ -292,26 +350,36 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts): Promise<Run
     findings,
     notes: run.notes,
   };
-  const { next, added, updated } = mergeFindings(prev, findings, runAt);
+  // Belt-and-braces pass over the accumulated findings (drop invalid with a warning), then the
+  // run-end merge — the catalog already contains every commit (WAL), so this is idempotent and
+  // stamps the run's updatedAt. A finding dropped here stays in the catalog (accepted at commit
+  // time) but is not listed in this run's artifact.
+  const { next } = mergeFindings(catalog, findings, runAt);
 
-  await store.put(STORE_KEY, JSON.stringify(next, null, 2) + "\n", STORE_PUT_OPTS);
-  await store.put(digestJsonKey(runAt), JSON.stringify(artifact, null, 2) + "\n", DIGEST_PUT_OPTS);
-  await store.put(digestMdKey(runAt), renderMarkdown(artifact), DIGEST_MD_PUT_OPTS);
+  await store.put(keys.storeKey, JSON.stringify(next, null, 2) + "\n", STORE_PUT_OPTS);
+  await store.put(keys.digestJsonKey(runAt), JSON.stringify(artifact, null, 2) + "\n", DIGEST_PUT_OPTS);
+  await store.put(keys.digestMdKey(runAt), renderMarkdown(artifact, config), DIGEST_MD_PUT_OPTS);
   // Reader entry point: the newest run's summary without bucket listing.
   const latest: OtLatest = {
     runAt,
     status: artifact.status,
     stoppedAt: artifact.stoppedAt,
     narrative: artifact.narrative,
-    digestJson: digestJsonKey(runAt),
-    digestMd: digestMdKey(runAt),
+    digestJson: keys.digestJsonKey(runAt),
+    digestMd: keys.digestMdKey(runAt),
   };
-  await store.put(LATEST_KEY, JSON.stringify(latest, null, 2) + "\n", STORE_PUT_OPTS);
+  await store.put(keys.latestKey, JSON.stringify(latest, null, 2) + "\n", STORE_PUT_OPTS);
 
-  return { artifact, store: next, added: added.length, updated: updated.length };
+  return { artifact, store: next, added: addedTotal, updated: updatedTotal };
 }
 
-export async function handle(
+/**
+ * The cron handler shared by every digest entry (digest.ts exports it as `handle` for the
+ * OT function, fi.ts re-exports it for the FI function) — same secrets (one shared buyer
+ * wallet), same 500-with-logged-error failure shape, config selects the digest.
+ */
+export async function cronHandle(
+  config: DigestConfig,
   _event: unknown,
   _context: unknown,
 ): Promise<{ statusCode: number; headers: Record<string, string>; body: string }> {
@@ -321,10 +389,10 @@ export async function handle(
     if (!privateKey) {
       throw new Error("missing OT_DIGEST_BUYER_PRIVATE_KEY (Scaleway secret)");
     }
-    const prev = await loadStore(defaultStore);
-    const { artifact, added, updated } = await runDigest(prev, { privateKey, store: defaultStore });
+    const prev = await loadStore(defaultStore, storeKeys(config.id).storeKey);
+    const { artifact, added, updated } = await runDigest(prev, { privateKey, store: defaultStore }, config);
     console.log(
-      "ot-digest complete",
+      `${config.id}-digest complete`,
       JSON.stringify({
         runAt: artifact.runAt,
         asOf: artifact.asOf,
@@ -339,7 +407,10 @@ export async function handle(
     );
     return { statusCode: 200, headers, body: JSON.stringify(artifact) };
   } catch (err) {
-    console.error("ot-digest failed", err);
+    console.error(`${config.id}-digest failed`, err);
     return { statusCode: 500, headers, body: JSON.stringify({ error: String(err) }) };
   }
 }
+
+/** The OT function's cron handler (serverless.yml: functions.otdigest). */
+export const handle = (event: unknown, context: unknown) => cronHandle(otConfig, event, context);

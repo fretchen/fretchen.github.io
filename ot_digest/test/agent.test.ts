@@ -1,7 +1,10 @@
 import { describe, it, expect, vi } from "vitest";
+import { readFileSync } from "node:fs";
 import {
-  MAX_HOPS,
-  MAX_TOOL_CALLS,
+  PAID_TOOLS,
+  MAX_WRAPUP_FETCHES,
+  MAX_WRAPUP_HOPS,
+  RESEARCH_DEADLINE_MS,
   markListingUrls,
   parseFinal,
   runAgent,
@@ -10,6 +13,16 @@ import {
   type ChatMessage,
   type ToolCall,
 } from "../agent.js";
+import { fiConfig, otConfig } from "../digest-config.js";
+
+/** Trimmed replay of the real failed fi run's notes (see the $comment in the fixture). */
+const FIXTURE_NOTES = (
+  JSON.parse(readFileSync(new URL("./fixtures/wrapup-notes-2026-12-11.json", import.meta.url), "utf8")) as {
+    notes: { claim: string; source_url?: string }[];
+  }
+).notes;
+import { noteFindingsTool } from "@fretchen/notes";
+import type { DigestFinding } from "../store.js";
 
 const today = "2026-11-28";
 
@@ -28,6 +41,7 @@ interface DepsOverrides {
   chat?: AgentDeps["chat"];
   execPaid?: AgentDeps["execPaid"];
   spendCapped?: () => boolean;
+  clock?: () => number;
 }
 
 /** Deps with scripted chat responses, consumed in order; records what chat was asked. */
@@ -36,6 +50,8 @@ function makeDeps(responses: AssistantMsg[], overrides: DepsOverrides = {}) {
   let i = 0;
   const deps: AgentDeps = {
     today,
+    systemPrompt: "test system prompt",
+    clock: overrides.clock,
     spendCapped: overrides.spendCapped ?? (() => false),
     execPaid:
       overrides.execPaid ??
@@ -54,7 +70,27 @@ function makeDeps(responses: AssistantMsg[], overrides: DepsOverrides = {}) {
   return { deps, seen };
 }
 
-const finalAnswer = JSON.stringify({ narrative: "Nothing new.", findings: [] });
+const finalAnswer = JSON.stringify({ narrative: "Nothing new." });
+
+/** The test finding validator: the generic shape gate digest.ts wires, in miniature. */
+const validateFindingCall = (args: unknown): DigestFinding => {
+  const f = args as DigestFinding;
+  if (!f.title || !f.url || !f.date || !f.weakness || !f.summary) {
+    throw new Error("finding is missing required field(s)");
+  }
+  return f;
+};
+
+const validFinding = (title: string): DigestFinding =>
+  ({
+    title,
+    source: "NVD",
+    url: `https://nvd.nist.gov/vuln/detail/${title}`,
+    date: "2026-11-20",
+    weakness: "identity",
+    fleetScenario: "unclear",
+    summary: "A factual assessment.",
+  }) as DigestFinding;
 
 /** One hop that asks for several searches — the model can spend the tool budget faster than hops. */
 const searches = (hop: number, n: number): AssistantMsg =>
@@ -63,23 +99,40 @@ const searches = (hop: number, n: number): AssistantMsg =>
     Array.from({ length: n }, (_, k) => call(`t${hop}-${k}`, "search_web", { q: `q${hop}-${k}` })),
   );
 
+const findingDeps = (responses: AssistantMsg[], overrides: DepsOverrides = {}) => {
+  const { deps, seen } = makeDeps(responses, overrides);
+  return {
+    deps: {
+      ...deps,
+      findingTool: otConfig.findingTool,
+      validateFindingCall,
+    } as AgentDeps,
+    seen,
+  };
+};
+
 describe("parseFinal", () => {
   it("parses strict JSON", () => {
     expect(parseFinal(finalAnswer).narrative).toBe("Nothing new.");
   });
 
   it("tolerates code fences defensively", () => {
-    expect(parseFinal("```json\n" + finalAnswer + "\n```").findings).toEqual([]);
+    expect(parseFinal("```json\n" + finalAnswer + "\n```").narrative).toBe("Nothing new.");
   });
 });
 
 describe("listing-URL gate", () => {
   it("recognizes index pages, normalized", () => {
-    expect(markListingUrls([{ url: "https://www.forescout.com/blog/" } as never])).toBe(1);
+    expect(markListingUrls([{ url: "https://www.forescout.com/blog/" } as never], otConfig.listingUrls)).toBe(1);
     expect(
-      markListingUrls([
-        { url: "https://www.forescout.com/blog/the-security-risks-of-internet-exposed-solar-power-systems/" } as never,
-      ]),
+      markListingUrls(
+        [
+          {
+            url: "https://www.forescout.com/blog/the-security-risks-of-internet-exposed-solar-power-systems/",
+          } as never,
+        ],
+        otConfig.listingUrls,
+      ),
     ).toBe(0);
   });
 });
@@ -129,6 +182,30 @@ describe("runAgent", () => {
     expect(compacted).toHaveLength(2);
   });
 
+  it("checks the spend cap per paid call, not per step", async () => {
+    const execPaid = vi.fn(async () => {
+      capped = true; // the first search burns the last budget
+      return JSON.stringify({ status: "ok" });
+    });
+    let capped = false;
+    const { deps } = makeDeps(
+      [
+        assistant(null, [call("s1", "search_web", { q: "a" }), call("s2", "search_web", { q: "b" })]),
+        assistant(finalAnswer),
+      ],
+      {
+        execPaid: execPaid as unknown as AgentDeps["execPaid"],
+        spendCapped: () => capped,
+      },
+    );
+    const run = await runAgent(deps);
+    expect(execPaid).toHaveBeenCalledTimes(1); // s1 ran; s2 was answered off, never executed
+    // the loop-top guard fires next step; the wrap-up consumes the scripted final answer
+    expect(run.status).toBe("incomplete");
+    expect(run.stoppedAt).toBe("spend-cap");
+    expect(run.digest.narrative).toBe("Nothing new.");
+  });
+
   it("records noted findings and answers the notepad as a free tool", async () => {
     const { deps, seen } = makeDeps([
       assistant(null, [
@@ -152,50 +229,42 @@ describe("runAgent", () => {
     expect(JSON.parse(noteResult!.content!)).toEqual({ status: "ok", recorded: 1 });
   });
 
-  it("cuts the paid tools off the menu once the tool budget is spent, and answers a stray call instead of running it", async () => {
-    const execPaid = vi.fn(async () => JSON.stringify({ status: "ok" }));
-    // 6 hops x 4 calls spends MAX_TOOL_CALLS; hop 7 is cut off and answers a stray call; hop 8 answers.
-    const responses = [
-      searches(1, 4),
-      searches(2, 4),
-      searches(3, 4),
-      searches(4, 4),
-      searches(5, 4),
-      searches(6, 4),
-      searches(7, 1),
-      assistant(finalAnswer),
-    ];
-    const { deps, seen } = makeDeps(responses, { execPaid });
+  it("ends at the spend cap: a FRESH wrap-up conversation, degenerating to one hop", async () => {
+    const { deps, seen } = makeDeps([assistant(finalAnswer)], { spendCapped: () => true });
     const run = await runAgent(deps);
-    expect(execPaid).toHaveBeenCalledTimes(MAX_TOOL_CALLS);
-    expect(run.status).toBe("incomplete");
-    expect(run.stoppedAt).toBe("tool-cap");
-    // the hop after cut-off offered only the free notepad
-    expect((seen[6].tools as { function: { name: string } }[]).map((t) => t.function.name)).toEqual(["note_findings"]);
-    // the stray paid call was answered with the budget-exhausted hint, not executed
-    const offResult = seen[7].messages.find((m) => m.role === "tool" && m.content?.includes("budget exhausted"));
-    expect(offResult).toBeTruthy();
-  });
-
-  it("stops at the spend cap with a no-tools wrap-up hop", async () => {
-    const { deps, seen } = makeDeps([assistant(finalAnswer)]);
-    const run = await runAgent({ ...deps, spendCapped: () => true });
     expect(run.status).toBe("incomplete");
     expect(run.stoppedAt).toBe("spend-cap");
-    expect(seen[0].tools).toBeUndefined(); // the wrap-up hop offers no tools at all
-    const last = seen[0].messages.at(-1)!;
-    expect(last.role).toBe("user");
-    expect(last.content).toContain("Answer NOW");
+    // fresh conversation: system + framing user message only — no research transcript
+    expect(seen[0].messages).toHaveLength(2);
+    expect(seen[0].messages[0].role).toBe("system");
+    expect(seen[0].messages[1].content ?? "").toContain("Research notes:");
+    // the wrap-up menu: notepad + fetch (verification) — search_web is NOT offered
+    expect((seen[0].tools as { function: { name: string } }[]).map((t) => t.function.name)).toEqual([
+      "note_findings",
+      "fetch_url",
+    ]);
+    // nothing to commit: the wrap-up answer IS the final answer — one hop
+    expect(seen).toHaveLength(1);
   });
 
-  it("wraps up after max hops", async () => {
-    const responses = Array.from({ length: MAX_HOPS + 1 }, (_, i) =>
-      i === MAX_HOPS ? assistant(finalAnswer) : searches(i, 1),
-    );
-    const { deps } = makeDeps(responses);
+  it("ends research at the wall-clock deadline and wraps up", async () => {
+    let now = 0;
+    const responses = [searches(1, 1), assistant(finalAnswer)];
+    let i = 0;
+    const { deps } = makeDeps([], {
+      clock: () => now,
+      chat: async () => {
+        const next = responses[i++];
+        if (i === 1) {
+          now = RESEARCH_DEADLINE_MS + 1; // the research step consumed the whole deadline
+        }
+        return next;
+      },
+    });
     const run = await runAgent(deps);
     expect(run.status).toBe("incomplete");
-    expect(run.stoppedAt).toBe("max-hops");
+    expect(run.stoppedAt).toBe("deadline");
+    expect(run.findings).toEqual([]);
   });
 
   it("floors a wrap-up that hits the 40 s bound twice, keeping the notes", async () => {
@@ -204,6 +273,7 @@ describe("runAgent", () => {
     let hop = 0;
     const failing: AgentDeps = {
       today,
+      systemPrompt: "test system prompt",
       spendCapped: () => capped,
       execPaid: async () => JSON.stringify({ status: "ok" }),
       // hop 1 takes a note and trips the cap; the wrap-up hop fails on the
@@ -220,7 +290,7 @@ describe("runAgent", () => {
     const run = await runAgent(failing);
     expect(run.status).toBe("incomplete");
     expect(run.stoppedAt).toBe("wrap-up-timeout");
-    expect(run.digest.findings).toEqual([]);
+    expect(run.findings).toEqual([]);
     expect(run.digest.narrative).toContain("40-second limit");
     expect(run.notes).toEqual([{ claim: "a claim" }]);
   });
@@ -231,6 +301,7 @@ describe("runAgent", () => {
     let hop = 0;
     const deps: AgentDeps = {
       today,
+      systemPrompt: "test system prompt",
       spendCapped: () => capped,
       execPaid: async () => JSON.stringify({ status: "ok" }),
       // hop 1 takes a note and trips the cap; the wrap-up hop fails on the seller's upstream
@@ -247,7 +318,7 @@ describe("runAgent", () => {
     const run = await runAgent(deps);
     expect(run.status).toBe("incomplete");
     expect(run.stoppedAt).toBe("wrap-up-failed");
-    expect(run.digest.findings).toEqual([]);
+    expect(run.findings).toEqual([]);
     expect(run.digest.narrative).toContain("seller side");
     expect(run.notes).toEqual([{ claim: "a claim" }]);
   });
@@ -258,7 +329,7 @@ describe("runAgent", () => {
     const run = await runAgent(deps);
     expect(run.status).toBe("incomplete");
     expect(run.stoppedAt).toBe("unparseable-answer");
-    expect(run.digest.findings).toEqual([]);
+    expect(run.findings).toEqual([]);
     expect(run.digest.narrative).toContain("not valid JSON");
     expect(run.notes).toEqual([{ claim: "a claim" }]);
   });
@@ -269,6 +340,7 @@ describe("runAgent", () => {
     let hop = 0;
     const deps: AgentDeps = {
       today,
+      systemPrompt: "test system prompt",
       spendCapped: () => capped,
       execPaid: async () => JSON.stringify({ status: "ok" }),
       // hop 1 takes a note and trips the cap; the wrap-up hop answers in prose, not JSON
@@ -286,5 +358,388 @@ describe("runAgent", () => {
     expect(run.stoppedAt).toBe("unparseable-answer");
     expect(run.digest.narrative).toContain("not valid JSON");
     expect(run.notes).toEqual([{ claim: "a claim" }]);
+  });
+});
+
+describe("report_finding tool", () => {
+  it("answers malformed note_findings arguments with invalid, not a crash", async () => {
+    const bad: ToolCall = { id: "n1", function: { name: "note_findings", arguments: "{not json" } };
+    const { deps } = findingDeps([assistant(null, [bad]), assistant(finalAnswer)]);
+    const run = await runAgent(deps);
+    expect(run.notes).toEqual([]);
+    expect(run.status).toBe("complete");
+  });
+
+  it("calls deps.onFinding for every accepted commit (the WAL hook)", async () => {
+    const onFinding = vi.fn(async (_f: DigestFinding) => {});
+    const { deps } = findingDeps([
+      assistant(null, [call("r1", "report_finding", validFinding("CVE-2026-1") as never)]),
+      assistant(null, [call("r2", "report_finding", validFinding("CVE-2026-2") as never)]),
+      assistant(finalAnswer),
+    ]);
+    await runAgent({ ...deps, onFinding });
+    expect(onFinding).toHaveBeenCalledTimes(2);
+    expect(onFinding.mock.calls.map((c) => c[0].title)).toEqual([
+      validFinding("CVE-2026-1").title,
+      validFinding("CVE-2026-2").title,
+    ]);
+  });
+
+  it("rides every tools menu alongside the notepad", async () => {
+    const { deps, seen } = findingDeps([assistant(finalAnswer)]);
+    await runAgent(deps);
+    expect((seen[0].tools as { function: { name: string } }[]).map((t) => t.function.name)).toEqual([
+      "search_web",
+      "fetch_url",
+      "note_findings",
+      "report_finding",
+    ]);
+  });
+
+  it("logs every tool call with its outcome — free calls are invisible in the paid log", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      const { deps } = findingDeps([
+        assistant(null, [
+          call("n1", "note_findings", { findings: [{ claim: "a claim", status: "open" }] }),
+          call("r1", "report_finding", validFinding("CVE-2026-1") as never),
+          call("r2", "report_finding", { title: "broken" } as never),
+        ]),
+        assistant(finalAnswer),
+      ]);
+      await runAgent(deps);
+      const lines = log.mock.calls.map((c) => String(c[0]));
+      expect(lines.some((l) => l.includes("note_findings ok recorded=1"))).toBe(true);
+      expect(lines.some((l) => l.includes("report_finding ok recorded=1") && l.includes("CVE-2026-1"))).toBe(true);
+      expect(lines.some((l) => l.includes("report_finding invalid") && l.includes("missing required field"))).toBe(
+        true,
+      );
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it("accumulates findings in report order and answers each call with the counter", async () => {
+    const first = validFinding("CVE-2026-1");
+    const second = validFinding("CVE-2026-2");
+    const { deps, seen } = findingDeps([
+      assistant(null, [call("r1", "report_finding", first as never)]),
+      assistant(null, [call("r2", "report_finding", second as never)]),
+      assistant(finalAnswer),
+    ]);
+    const run = await runAgent(deps);
+    expect(run.status).toBe("complete");
+    expect(run.findings).toEqual([first, second]); // report order
+    const r1 = seen[1].messages.find((m) => m.role === "tool" && m.tool_call_id === "r1");
+    const r2 = seen[2].messages.find((m) => m.role === "tool" && m.tool_call_id === "r2");
+    expect(JSON.parse(r1!.content!)).toEqual({ status: "ok", recorded: 1 });
+    expect(JSON.parse(r2!.content!)).toEqual({ status: "ok", recorded: 2 });
+  });
+
+  it("feeds an invalid call back with the reason and does not accumulate it", async () => {
+    const good = validFinding("CVE-2026-1");
+    const { deps, seen } = findingDeps([
+      assistant(null, [call("r1", "report_finding", { title: "no url" } as never)]),
+      assistant(null, [call("r2", "report_finding", good as never)]),
+      assistant(finalAnswer),
+    ]);
+    const run = await runAgent(deps);
+    expect(run.findings).toEqual([good]);
+    const r1 = seen[1].messages.find((m) => m.role === "tool" && m.tool_call_id === "r1");
+    const parsed = JSON.parse(r1!.content!) as { status: string; reasons?: string[] };
+    expect(parsed.status).toBe("invalid");
+    expect(parsed.reasons?.[0]).toContain("missing required field");
+  });
+
+  it("tolerates malformed call arguments (not JSON) as invalid, not a crash", async () => {
+    const bad: ToolCall = { id: "r1", function: { name: "report_finding", arguments: "{not json" } };
+    const { deps } = findingDeps([assistant(null, [bad]), assistant(finalAnswer)]);
+    const run = await runAgent(deps);
+    expect(run.findings).toEqual([]);
+    expect(run.status).toBe("complete");
+  });
+
+  it("commits findings the model deferred: the wrap-up safety net accumulates report_finding calls", async () => {
+    // the observed failure case: research found things, the model never committed them
+    const { deps, seen } = findingDeps(
+      [assistant(null, [call("r1", "report_finding", validFinding("CVE-2026-1") as never)]), assistant(finalAnswer)],
+      { spendCapped: () => true },
+    );
+    const run = await runAgent(deps);
+    expect(run.status).toBe("incomplete");
+    expect(run.stoppedAt).toBe("spend-cap");
+    expect(run.findings).toEqual([validFinding("CVE-2026-1")]); // committed in the wrap-up, not lost
+    // the wrap-up menu carries the free tools + fetch; the framing message carries the notes
+    expect((seen[0].tools as { function: { name: string } }[]).map((t) => t.function.name)).toEqual([
+      "note_findings",
+      "fetch_url",
+      "report_finding",
+    ]);
+    expect(seen[0].messages[1].content ?? "").toContain("(none)"); // no notes, no committed findings yet
+    // the second hop is another wrap-up hop (natural termination came there)
+    expect(seen).toHaveLength(2);
+  });
+
+  it("executes fetch_url in the wrap-up but answers search_web with off", async () => {
+    const execPaid = vi.fn(async (_tc: ToolCall) => JSON.stringify({ status: "ok" }));
+    const { deps, seen } = findingDeps(
+      [
+        assistant(null, [
+          call("s1", "search_web", { q: "x" }),
+          call("f1", "fetch_url", { url: "https://example.org/advisory" }),
+        ]),
+        assistant(finalAnswer),
+      ],
+      { execPaid, spendCapped: () => true },
+    );
+    await runAgent(deps);
+    // verification pays, discovery does not run
+    expect(execPaid).toHaveBeenCalledTimes(1);
+    expect(execPaid.mock.calls[0][0].function.name).toBe("fetch_url");
+    const offResult = seen[1].messages.find((m) => m.role === "tool" && m.tool_call_id === "s1");
+    expect(JSON.parse(offResult!.content!)).toMatchObject({ status: "off" });
+    const fetchResult = seen[1].messages.find((m) => m.role === "tool" && m.tool_call_id === "f1");
+    expect(fetchResult!.content).toContain("ok");
+  });
+
+  it("forces a final narrative hop when the wrap-up keeps committing past the hop limit", async () => {
+    // every wrap-up hop carries tool calls — after MAX_WRAPUP_HOPS, one tool-less hop closes
+    const responses = Array.from({ length: MAX_WRAPUP_HOPS }, (_, i) =>
+      assistant(null, [call(`r${i}`, "report_finding", validFinding(`CVE-2026-${i}`) as never)]),
+    );
+    responses.push(assistant(finalAnswer));
+    const { deps, seen } = findingDeps(responses, { spendCapped: () => true });
+    const run = await runAgent(deps);
+    expect(run.findings).toHaveLength(MAX_WRAPUP_HOPS);
+    // MAX_WRAPUP_HOPS menu hops + the forced tool-less final hop
+    expect(seen).toHaveLength(MAX_WRAPUP_HOPS + 1);
+    expect(seen[MAX_WRAPUP_HOPS].tools).toBeUndefined();
+    const last = seen[MAX_WRAPUP_HOPS].messages.at(-1)!;
+    expect(last.content).toContain("Answer NOW");
+    expect(run.stoppedAt).toBe("spend-cap");
+  });
+
+  it("replays the real failed run's notes through the fresh wrap-up (fixture)", async () => {
+    // the documented failure: 37 real notes, everything deferred, single big-completion
+    // wrap-up hit the 40 s bound. The fresh wrap-up gets the notes as data and works small:
+    // one scripted commit hop, then the narrative — no timeout possible in this shape.
+    const responses = [
+      assistant(null, [call("r1", "report_finding", validFinding("CVE-2026-1") as never)]),
+      assistant(finalAnswer),
+    ];
+    let capped = false;
+    let hop = 0;
+    const deps: AgentDeps = {
+      today,
+      systemPrompt: "test system prompt",
+      spendCapped: () => capped,
+      execPaid: async () => JSON.stringify({ status: "ok" }),
+      findingTool: otConfig.findingTool,
+      validateFindingCall,
+      // research: one hop that notes the fixture notes verbatim, then the cap fires
+      chat: async () => {
+        hop++;
+        if (hop === 1) {
+          return assistant(
+            null,
+            FIXTURE_NOTES.slice(0, 3).map((n, i) =>
+              call(`n${i}`, "note_findings", {
+                findings: [{ claim: n.claim, source_url: n.source_url, status: "answered" }],
+              }),
+            ),
+          );
+        }
+        capped = true;
+        return responses[hop - 2] as AssistantMsg;
+      },
+    };
+    const run = await runAgent(deps);
+    expect(run.notes).toHaveLength(3);
+    expect(run.findings).toEqual([validFinding("CVE-2026-1")]); // the safety net committed from the notes
+    expect(run.digest.narrative).toBe("Nothing new.");
+    expect(run.status).toBe("incomplete");
+  });
+
+  it("keeps reported findings through every floor", async () => {
+    const reported = validFinding("CVE-2026-1");
+    let capped = false;
+    let hop = 0;
+    const deps: AgentDeps = {
+      today,
+      systemPrompt: "test system prompt",
+      spendCapped: () => capped,
+      execPaid: async () => JSON.stringify({ status: "ok" }),
+      findingTool: otConfig.findingTool,
+      // the reported finding trips the cap, so the next iteration is the wrap-up — whose
+      // chat throws the twin's 40 s bound on both attempts (the digest-level retry)
+      validateFindingCall: (args) => {
+        const f = validateFindingCall(args);
+        capped = true;
+        return f;
+      },
+      chat: async () => {
+        hop++;
+        if (hop === 1) {
+          return assistant(null, [call("r1", "report_finding", reported as never)]);
+        }
+        throw new Error('llm seller HTTP 500: {"error":"LLM completion exceeded the twin\'s 40 s bound"}');
+      },
+    };
+    const run = await runAgent(deps);
+    expect(run.status).toBe("incomplete");
+    expect(run.stoppedAt).toBe("wrap-up-timeout");
+    expect(run.findings).toEqual([reported]); // the wrap-up only ever owed the narrative
+  });
+});
+
+describe("batched report_finding", () => {
+  it("accepts the batched findings shape (up to 3) in one call", async () => {
+    const batch = { findings: [validFinding("CVE-2026-1"), validFinding("CVE-2026-2")] };
+    const { deps, seen } = findingDeps([
+      assistant(null, [call("r1", "report_finding", batch as never)]),
+      assistant(finalAnswer),
+    ]);
+    const run = await runAgent(deps);
+    expect(run.findings).toHaveLength(2);
+    const r1 = seen[1].messages.find((m) => m.role === "tool" && m.tool_call_id === "r1");
+    expect(JSON.parse(r1!.content!)).toEqual({ status: "ok", recorded: 2 });
+  });
+
+  it("still accepts a single finding object without the array (defensive shape)", async () => {
+    const { deps } = findingDeps([
+      assistant(null, [call("r1", "report_finding", validFinding("CVE-2026-1") as never)]),
+      assistant(finalAnswer),
+    ]);
+    const run = await runAgent(deps);
+    expect(run.findings).toEqual([validFinding("CVE-2026-1")]);
+  });
+
+  it("commits the valid part of a mixed batch and reports the rejection count", async () => {
+    const batch = { findings: [validFinding("CVE-2026-1"), { title: "broken" }] };
+    const { deps, seen } = findingDeps([
+      assistant(null, [call("r1", "report_finding", batch as never)]),
+      assistant(finalAnswer),
+    ]);
+    const run = await runAgent(deps);
+    expect(run.findings).toEqual([validFinding("CVE-2026-1")]);
+    const r1 = seen[1].messages.find((m) => m.role === "tool" && m.tool_call_id === "r1");
+    const parsed = JSON.parse(r1!.content!) as { status: string; recorded: number; rejected: number };
+    expect(parsed).toMatchObject({ status: "ok", recorded: 1, rejected: 1 });
+  });
+
+  it("answers an all-invalid batch with the reasons", async () => {
+    const batch = { findings: [{ title: "broken one" }, { title: "broken two" }] };
+    const { deps, seen } = findingDeps([
+      assistant(null, [call("r1", "report_finding", batch as never)]),
+      assistant(finalAnswer),
+    ]);
+    const run = await runAgent(deps);
+    expect(run.findings).toEqual([]);
+    const r1 = seen[1].messages.find((m) => m.role === "tool" && m.tool_call_id === "r1");
+    const parsed = JSON.parse(r1!.content!) as { status: string; reasons?: string[] };
+    expect(parsed.status).toBe("invalid");
+    expect(parsed.reasons).toHaveLength(2);
+  });
+
+  it("nudges every 3rd step while notes exist and no finding was committed", async () => {
+    // steps 1-2 take notes; step 3 top injects the nudge; the model then commits
+    const responses = [
+      assistant(null, [call("n1", "note_findings", { findings: [{ claim: "a", status: "open" }] })]),
+      assistant(null, [call("n2", "note_findings", { findings: [{ claim: "b", status: "open" }] })]),
+      assistant(null, [call("r1", "report_finding", validFinding("CVE-2026-1") as never)]),
+      assistant(finalAnswer),
+    ];
+    const { deps, seen } = findingDeps(responses);
+    const run = await runAgent(deps);
+    const nudge = seen[2].messages.find((m) => m.role === "user" && (m.content ?? "").includes("committed none"));
+    expect(nudge).toBeTruthy();
+    expect(nudge!.content).toContain("You have noted 2 findings");
+    expect(run.findings).toEqual([validFinding("CVE-2026-1")]); // the nudge did its job
+  });
+
+  it("answers wrap-up fetches past the verification budget with off, not executed", async () => {
+    const execPaid = vi.fn(async (_tc: ToolCall) => JSON.stringify({ raw: "page text" }));
+    // one hop with 12 fetch calls: the first MAX_WRAPUP_FETCHES run, the rest are answered off
+    const calls = Array.from({ length: 12 }, (_, i) => call(`f${i}`, "fetch_url", { url: `https://example.org/${i}` }));
+    const { deps, seen } = findingDeps([assistant(null, calls), assistant(finalAnswer)], {
+      execPaid,
+      spendCapped: () => true,
+    });
+    await runAgent(deps);
+    expect(execPaid).toHaveBeenCalledTimes(MAX_WRAPUP_FETCHES);
+    const off = seen[1].messages.filter(
+      (m) => m.role === "tool" && (m.content ?? "").includes("verification budget is exhausted"),
+    );
+    expect(off).toHaveLength(2);
+  });
+
+  it("compacts wrap-up fetch results after the hop that used them", async () => {
+    const execPaid = vi.fn(async (_tc: ToolCall) => JSON.stringify({ raw: "page text" }));
+    const { deps, seen } = findingDeps(
+      [
+        assistant(null, [call("f1", "fetch_url", { url: "https://example.org/a" })]),
+        assistant(null, [
+          call("r1", "report_finding", validFinding("CVE-2026-1") as never),
+          call("f2", "fetch_url", { url: "https://example.org/b" }),
+        ]),
+        assistant(finalAnswer),
+      ],
+      { execPaid, spendCapped: () => true },
+    );
+    const run = await runAgent(deps);
+    expect(run.findings).toEqual([validFinding("CVE-2026-1")]);
+    // at hop 3: the hop-1 fetch is a stub, the hop-2 fetch is still raw for its one visible hop
+    const f1 = seen[2].messages.find((m) => m.role === "tool" && m.tool_call_id === "f1");
+    const f2 = seen[2].messages.find((m) => m.role === "tool" && m.tool_call_id === "f2");
+    expect(JSON.parse(f1!.content!)).toMatchObject({ compacted: true });
+    expect(JSON.parse(f2!.content!)).not.toMatchObject({ compacted: true });
+  });
+
+  it("logs batched report_finding with the finding titles", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      const batch = { findings: [validFinding("CVE-2026-1"), validFinding("CVE-2026-2")] };
+      const { deps } = findingDeps([
+        assistant(null, [call("r1", "report_finding", batch as never)]),
+        assistant(finalAnswer),
+      ]);
+      await runAgent(deps);
+      const line = log.mock.calls.map((c) => String(c[0])).find((l) => l.includes("report_finding ok recorded=2"));
+      expect(line).toBeTruthy();
+      expect(line).toContain("CVE-2026-1");
+      expect(line).toContain("CVE-2026-2");
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it("does not nudge once a finding was committed", async () => {
+    const responses = [
+      assistant(null, [call("r1", "report_finding", validFinding("CVE-2026-1") as never)]),
+      searches(2, 1),
+      searches(3, 1),
+      searches(4, 1),
+      assistant(finalAnswer),
+    ];
+    const { deps, seen } = findingDeps(responses);
+    await runAgent(deps);
+    for (const call of seen) {
+      const nudge = call.messages.find((m) => m.role === "user" && (m.content ?? "").includes("committed none"));
+      expect(nudge).toBeUndefined();
+    }
+  });
+});
+
+describe("tool-menu byte budget", () => {
+  // The llm seller caps the serialized tools array (bunny_js/src/llm_schemas.ts
+  // MAX_TOOLS_BYTES); the menu the loop actually sends is measured here, never guessed.
+  const MAX_TOOLS_BYTES = 8192;
+
+  it("every digest's full tool menu fits the seller's byte cap", () => {
+    for (const config of [otConfig, fiConfig]) {
+      const menu = [...PAID_TOOLS, noteFindingsTool, config.findingTool];
+      const bytes = JSON.stringify(menu).length;
+      expect(bytes, `${config.id} menu is ${bytes} bytes`).toBeLessThanOrEqual(MAX_TOOLS_BYTES);
+    }
   });
 });

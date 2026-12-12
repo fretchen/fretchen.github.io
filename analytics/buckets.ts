@@ -22,6 +22,33 @@ const MAX_PAGES_PER_DAY = 500;
 const MAX_CAS_ATTEMPTS = 3;
 
 /**
+ * Cap on S3 GETs in flight at once. `readDayFromHourly` reads 24 keys per day and
+ * `rebuildDays` up to `HOURLY_FALLBACK_DAYS` days — fired all at once that is 336
+ * concurrent requests, which Object Storage answers with 408s and stalls past the
+ * client's 10s timeout (the 2026-12 /stats outage: one timed-out key rejected the
+ * whole `Promise.all` and the request 500'd). Keys are still all read, just bounded.
+ */
+export const MAX_CONCURRENT_READS = 16;
+
+/** Order-preserving `Promise.all` with at most `limit` calls in flight. */
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const index = next++;
+      results[index] = await fn(items[index], index);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
+
+/**
  * How far back `stats.ts` will reconstruct a day from its hourly buckets when
  * it's missing from the rollups, and how far back the cron looks for holes to
  * fill. Deliberately double the weekly cron cadence, so one missed run
@@ -127,19 +154,28 @@ function topPages(pages: Record<string, number>, limit = MAX_PAGES_PER_DAY): Rec
  * so the cron can tell "nothing happened" from "not compacted yet".
  */
 export async function readDayFromHourly(store: HitStorage, site: string, day: string): Promise<DayBucket | null> {
-  const results = await Promise.all(hourKeys(site, day).map((key) => store.getWithMeta(key)));
+  // Bounded (see MAX_CONCURRENT_READS), and a failed or unreadable hour key counts as
+  // absent: it undercounts that hour but never fails the day — the same "a lost count
+  // is fine" rule as hit.ts's CAS give-up.
+  const buckets = await mapWithConcurrency(hourKeys(site, day), MAX_CONCURRENT_READS, async (key) => {
+    try {
+      const result = await store.getWithMeta(key);
+      return result ? (JSON.parse(result.body) as HourBucket) : null;
+    } catch {
+      return null;
+    }
+  });
 
   let hits = 0;
   let landings = 0;
   let found = false;
   const pages: Record<string, number> = {};
 
-  for (const result of results) {
-    if (!result) {
+  for (const bucket of buckets) {
+    if (!bucket) {
       continue;
     }
     found = true;
-    const bucket = JSON.parse(result.body) as HourBucket;
     hits += bucket.hits ?? 0;
     landings += bucket.landings ?? 0; // 0 for hours written before this field existed
     mergePages(pages, bucket.pages ?? {});
@@ -160,7 +196,9 @@ export async function readRollupDays(
   from: string,
   to: string,
 ): Promise<Record<string, DayBucket>> {
-  const rollups = await Promise.all(monthsInRange(from, to).map((month) => readRollup(store, site, month)));
+  const rollups = await mapWithConcurrency(monthsInRange(from, to), MAX_CONCURRENT_READS, (month) =>
+    readRollup(store, site, month),
+  );
 
   const days: Record<string, DayBucket> = {};
   for (const rollup of rollups) {
@@ -248,9 +286,16 @@ export async function rebuildDays(
 ): Promise<RebuildResult> {
   const result: RebuildResult = { rebuilt: {}, written: [], empty: [], failed: [] };
 
-  const buckets = await Promise.all(candidates.map((day) => readDayFromHourly(store, site, day)));
+  // Days are read one at a time so the whole rebuild shares the single
+  // MAX_CONCURRENT_READS budget (each day's 24 keys are bounded inside
+  // readDayFromHourly); readDayFromHourly treats failed keys as absent, so a
+  // read can no longer reject the batch.
+  const buckets: (DayBucket | null)[] = [];
+  for (const day of candidates) {
+    buckets.push(await readDayFromHourly(store, site, day));
+  }
 
-  const writes = candidates.map(async (day, index) => {
+  await mapWithConcurrency(candidates, MAX_CONCURRENT_READS, async (day, index) => {
     const bucket = buckets[index];
     if (!bucket) {
       result.empty.push(day);
@@ -272,7 +317,6 @@ export async function rebuildDays(
       result.failed.push(day);
     }
   });
-  await Promise.all(writes);
 
   return result;
 }

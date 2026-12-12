@@ -14,6 +14,11 @@ export class MemoryHitStorage implements HitStorage {
   failNextPuts = 0;
   /** Makes every `putConditional` throw, to prove a failed cache warm can't fail a read. */
   throwOnPut = false;
+  /** Keys that reject on read, to simulate S3 timeouts on specific objects. */
+  readonly failGetKeys = new Set<string>();
+  /** In-flight and peak in-flight `getWithMeta` calls — lets tests assert the read bound. */
+  inFlightGets = 0;
+  maxInFlightGets = 0;
 
   constructor(seed: Record<string, unknown> = {}) {
     for (const [key, value] of Object.entries(seed)) {
@@ -27,8 +32,19 @@ export class MemoryHitStorage implements HitStorage {
 
   async getWithMeta(key: string): Promise<GetResult | null> {
     this.gets.push(key);
-    const body = this.objects.get(key);
-    return body === undefined ? null : { body, etag: this.etagOf(body) };
+    this.inFlightGets++;
+    this.maxInFlightGets = Math.max(this.maxInFlightGets, this.inFlightGets);
+    try {
+      if (this.failGetKeys.has(key)) {
+        throw new Error("simulated S3 timeout");
+      }
+      // Yield so concurrent callers actually overlap and the peak is observable.
+      await new Promise((resolve) => setImmediate(resolve));
+      const body = this.objects.get(key);
+      return body === undefined ? null : { body, etag: this.etagOf(body) };
+    } finally {
+      this.inFlightGets--;
+    }
   }
 
   async putConditional(key: string, body: string, opts: PutOpts): Promise<PutResult> {

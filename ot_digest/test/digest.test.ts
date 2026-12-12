@@ -445,7 +445,8 @@ describe("runDigest (fake buyer)", () => {
       ],
     };
     const proseMsg = { role: "assistant" as const, content: "Nothing new this fortnight — see my notes." };
-    const buyer = makeBuyer(store, [toolMsg, proseMsg]);
+    // prose twice: the kit's one strict JSON-only retry hop runs between them, then floors
+    const buyer = makeBuyer(store, [toolMsg, proseMsg, { ...proseMsg, content: "still prose, sorry" }]);
     const { artifact, added } = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now }, otConfig);
     expect(artifact.status).toBe("incomplete");
     expect(artifact.stoppedAt).toBe("unparseable-answer");

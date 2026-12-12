@@ -152,6 +152,9 @@ export interface AgentDeps<F = unknown> {
   onWrapUpFailure?: (err: unknown, reason: "spend-cap" | "deadline") => WrapUpFailure;
   /** Floor for a final answer that is not valid JSON (nothing further charged). */
   unparseableFloor?: (err: unknown) => FinalAnswer;
+  /** The strict retry instruction sent when the final answer was prose instead of the
+   *  contracted JSON — one tool-less retry hop runs before the floor. */
+  retryFinalMessage?: string;
 }
 
 export interface RunResult<F = unknown> {
@@ -357,6 +360,41 @@ function finalAnswer<F>(content: string | null, reason: StopReason, deps: AgentD
   }
 }
 
+const defaultRetryFinalMessage =
+  "Your last message was not valid JSON. Answer again with ONLY the final JSON object " +
+  '(e.g. {"narrative": "..."}) — no prose, no markdown fences, nothing outside the JSON.';
+
+/** Parse the final answer; on prose (SyntaxError) run ONE strict tool-less retry hop before
+ *  flooring. Long narratives drift into prose on the last hop — the retry is the cheap fix
+ *  (one call) and the floor stays as the backstop. In the research loop the retry respects
+ *  the spend cap; in the wrap-up it may overshoot like every wrap-up hop. */
+async function parseFinalWithRetry<F>(
+  deps: AgentDeps<F>,
+  messages: ChatMessage[],
+  content: string | null,
+  reason: StopReason,
+  allowOvershoot: boolean,
+): Promise<WrapUpFailure> {
+  try {
+    return { answer: parseFinal(content), stoppedAt: reason };
+  } catch (err) {
+    if (!(err instanceof SyntaxError)) {
+      throw err;
+    }
+    if (!allowOvershoot && deps.spendCapped()) {
+      return {
+        answer: deps.unparseableFloor?.(err) ?? defaultUnparseableFloor(err),
+        stoppedAt: "unparseable-answer",
+      };
+    }
+    messages.push({ role: "user", content: deps.retryFinalMessage ?? defaultRetryFinalMessage });
+    const msg = await deps.chat(messages, undefined);
+    messages.push(msg);
+    // a second prose answer floors for good
+    return finalAnswer(msg.content, reason, deps);
+  }
+}
+
 /**
  * The wrap-up phase, run when a research guard fires (spend cap or wall-clock deadline) — a
  * FRESH, small conversation, not the research transcript:
@@ -424,7 +462,7 @@ async function wrapUp<F>(
     const calls = msg.tool_calls ?? [];
     if (calls.length === 0) {
       // natural termination: the model's answer without tool calls IS the final answer
-      return finalAnswer(msg.content, reason, deps);
+      return parseFinalWithRetry(deps, messages, msg.content, reason, true);
     }
     for (const tc of calls) {
       const free = await freeToolResult(tc, deps, acc);
@@ -463,7 +501,7 @@ async function wrapUp<F>(
   } catch (err) {
     return deps.onWrapUpFailure?.(err, reason) ?? defaultOnWrapUpFailure(err);
   }
-  return finalAnswer(msg.content, reason, deps);
+  return parseFinalWithRetry(deps, messages, msg.content, reason, true);
 }
 
 export async function runAgent<F>(deps: AgentDeps<F>): Promise<RunResult<F>> {
@@ -535,27 +573,14 @@ export async function runAgent<F>(deps: AgentDeps<F>): Promise<RunResult<F>> {
     messages.push(msg);
     const toolCalls = msg.tool_calls ?? [];
     if (toolCalls.length === 0) {
-      let answer: FinalAnswer;
-      try {
-        answer = parseFinal(msg.content);
-      } catch (err) {
-        // Prose instead of the contracted JSON: floor the run (notes kept), do not crash.
-        if (!(err instanceof SyntaxError)) {
-          throw err;
-        }
-        return {
-          answer: deps.unparseableFloor?.(err) ?? defaultUnparseableFloor(err),
-          findings: acc.findings,
-          status: "incomplete",
-          stoppedAt: "unparseable-answer",
-          notes: acc.notes,
-        };
-      }
+      // natural termination: the model's answer without tool calls IS the final answer —
+      // with one strict JSON-only retry hop before the unparseable floor (prose happens)
+      const final = await parseFinalWithRetry(deps, messages, msg.content, "done", false);
       return {
-        answer,
+        answer: final.answer,
         findings: acc.findings,
-        status: "complete",
-        stoppedAt: "done",
+        status: final.stoppedAt === "done" ? "complete" : "incomplete",
+        stoppedAt: final.stoppedAt,
         notes: acc.notes,
       };
     }

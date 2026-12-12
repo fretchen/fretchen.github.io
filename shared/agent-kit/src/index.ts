@@ -6,6 +6,7 @@
  * See README.md for the build-order rule and a usage sketch.
  */
 export * from "./store.js";
+export * from "./memory.js";
 export * from "./buyer.js";
 export * from "./loop.js";
 export * from "./parse.js";

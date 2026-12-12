@@ -7,9 +7,16 @@
  * and are filled here at call time, over the template the digest config supplies
  * (digest-config.ts).
  */
-export function fillPrompt(template: string, today: string, windowDays: number, known = "nothing yet"): string {
+export function fillPrompt(
+  template: string,
+  today: string,
+  windowDays: number,
+  known = "nothing yet",
+  memory = "",
+): string {
   return template
     .replaceAll("${TODAY}", today)
     .replaceAll("${WINDOW_DAYS}", String(windowDays))
-    .replaceAll("${KNOWN}", known);
+    .replaceAll("${KNOWN}", known)
+    .replaceAll("${MEMORY}", memory);
 }

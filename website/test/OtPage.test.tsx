@@ -261,6 +261,27 @@ describe("OT digest page", () => {
     expect(screen.getByText(/Loading digest/)).toBeInTheDocument();
   });
 
+  it("hides deep-dive findings from the 14-day list (scope filter)", () => {
+    mockUseOtFindings.mockReturnValue(
+      findingsResult(
+        store([
+          finding(),
+          finding({
+            title: "CVE-2020-1111: Sungrow SH5k-20 dongle open Wi-Fi (history)",
+            url: "https://nvd.nist.gov/vuln/detail/CVE-2020-1111",
+            date: "2020-01-15",
+            vendor: "Sungrow",
+            scope: "deepdive",
+          }),
+        ]),
+      ),
+    );
+    render(<Page />);
+    expect(screen.getByText(/CVE-2026-80304/)).toBeInTheDocument();
+    expect(screen.queryByText(/CVE-2020-1111/)).not.toBeInTheDocument();
+    expect(screen.getByText(/1 finding in the catalog/)).toBeInTheDocument(); // only the window one
+  });
+
   it("defaults to the solar topic: vendor section and how-this-is-made link, no FI content", () => {
     render(<Page />);
     expect(screen.getByText("OT Security Digest")).toBeInTheDocument();

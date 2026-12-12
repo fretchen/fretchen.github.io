@@ -273,8 +273,11 @@ export default function Page() {
   const { data: store, isPending, error } = isOt ? ot : fi;
   const heading = HEADINGS[topic];
 
-  const findings = [...(store?.findings ?? [])].sort(byRelevance);
-  const stats = isOt ? vendorStats(ot.data?.findings ?? []) : [];
+  // The 14-day view shows window findings only; deep-dive history stays in the catalog
+  // (and later in the vendor cards) but must not flood this list.
+  const windowFindings = (store?.findings ?? []).filter((f) => f.scope !== "deepdive");
+  const findings = [...windowFindings].sort(byRelevance);
+  const stats = isOt ? vendorStats(windowFindings) : [];
 
   return (
     <div className={container}>

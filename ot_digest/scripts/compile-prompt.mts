@@ -23,6 +23,11 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const PROMPTS = [
   { md: "prompts/digest.md", out: "prompt.generated.ts", exportName: "DIGEST_PROMPT_MD" },
   { md: "prompts/fi-digest.md", out: "fi-prompt.generated.ts", exportName: "FI_DIGEST_PROMPT_MD" },
+  {
+    md: "prompts/vendor-deepdive.md",
+    out: "vendor-deepdive-prompt.generated.ts",
+    exportName: "VENDOR_DEEPDIVE_PROMPT_MD",
+  },
 ] as const;
 
 export interface PromptFile {

@@ -64,6 +64,10 @@ export interface DigestFinding {
   impact?: string;
   /** Set by the listing-URL gate (agent.ts) when the cited url is an index page. */
   urlIsListing?: boolean;
+  /** Which report produced this finding: the periodic window digest ("window") or a manual
+   *  vendor deep-dive ("deepdive"). Stamped by the digest config at ingest, never by the model;
+   *  readers use it to keep the 14-day view clean while the catalog accumulates history. */
+  scope?: "window" | "deepdive";
   /** ISO timestamp of the run that first added this url. Stamped on merge, never by the model. */
   firstSeen?: string;
 }

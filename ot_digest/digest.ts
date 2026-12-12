@@ -13,6 +13,7 @@
  * which the handler turns into a 500 with the error logged.
  */
 import { makeLlmChat, makeWebExec, wrapSellerFetch } from "@fretchen/agent-kit";
+import type { AgentTool } from "@fretchen/notes";
 import { markListingUrls, onWrapUpFailure, runAgent, unparseableFloor } from "./agent.js";
 import { otConfig, type DigestConfig } from "./digest-config.js";
 import { createBuyer, SpendLedger, SPEND_CAP, type Buyer } from "./buyer.js";
@@ -26,6 +27,7 @@ import {
   mergeFindings,
   storeKeys,
   STORE_PUT_OPTS,
+  type StoreKeys,
   type DigestArtifact,
   type DigestFinding,
   type KeyValueStore,
@@ -90,6 +92,25 @@ export interface RunDigestOpts {
    *  here, no matter when the run physically executes. Default: today. Pass an older date to
    *  re-run a past window (e.g. after a prompt improvement) without shifting it. */
   asOf?: string;
+  /** Store keys override — a deep-dive shares the digest's catalog (`storeKey`) but writes its
+   *  artifacts and latest-pointer under its own prefix. Default: `storeKeys(config.id)`. */
+  keys?: StoreKeys;
+  /** Persistent memory binding (see @fretchen/agent-kit memory.ts): the tool rides every menu
+   *  as a free tool, commits WAL, and `rendered` is injected into the system prompt's
+   *  `${MEMORY}` placeholder. Absent = no memory, no `${MEMORY}` content. */
+  memory?: MemoryBinding;
+  /** Deep-dive seed candidates (CVE ids with dates) for the task message — only used when the
+   *  config overrides `taskMessage`. */
+  candidates?: string;
+  /** Restrict the known-catalog prompt context to one vendor (deep-dives). */
+  knownVendor?: string;
+}
+
+/** The memory wiring a run gets: the free tool plus its commit and its rendered prompt text. */
+export interface MemoryBinding {
+  tool: AgentTool;
+  commit: (update: unknown) => Promise<unknown>;
+  rendered: string;
 }
 
 export interface RunDigestResult {
@@ -103,10 +124,11 @@ export interface RunDigestResult {
  *  one line per finding (ids — vendor, product, publication date). 30 days by publication
  *  date cover the window overlap plus one re-run; capped at 50 lines to bound the system
  *  prompt. Id-less findings (research reports) key on their url. */
-export function knownCatalog(prev: OtStore, asOf: string): string {
+export function knownCatalog(prev: OtStore, asOf: string, vendor?: string): string {
   const cutoff = new Date(Date.parse(asOf) - 30 * 24 * 3600 * 1000).toISOString().slice(0, 10);
   const lines = prev.findings
     .filter((f) => f.date >= cutoff)
+    .filter((f) => !vendor || (f.vendor ?? "").toLowerCase().includes(vendor.toLowerCase()))
     .sort((a, b) => b.date.localeCompare(a.date))
     .slice(0, 50)
     .map((f) => {
@@ -146,6 +168,8 @@ export function makeFindingValidator(config: DigestConfig): (args: unknown) => D
       f.fleetScenario = false;
     }
     config.validateFinding(f);
+    // The report scope is stamped by the config, never trusted from the model.
+    f.scope = config.scope ?? "window";
     return f;
   };
 }
@@ -154,7 +178,7 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts, config: Dige
   const now = opts.now ?? new Date();
   const runAt = now.toISOString();
   const asOf = opts.asOf ?? runAt.slice(0, 10);
-  const keys = storeKeys(config.id);
+  const keys = opts.keys ?? storeKeys(config.id);
   const store = opts.store ?? defaultStore;
   if (!opts.buyer && !opts.privateKey) {
     throw new Error("runDigest needs a privateKey or an injected buyer");
@@ -174,7 +198,22 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts, config: Dige
   // truncated before replaying: tool results are input tokens on every later hop, and the
   // seller caps the messages array (MAX_MESSAGES_BYTES) and the tools array (MAX_TOOLS_BYTES)),
   // recording the charge in the ledger.
-  const execTool = makeWebExec({ fetchWithPayment, sellerUrl: WEB_SELLER, ledger });
+  const webExec = makeWebExec({ fetchWithPayment, sellerUrl: WEB_SELLER, ledger });
+  const memory = opts.memory;
+  // Free tools ride execTool without the spend cap: update_memory commits the persistent
+  // memory WAL-style; everything else is a paid web-seller call.
+  const execTool = async (call: Parameters<typeof webExec>[0]): Promise<string> => {
+    if (memory && call.function.name === memory.tool.function.name) {
+      try {
+        const args = JSON.parse(call.function.arguments) as { update?: unknown };
+        const doc = (await memory.commit(args.update)) as { rounds?: number };
+        return JSON.stringify({ status: "ok", rounds: doc?.rounds ?? 0 });
+      } catch (err) {
+        return JSON.stringify({ status: "invalid", reason: String((err as Error).message).slice(0, 300) });
+      }
+    }
+    return webExec(call);
+  };
 
   console.log(
     `${config.id}-digest run ${runAt} | window ending ${asOf} | buyer ${buyer.address} | ${buyer.token.symbol}`,
@@ -205,8 +244,12 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts, config: Dige
     chat,
     execTool,
     spendCapped: () => ledger.spendCapped(),
-    taskMessage: `Produce the digest for the last ${config.windowDays} days ending ${asOf}. Use search_web and fetch_url for the research.`,
-    systemPrompt: config.fillPrompt(asOf, knownCatalog(prev, asOf)),
+    isPaidTool: memory ? (call) => call.function.name !== memory.tool.function.name : undefined,
+    freeTools: memory ? [memory.tool] : undefined,
+    taskMessage:
+      config.taskMessage?.(asOf, { candidates: opts.candidates }) ??
+      `Produce the digest for the last ${config.windowDays} days ending ${asOf}. Use search_web and fetch_url for the research.`,
+    systemPrompt: config.fillPrompt(asOf, knownCatalog(prev, asOf, opts.knownVendor), memory?.rendered),
     findingTool: config.findingTool,
     validateFindingCall,
     onFinding,

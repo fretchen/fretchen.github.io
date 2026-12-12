@@ -16,6 +16,9 @@ export default tseslint.config(
       // this directory — but locally, `npm run build` then `npm run lint` makes eslint walk
       // ~300 minified chunks and appear to hang.
       "build/",
+      // Coverage output (gitignored) — same story as build/: CI lints before tests, but a
+      // local `npm run check` leaves it behind for the next lint run.
+      "coverage/",
       "scaleway/*",
       // Temporary compiled files
       "**/*.ts.build-*.mjs",

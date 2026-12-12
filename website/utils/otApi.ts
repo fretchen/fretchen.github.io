@@ -48,6 +48,10 @@ export interface OtFinding {
   urlIsListing?: boolean;
   /** ISO timestamp of the run that added this url to the catalog. */
   firstSeen?: string;
+  /** Which report produced this finding: "window" (the periodic digest) or "deepdive" (a
+   *  manual vendor deep-dive). The 14-day view filters deep-dive entries out; the vendor
+   *  history shows everything. Absent on entries from before the field existed (= window). */
+  scope?: "window" | "deepdive";
 }
 
 export interface OtStore {
@@ -116,6 +120,8 @@ export interface FiFinding {
   urlIsListing?: boolean;
   /** ISO timestamp of the run that first added this url to the catalog. */
   firstSeen?: string;
+  /** Which report produced this finding — see OtFinding.scope. */
+  scope?: "window" | "deepdive";
 }
 
 export interface FiStore {

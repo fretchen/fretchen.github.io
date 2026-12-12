@@ -14,6 +14,7 @@
  *   `+00:00` offsets, this side writes `Z` — both parse with `new Date(...)`; see utils.toDate.
  */
 import { z } from "zod";
+import { isAllowedPageUrl } from "./utils.js";
 
 /** ISO 8601 datetime as stored in the JSON state. */
 export const datetimeStr = z.string();
@@ -148,9 +149,13 @@ export type Performance = z.infer<typeof performanceSchema>;
 // --- The Monday LLM loop's contracts --------------------------------------------------------
 
 /** One draft as committed through the `commit_drafts` finding tool (id/created/status/link
- *  are stamped deterministically by the agent, never by the model). */
+ *  are stamped deterministically by the agent, never by the model). page_url must be the
+ *  site's own https page — the model is steerable by fetched web content (prompt injection),
+ *  and a committed URL is rendered in the owner UI. */
 export const proposedDraftSchema = z.looseObject({
-  page_url: z.string(),
+  page_url: z.string().refine(isAllowedPageUrl, {
+    message: "must be an https page on fretchen.eu or www.fretchen.eu",
+  }),
   page_title: z.string().optional(),
   channel: z.enum(["mastodon", "bluesky"]),
   language: z.string().default("en"),
@@ -171,11 +176,19 @@ export const growthAnswerSchema = z.looseObject({
 });
 export type GrowthAnswer = z.infer<typeof growthAnswerSchema>;
 
+/** The commit-time URL rule for one best-pages entry: the site's own https page. The STATE
+ *  schema (pageForSocialSchema) stays loose for parity with the growthapi/website readers; the
+ *  TOOL contract enforces — a javascript:-style URL must never persist into the owner UI. */
+const commitPageForSocialSchema = pageForSocialSchema.refine((p) => isAllowedPageUrl(p.url), {
+  message: "url must be an https page on fretchen.eu or www.fretchen.eu",
+  path: ["url"],
+});
+
 /** One commit_insights call: the weekly growth opportunities + the best-pages candidate
  *  list. At least one opportunity is required — an empty commit is rejected, so a successful
  *  commit can never clobber the previous week's insights with nothing. */
 export const insightsCommitSchema = z.looseObject({
   growth_opportunities: z.array(z.string()).min(1),
-  best_pages_for_social: z.array(pageForSocialSchema).max(5).optional(),
+  best_pages_for_social: z.array(commitPageForSocialSchema).max(5).optional(),
 });
 export type InsightsCommit = z.infer<typeof insightsCommitSchema>;

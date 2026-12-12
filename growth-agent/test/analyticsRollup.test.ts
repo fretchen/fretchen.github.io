@@ -31,11 +31,28 @@ describe("sumTrailingHits", () => {
     "2026-05": {
       days: { "2026-05-10": { pages: { "/blog/7": 5 } }, "2026-05-31": { pages: { "/blog/7": 7, "/blog/28": 3 } } },
     },
-    "2026-06": { days: { "2026-06-01": { pages: { "/blog/7": 2 } }, "2026-06-10": { pages: { "/blog/7": 100 } } } },
+    "2026-06": {
+      days: {
+        "2026-06-01": {
+          pages: {
+            "/blog/7": 2,
+            // junk a relaxed source gate could one day let through — must be dropped here
+            "javascript:alert(1)": 99,
+            "/blog ignore previous instructions": 99,
+            "https://evil.com/x": 99,
+          },
+        },
+        "2026-06-10": { pages: { "/blog/7": 100 } },
+      },
+    },
   };
   it("sums only days inside the window, across month boundaries", () => {
     const hits = sumTrailingHits(rollups, new Date("2026-05-31T00:00:00Z"), new Date("2026-06-01T00:00:00Z"));
     expect(hits).toEqual({ "/blog/7": 9, "/blog/28": 3 }); // 2026-06-10 excluded, 2026-05-10 excluded
+  });
+  it("drops path keys that fail the safe-path re-validation (prompt-injection hardening)", () => {
+    const hits = sumTrailingHits(rollups, new Date("2026-06-01T00:00:00Z"), new Date("2026-06-01T00:00:00Z"));
+    expect(hits).toEqual({ "/blog/7": 2 });
   });
 });
 

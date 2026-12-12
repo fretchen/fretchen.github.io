@@ -12,6 +12,16 @@ import { loadModel, saveModel, KEYS } from "./store.js";
 export const ANALYTICS_SITE = "fretchen.eu"; // matches analytics/hit.ts's own hardcoded SITE
 export const PAGE_TRAFFIC_WINDOW_DAYS = 30; // matches the per-post metrics refresh window
 
+/** Mirrors analytics/hit.ts's sanitizePath (strict path charset, ≤ 200 chars): an independent
+ *  re-validation, so a future source-side relaxation can never replay visitor-chosen text into
+ *  the LLM's context through read_analytics. Non-safe keys are dropped at the merge; the raw
+ *  rollups keep everything. */
+const SAFE_PATH_KEY_RE = /^\/[\w/.\-~%]*$/;
+const MAX_PATH_KEY_LENGTH = 200;
+
+const isSafePathKey = (path: string): boolean =>
+  path.length <= MAX_PATH_KEY_LENGTH && SAFE_PATH_KEY_RE.test(path);
+
 /** Every YYYY-MM the [start, end] range touches, inclusive. */
 export function monthsBetween(start: Date, end: Date): string[] {
   const months: string[] = [];
@@ -57,6 +67,9 @@ export function sumTrailingHits(
     for (const [day, bucket] of Object.entries(rollup.days ?? {})) {
       if (day >= startIso && day <= endIso) {
         for (const [path, hits] of Object.entries(bucket.pages ?? {})) {
+          if (!isSafePathKey(path)) {
+            continue;
+          }
           hitsByPage[path] = (hitsByPage[path] ?? 0) + hits;
         }
       }

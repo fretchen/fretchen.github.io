@@ -8,12 +8,10 @@
  * defense-in-depth, but a compromised registry can no longer redirect the agent's outbound
  * fetches to e.g. a cloud metadata endpoint.
  */
-import { normalizeUrl } from "./utils.js";
+import { ALLOWED_HOSTS, normalizeUrl } from "./utils.js";
 import type { PageMeta } from "./models.js";
 
 export type FetchFn = typeof fetch;
-
-const ALLOWED_HOSTS = new Set(["fretchen.eu", "www.fretchen.eu"]);
 
 /** Parses `url` and throws unless it is an https URL on the allowed same-origin hosts. */
 export function assertAllowedPageUrl(url: string): URL {

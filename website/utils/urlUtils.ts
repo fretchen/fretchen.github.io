@@ -7,3 +7,8 @@ export function normalizePageUrl(raw: string): string {
     return raw;
   }
 }
+
+/** Only web links render as anchors — a model-committed url (growth insights, drafts, digest
+ *  citations) is output shaped by fetched web content (prompt injection), and a
+ *  `javascript:`-style href would be stored XSS. */
+export const isHttpUrl = (url: string): boolean => /^https?:\/\//.test(url);

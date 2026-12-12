@@ -38,3 +38,18 @@ export function utcStamp(date: Date): string {
 export function dayKey(date: Date): string {
   return date.toISOString().slice(0, 10);
 }
+
+/** The site's own hosts — the allowlist every outbound page fetch and every LLM-committed page
+ *  URL shares (pageMeta's SSRF gate, the commit tools' URL validation). */
+export const ALLOWED_HOSTS = new Set(["fretchen.eu", "www.fretchen.eu"]);
+
+/** True for https URLs on the site's own hosts — the rule for URLs the LLM commits (drafts'
+ *  page_url, insights' best_pages_for_social) and the page-meta fetch gate. */
+export function isAllowedPageUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "https:" && ALLOWED_HOSTS.has(parsed.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}

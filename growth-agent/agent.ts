@@ -74,7 +74,7 @@ export const commitDraftsTool: AgentTool = {
           items: {
             type: "object",
             properties: {
-              page_url: { type: "string", description: "The blog page to promote (from the plan)." },
+              page_url: { type: "string", description: "The blog page to promote (from the plan) — https on fretchen.eu or www.fretchen.eu." },
               page_title: { type: "string", description: "The page's title (from the plan)." },
               channel: { type: "string", enum: ["mastodon", "bluesky"] },
               language: { type: "string", description: "ISO language code, default en." },
@@ -213,7 +213,7 @@ export const freeTools: AgentTool[] = [
             items: {
               type: "object",
               properties: {
-                url: { type: "string" },
+                url: { type: "string", description: "The page's full https URL on fretchen.eu or www.fretchen.eu." },
                 title: { type: "string" },
                 reason: { type: "string" },
                 selection_type: { type: "string", enum: ["proven", "exploratory"] },

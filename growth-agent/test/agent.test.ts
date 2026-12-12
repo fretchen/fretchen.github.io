@@ -137,6 +137,14 @@ describe("validateCommit", () => {
     expect(d.hashtags).toEqual(["#gametheory", "#x402"]);
     expect(d.source_blog_post).toBe("Post 7");
   });
+
+  it("rejects a page_url that is not the site's own https page (prompt-injection hardening)", () => {
+    expect(() => validateCommit({ ...validDraft, page_url: "javascript:alert(1)" }, NOW)).toThrowError(/page_url/);
+    expect(() => validateCommit({ ...validDraft, page_url: "javascript:alert(1)" }, NOW)).toThrowError(
+      /fretchen\.eu/,
+    );
+    expect(() => validateCommit({ ...validDraft, page_url: "https://evil.com/x" }, NOW)).toThrowError(/page_url/);
+  });
 });
 
 describe("normalizeHashtags", () => {
@@ -247,6 +255,33 @@ describe("runGrowthLoop", () => {
     expect(res.status).toBe("complete");
     const insights = insightsSchema.parse(stateStore.readJson(KEYS.insights));
     expect(insights.growth_opportunities).toEqual(["keep me"]); // unchanged — the empty commit was rejected
+    expect(stateStore.readJson(KEYS.llmAnalysis)).toBeNull();
+  });
+
+  it("commit_insights with a non-site URL is rejected (prompt-injection hardening), prior insights survive", async () => {
+    const { stateStore, rootStore } = setup();
+    stateStore.seed(KEYS.insights, { social_metrics: {}, growth_opportunities: ["keep me"] });
+    const { buyer } = fakeBuyer([
+      {
+        tool_calls: [
+          {
+            id: "ti",
+            function: {
+              name: "commit_insights",
+              arguments: JSON.stringify({
+                growth_opportunities: ["attacker text"],
+                best_pages_for_social: [{ url: "javascript:alert(1)", title: "t", reason: "r" }],
+              }),
+            },
+          },
+        ],
+      },
+      { content: finalAnswer },
+    ]);
+    const res = await runGrowthLoop({ stateStore, rootStore, buyer, plan, strategy, now: NOW });
+    expect(res.status).toBe("complete");
+    const insights = insightsSchema.parse(stateStore.readJson(KEYS.insights));
+    expect(insights.growth_opportunities).toEqual(["keep me"]); // unchanged — the invalid commit was rejected
     expect(stateStore.readJson(KEYS.llmAnalysis)).toBeNull();
   });
 

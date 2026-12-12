@@ -304,6 +304,13 @@ export class SpendLedger {
     private readonly token: SettlementTokenInfo,
     private readonly spendCap: number = SPEND_CAP,
   ) {
+    // The cap is the run's hard money bound: a NaN (a garbage *_SPEND_CAP env value — e.g.
+    // a German-locale "0,05") would make every `runSpend() >= spendCap` comparison false and
+    // silently unbind it, bounding the run only by the wallet balance. Fail fast, before
+    // the first paid call.
+    if (!Number.isFinite(spendCap)) {
+      throw new Error(`spend cap must be a finite number, got "${spendCap}" — check the spend-cap env value`);
+    }
     this.last = storage.chargedTotalAtomic();
   }
 

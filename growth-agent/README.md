@@ -1,198 +1,128 @@
 # Growth Agent
 
-AI-powered social media growth pipeline for [fretchen.eu](https://fretchen.eu). Runs as a Scaleway Serverless Container triggered daily via cron.
+AI-powered social media growth pipeline for [fretchen.eu](https://fretchen.eu). Runs as a **cron-only Scaleway Function** (Node 22, TypeScript) on the shared backend-agent kit [`@fretchen/agent-kit`](../shared/agent-kit/README.md), triggered daily at 08:00 UTC.
 
 ## What it does
 
-- **Daily**: Fetches social metrics (Mastodon & Bluesky), publishes approved drafts
-- **Weekly (Monday)**: Generates LLM-driven insights from analytics, creates draft social media posts for human approval
+- **Daily (no LLM spend)**: ingests social metrics + page traffic, and publishes approved drafts whose slot has passed
+- **Monday (the only paid part)**: plans the week's promotions (deterministic weighted sampling) and runs an **x402-buyer LLM loop** against the repo's sellers (`llm-agent` / `web-agent.fretchen.eu`) that analyzes engagement and commits draft posts — published only after human approval in the `/growth` UI
 
 ## Architecture
 
 ```
-Cron (08:00 UTC) → handler.py → S3 state (insights, drafts, performance)
+Cron (08:00 UTC daily) → growth.handle
+  → ingest  (Mastodon/Bluesky metrics, analytics rollups → insights.json, performance.json)
+  → publish (approved drafts with scheduled_at ≤ now → platform + content_queue.json)
+  → Monday only: plan (sitemap registry + weighted draw → content_plan.json)
+                → agent loop (runAgent from agent-kit): commit_drafts finding tool → drafts in
+                  content_queue.json; commit_insights free tool → insights.json/llm_analysis.json;
+                  paid search_web/fetch_url + free read_analytics/read_former_posts
                                     ↕
-                        Approval API (scw_js/) reads/writes same S3 state
+              growthapi (scw_js/) reads/writes the same growth-agent/ S3 state
 ```
 
-State is stored as JSON files in Scaleway S3 (`my-imagestore` bucket, `growth-agent/` prefix).
-
-The run itself is a LangGraph graph. Node order:
-
-```
-START → ingest → [insights (Monday only) →] plan → drafts → publish → END
-```
-
-Export it as a picture with `uv run python scripts/run_local.py --graph` (writes `graph.png`).
+State is JSON in the shared Scaleway S3 bucket (`my-imagestore`, `growth-agent/` prefix) — **byte-compatible** with what `scw_js/growth_service.ts` and `website/types/growth.ts` read/write (see `models.ts`; `test/parity.test.ts` guards it). The x402 channel context lives under the private `growth-internal/channels/` prefix.
 
 ## Stack
 
-| Component       | Technology                                                |
-| --------------- | --------------------------------------------------------- |
-| Runtime         | Python 3.11 (Scaleway Serverless Container)               |
-| LLM             | IONOS AI Model Hub (Llama 3.3 70B) by default — see below |
-| Social          | Mastodon REST API, Bluesky AT Protocol                    |
-| Storage         | Scaleway S3                                               |
-| Package manager | uv                                                        |
-
-### LLM provider
-
-The provider is selected at runtime by the `LLM_PROVIDER` env var — `ionos` (default) or
-`mistral` — and each needs its matching API key. Set `LLM_MODEL` to override the provider's
-default model. Selection logic is in `agent/llm_client.py` (`LLMClient.from_env()`).
-
-| `LLM_PROVIDER`    | API key env var   |
-| ----------------- | ----------------- |
-| `ionos` (default) | `IONOS_API_TOKEN` |
-| `mistral`         | `MISTRAL_API_KEY` |
+| Component       | Technology                                                                                            |
+| --------------- | ----------------------------------------------------------------------------------------------------- |
+| Runtime         | Node 22, Scaleway Serverless Function (cron-only, no HTTP endpoint)                                   |
+| Agent loop      | `@fretchen/agent-kit` (`runAgent`: compaction, spend-cap/deadline wrap-up, notepad)                   |
+| LLM / web       | x402 sellers `llm-agent.fretchen.eu` (mistral-large-latest) + `web-agent.fretchen.eu` — paid per call |
+| Social          | Mastodon REST API, Bluesky AT Protocol (plain fetch, no SDK)                                          |
+| Storage         | Scaleway S3 via `@fretchen/s3-utils` (through the kit's `KeyValueStore`)                              |
+| Package manager | npm (`file:` deps on `shared/*` — build those first, see root AGENTS.md)                              |
 
 ## Development
 
 ```bash
-# Install dependencies
-uv sync --all-extras
+# Build the local file: dependencies first (CI does the same, see test-growth-agent.yml)
+(cd ../shared/chain-utils && npm ci && npm run build)
+(cd ../shared/s3-utils && npm ci && npm run build)
+(cd ../shared/notes && npm ci && npm run build)
+(cd ../shared/agent-kit && npm ci && npm run build)
 
-# Run tests
-uv run pytest
-
-# Lint
-uv run ruff check .
-
-# Format
-uv run ruff format .
+npm install
+npm test        # vitest
+npm run check   # lint + format:check + typecheck + test:coverage
+npm run build   # tsdown -> dist/
 ```
 
-## Deploy
+The test suite runs the handler against its own throwaway temp dir (`GROWTH_FILE_DIR`) — it
+never reads or deletes your local `state/`.
+
+Local runs use the file backend (`state/`, gitignored):
 
 ```bash
-uv run python scripts/deploy.py   # bootstrap registry, build/push image, tofu apply app stack
+npm run dev         # GROWTH_STORAGE=file — full run against local state
+npm run dev:live    # real S3 (needs SCW_ACCESS_KEY/SCW_SECRET_KEY in .env)
 ```
 
-Reads credentials from `.env` (inline comments are stripped). Requires podman with buildx and OpenTofu.
-
-After the first deploy, retrieve the Grafana URL:
+Individual tasks (the successor of the old `run_local.py` flags) run as `npm run dev -- <task>`
+(or `npm run dev:live -- <task>` against real S3 — same effect as the Scaleway cron's task):
 
 ```bash
-cd terraform
-tofu output grafana_url
+npm run dev -- diagnose   # read-only: queue, insights, performance, recent run logs
+npm run dev -- ingest     # only the analytics ingest (free — no LLM calls)
+npm run dev -- publish    # only publish approved due drafts (free)
+npm run dev -- plan       # only the deterministic Monday planner (free)
+npm run dev -- loop       # only the Monday LLM loop — SPENDS REAL MONEY
 ```
 
-Open the URL and log in with your Scaleway account (IAM authentication).
+Warning: the `loop` task (and a full run on a **Monday**) spends **real money** on Base mainnet, bounded by the 0.25 per-run spend cap; the first paid call also escrows a one-time 0.50 deposit. Needs `GROWTH_AGENT_BUYER_PRIVATE_KEY` in `.env`. All other tasks are free (no LLM calls).
 
-### One-time migration for existing checkouts
+## Deployment
 
-If your previous setup managed `scaleway_registry_namespace.growth_agent` in `terraform/`, run this once before using `scripts/deploy.py`:
+Secrets are set in the Scaleway Console only — never in `serverless.yml` values:
+
+| Variable                         | Scope  | Description                                                     |
+| -------------------------------- | ------ | --------------------------------------------------------------- |
+| `SCW_ACCESS_KEY`                 | secret | Scaleway API / S3 credential                                    |
+| `SCW_SECRET_KEY`                 | secret | Scaleway API / S3 credential                                    |
+| `GROWTH_AGENT_BUYER_PRIVATE_KEY` | secret | the dedicated buyer wallet (≥ 0.50 EURe on Base, USDC fallback) |
+| `MASTODON_ACCESS_TOKEN`          | secret | Mastodon app token                                              |
+| `BLUESKY_APP_PASSWORD`           | secret | Bluesky app password                                            |
 
 ```bash
-# 1) Read existing registry namespace ID from old state
-cd terraform
-REGISTRY_ID=$(tofu state show scaleway_registry_namespace.growth_agent | awk -F '"' '/^[[:space:]]*id[[:space:]]*=/{print $2; exit}')
-
-# 2) Import into bootstrap state
-cd ../terraform-bootstrap
-tofu init -input=false
-tofu import scaleway_registry_namespace.growth_agent "$REGISTRY_ID"
-
-# 3) Remove from old state
-cd ../terraform
-tofu state rm scaleway_registry_namespace.growth_agent
+npm run deploy    # build + serverless deploy
+npm run info      # function URL and triggers
+npm run logs      # invocation logs (also via observability/scripts/logs.ts growth)
 ```
 
-After this migration, `scripts/deploy.py` runs normally without `-target` warnings and without namespace conflicts.
+Budget: only Mondays spend — 0.25/run cap × 52 runs/yr ≈ 13/yr worst case (EURe or USDC) plus the 0.50 escrow.
+
+### Cutover checklist (from the container era)
+
+1. Create + fund the buyer wallet; set the five secrets in the Scaleway Console.
+2. `npm run deploy`; verify one run (`npm run dev:live` or the first cron) and diff `growth-agent/content_queue.json` + `logs/` against the container's output; confirm the `/growth` approval UI still works.
+3. Disable the old container's cron (Scaleway Console → Containers) and destroy its resources (the old terraform state lives in the bucket; the repo files are gone).
+4. Watch `npm run logs` for the first week.
 
 ## Project structure
 
 ```
-handler.py          # Container entry point (HTTP server + cron handler)
-Dockerfile          # Container image (uv + Python 3.11)
-scripts/
-  deploy.py         # Build, push, tofu apply
-  run_local.py      # CLI for local debugging
-terraform-bootstrap/ # OpenTofu bootstrap (registry namespace only)
-terraform/          # OpenTofu config (container, cron, secrets)
-agent/
-  models.py         # Pydantic state models
-  llm_client.py     # IONOS LLM client
-  page_meta.py      # Blog page metadata fetcher
-  publisher.py      # Draft → platform publishing bridge
-  storage.py        # S3 + local storage backends
-  platforms/
-    mastodon.py     # Mastodon REST client
-    bluesky.py      # Bluesky AT Protocol client
-test/
-  test_handler.py   # Handler unit tests
-  test_deploy.py    # Deploy script unit tests
-notebooks/          # Jupyter prototypes (01-06)
+growth.ts           # cron handler: daily ingest+publish, Monday plan+loop, run logs
+agent.ts            # the Monday x402 loop wiring (runAgent, commit_drafts, WAL)
+buyer.ts            # kit buyer bound to growth-internal/channels/, SPEND_CAP
+models.ts           # Zod schemas of the S3 state (byte-compatible with scw_js/website)
+store.ts            # kit store, prefix growth-agent/ (+ root store for rollups/channels)
+nodes/ingest.ts     # metrics ingest (best-effort per platform)
+nodes/plan.ts       # deterministic planner (registry, weighted draw, schedule)
+nodes/publish.ts    # publishes approved due drafts (char-limit checked)
+platforms/          # mastodon.ts, bluesky.ts (plain fetch)
+pageMeta.ts         # page title/description (https + same-origin allowlist)
+sitemap.ts          # fretchen.eu sitemap → registry URLs
+analyticsRollup.ts  # trailing-30d page traffic from the analytics rollups
+prompts/growth.md   # the Monday system prompt (source of truth)
+prompt.generated.ts # compiled by npm run compile-prompt (test/prompt.test.ts syncs)
+dev.ts              # local run helper: npm run dev -- [ingest|publish|plan|loop|diagnose]
+diagnose.ts         # read-only state + run-log report (dev -- diagnose)
+test/               # vitest: parity, plan, publish, ingest, rollup, pageMeta, agent, growth, handle, prompt, bundle
 ```
 
-## Debugging
+## Known limitations
 
-When the Scaleway cron doesn't seem to fire or publish, follow these steps:
-
-### 1. Check S3 logs (read-only)
-
-```bash
-uv run python scripts/run_local.py --diagnose
-```
-
-This shows the content queue, next scheduled drafts, LLM analysis status, and recent run logs. Log statuses:
-
-| Status           | Meaning                                                   |
-| ---------------- | --------------------------------------------------------- |
-| `completed`      | Handler ran successfully                                  |
-| `started`        | Handler was invoked but never finished (timeout or crash) |
-| `crashed`        | Handler hit an unexpected error (traceback included)      |
-| No log for today | Cron did not fire at all                                  |
-
-### 2. Run individual tasks locally
-
-```bash
-# Publish overdue approved drafts
-uv run python scripts/run_local.py --publish
-
-# Refill the draft pipeline
-uv run python scripts/run_local.py --refill
-
-# Generate LLM insights
-uv run python scripts/run_local.py --insights
-
-# Ingest analytics
-uv run python scripts/run_local.py --analytics
-```
-
-These execute against the real S3 state and platform APIs (Mastodon/Bluesky), so they have the same effect as the Scaleway cron.
-
-### 3. Run the full handler locally (simulates Scaleway cron)
-
-```bash
-# Start the local HTTP server
-uv run python handler.py &
-
-# Trigger the handler (same as Scaleway Container Cron would)
-curl -X POST http://localhost:8080/
-
-# Stop the server
-kill %1
-```
-
-This runs all daily tasks (analytics, publish, pipeline refill) and weekly tasks (insights on Monday) — exactly what Scaleway executes on `0 8 * * *`.
-
-### 4. Inspect logs
-
-Grafana/Cockpit dashboards have not worked for this account — they render empty. Read the logs
-through Cockpit's Loki API instead, with the script in `observability/`:
-
-```bash
-cd ../observability && npx tsx scripts/logs.ts growth --since 24h
-```
-
-One Cockpit token covers the whole Scaleway project, so that command reads this container's logs as
-well as every serverless function's. Setup and caveats are in
-[`observability/README.md`](../observability/README.md).
-
-### Common issues
-
-- **No log for today**: Scaleway cron didn't fire. Check Scaleway Console → Containers → Cron Triggers. Check Grafana Loki for startup errors. Try redeploying with `uv run python scripts/deploy.py`.
-- **`status: started`**: Function timed out. Check `memory_limit` in `terraform/main.tf` (currently 1024 MB). LLM insight generation is the heaviest task.
-- **`status: crashed`**: Read the error in the log. Common causes: expired API tokens, S3 permission issues, platform API changes.
-- **Draft not published**: Content may exceed character limits (Mastodon: 500, Bluesky: 300). Check the approval UI for warnings.
+- The Monday loop is bounded by the 0.25/run spend cap and an 8-minute research deadline; a capped run still commits its drafts and insights (both WAL) and ends `incomplete` with the stop reason logged.
+- The LLM seller rejects `max_tokens`, so draft length is enforced in the prompt and again at publish time (CHAR_LIMITS, kept in sync with `website/types/growth.ts`).
+- `content_queue.json` has two writers (this function and the growthapi approval flow); the agent's commits are fresh read-modify-write appends, so a simultaneous approval can still be lost — same narrow race as before.

@@ -1,6 +1,7 @@
 import React from "react";
 import { css } from "../styled-system/css";
 import { type Insights } from "../types/growth";
+import { isHttpUrl } from "../utils/urlUtils";
 
 const insightsPanel = css({
   mt: "sm",
@@ -35,9 +36,13 @@ export default function InsightsSection({ insights }: { insights: Insights | nul
             <ul className={insightsList}>
               {insights.best_pages_for_social!.map((page, i) => (
                 <li key={i}>
-                  <a href={page.url} target="_blank" rel="noopener noreferrer" style={{ fontWeight: 500 }}>
-                    {page.title}
-                  </a>
+                  {isHttpUrl(page.url) ? (
+                    <a href={page.url} target="_blank" rel="noopener noreferrer" style={{ fontWeight: 500 }}>
+                      {page.title}
+                    </a>
+                  ) : (
+                    <span style={{ fontWeight: 500 }}>{page.title}</span>
+                  )}
                   {page.selection_type && (
                     <span style={{ marginLeft: "6px", fontSize: "11px", color: "#888" }}>[{page.selection_type}]</span>
                   )}

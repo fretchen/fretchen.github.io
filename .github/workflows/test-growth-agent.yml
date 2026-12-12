@@ -7,12 +7,20 @@ on:
   pull_request:
     paths:
       - "growth-agent/**"
+      - "shared/agent-kit/**"
+      - "shared/chain-utils/**"
+      - "shared/notes/**"
+      - "shared/s3-utils/**"
       - ".github/workflows/test-growth-agent.yml"
   push:
     branches:
       - main
     paths:
       - "growth-agent/**"
+      - "shared/agent-kit/**"
+      - "shared/chain-utils/**"
+      - "shared/notes/**"
+      - "shared/s3-utils/**"
       - ".github/workflows/test-growth-agent.yml"
 
 jobs:
@@ -23,32 +31,41 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v6
 
-      - name: Install uv
-        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
         with:
-          version: "latest"
+          node-version: "24"
+          cache: "npm"
+          cache-dependency-path: |
+            growth-agent/package-lock.json
+            shared/agent-kit/package-lock.json
+            shared/chain-utils/package-lock.json
+            shared/notes/package-lock.json
+            shared/s3-utils/package-lock.json
 
-      - name: Set up Python
-        uses: actions/setup-python@v6
-        with:
-          python-version: "3.11"
+      # The shared packages must exist with a built dist/ before growth-agent's
+      # npm ci — the file: dependency snapshots them into node_modules at
+      # install time, so building after would leave node_modules without dist.
+      - name: Build shared dependencies
+        working-directory: ./shared
+        run: |
+          (cd chain-utils && npm ci && npm run build)
+          (cd s3-utils && npm ci && npm run build)
+          (cd notes && npm ci && npm run build)
+          (cd agent-kit && npm ci && npm run build)
 
       - name: Install dependencies
         working-directory: ./growth-agent
-        run: uv sync --all-extras
+        run: npm ci
 
-      - name: Lint
+      # npm run check = lint + format:check + typecheck + test:coverage. The
+      # coverage run includes test/bundle.test.ts, which rebuilds dist/ with
+      # the real tsdown.config.ts and loads the handler in a child process
+      # without node_modules — the failure mode that shipped a broken
+      # function to production once in analytics/.
+      - name: Run quality checks (lint + format + test with coverage)
         working-directory: ./growth-agent
-        run: uv run ruff check .
-
-      - name: Format check
-        working-directory: ./growth-agent
-        run: uv run ruff format --check .
-
-      - name: Type check
-        working-directory: ./growth-agent
-        run: uv run mypy .
-
-      - name: Run tests
-        working-directory: ./growth-agent
-        run: uv run pytest -v
+        run: npm run check
+        env:
+          NODE_ENV: test
+          CI: true

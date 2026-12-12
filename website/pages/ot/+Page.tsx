@@ -15,6 +15,7 @@ import {
   type OtFinding,
 } from "../../utils/otApi";
 import { vendorOf, vendorStats } from "../../utils/otVendor";
+import { isHttpUrl } from "../../utils/urlUtils";
 
 // ===== Styles =====
 
@@ -103,10 +104,6 @@ const summary = css({ fontSize: "sm", color: "gray.600" });
 const impact = css({ fontSize: "sm", color: "text", marginTop: "xs" });
 
 // ===== Content helpers =====
-
-/** Only web links render as anchors — a finding url is model output shaped by fetched web
- *  content (prompt injection), and a `javascript:`-style href would be stored XSS. */
-const isHttpUrl = (url: string): boolean => /^https?:\/\//.test(url);
 
 /** CVSS scores are jargon for the audience — strip the parenthetical from the displayed
  *  title; the full title with the score stays on the linked source page. */

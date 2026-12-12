@@ -1,6 +1,6 @@
 export type Channel = "mastodon" | "bluesky";
 
-/** Character limits per channel — keep in sync with growth-agent/handler.py CHAR_LIMITS */
+/** Character limits per channel — keep in sync with growth-agent/nodes/publish.ts CHAR_LIMITS */
 export const CHANNEL_CHAR_LIMITS: Record<Channel, number> = {
   mastodon: 500,
   bluesky: 300,

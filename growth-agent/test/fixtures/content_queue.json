@@ -1,0 +1,89 @@
+{
+  "drafts": [
+    {
+      "id": "draft_mastodon_en_20260601093000_0",
+      "created": "2026-06-01T09:30:00.123456+00:00",
+      "channel": "mastodon",
+      "language": "en",
+      "content": "What if fish could vote? A look at the fishing commons model. https://www.fretchen.eu/blog/12?utm_source=mastodon&utm_campaign=growth-agent #gametheory",
+      "source_blog_post": "The Fishing Commons Model",
+      "hashtags": ["#gametheory"],
+      "link": "https://www.fretchen.eu/blog/12?utm_source=mastodon&utm_campaign=growth-agent",
+      "status": "pending_approval",
+      "scheduled_at": "2026-06-03T07:00:00+00:00",
+      "quality_score": 82,
+      "quality_issues": []
+    },
+    {
+      "id": "draft_bluesky_en_20260601093000_1",
+      "created": "2026-06-01T09:30:01+00:00",
+      "channel": "bluesky",
+      "language": "en",
+      "content": "x402 in one sentence: pay per HTTP request with your wallet. https://www.fretchen.eu/blog/30?utm_source=bluesky&utm_campaign=growth-agent",
+      "source_blog_post": "x402 in one sentence",
+      "hashtags": [],
+      "link": "https://www.fretchen.eu/blog/30?utm_source=bluesky&utm_campaign=growth-agent",
+      "status": "pending_approval",
+      "scheduled_at": null,
+      "quality_score": null,
+      "quality_issues": ["no_hook"]
+    }
+  ],
+  "approved": [
+    {
+      "id": "draft_mastodon_en_20260529093000_0",
+      "created": "2026-05-29T09:30:00+00:00",
+      "channel": "mastodon",
+      "language": "en",
+      "content": "Batch settlement means one on-chain tx for many payments. https://www.fretchen.eu/blog/28?utm_source=mastodon&utm_campaign=growth-agent #x402",
+      "source_blog_post": "Batch settlement",
+      "hashtags": ["#x402"],
+      "link": "https://www.fretchen.eu/blog/28?utm_source=mastodon&utm_campaign=growth-agent",
+      "status": "approved",
+      "scheduled_at": "2026-06-02T07:00:00+00:00",
+      "quality_score": 91,
+      "quality_issues": [],
+      "review_outcome": "approved",
+      "review_comment": "good hook",
+      "reviewed_at": "2026-05-29T18:02:11+00:00"
+    }
+  ],
+  "published": [
+    {
+      "id": "draft_bluesky_en_20260522093000_0",
+      "created": "2026-05-22T09:30:00+00:00",
+      "channel": "bluesky",
+      "language": "en",
+      "content": "Quantencomputing post. https://www.fretchen.eu/blog/7?utm_source=bluesky&utm_campaign=growth-agent",
+      "source_blog_post": "QML intro",
+      "hashtags": [],
+      "link": "https://www.fretchen.eu/blog/7?utm_source=bluesky&utm_campaign=growth-agent",
+      "status": "published",
+      "scheduled_at": "2026-05-23T07:00:00+00:00",
+      "quality_score": 77,
+      "quality_issues": [],
+      "review_outcome": "approved",
+      "review_comment": null,
+      "reviewed_at": "2026-05-22T18:00:00+00:00",
+      "published_at": "2026-05-23T07:00:05+00:00",
+      "platform_id": "at://did:plc:abc/app.bsky.feed.post/3k2abc"
+    }
+  ],
+  "rejected": [
+    {
+      "id": "draft_mastodon_en_20260515093000_0",
+      "created": "2026-05-15T09:30:00+00:00",
+      "channel": "mastodon",
+      "language": "en",
+      "content": "too long draft that got rejected",
+      "source_blog_post": null,
+      "hashtags": [],
+      "link": null,
+      "status": "rejected",
+      "scheduled_at": null,
+      "review_outcome": "rejected",
+      "review_comment": "off-topic",
+      "reviewed_at": "2026-05-15T19:00:00+00:00"
+    }
+  ]
+}

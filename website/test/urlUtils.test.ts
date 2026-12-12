@@ -1,5 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { normalizePageUrl } from "@utils/urlUtils";
+import { isHttpUrl, normalizePageUrl } from "@utils/urlUtils";
+
+describe("isHttpUrl", () => {
+  it("accepts http and https URLs", () => {
+    expect(isHttpUrl("https://www.fretchen.eu/blog/1/")).toBe(true);
+    expect(isHttpUrl("http://localhost:3000/growth")).toBe(true);
+  });
+
+  it("rejects scheme-less, javascript:, data: and empty strings — the href gate", () => {
+    expect(isHttpUrl("javascript:alert(1)")).toBe(false);
+    expect(isHttpUrl("data:text/html,<script>1</script>")).toBe(false);
+    expect(isHttpUrl("/blog/1/")).toBe(false);
+    expect(isHttpUrl("")).toBe(false);
+  });
+});
 
 describe("normalizePageUrl", () => {
   it("strips UTM params — mastodon and bluesky links collapse to the same key", () => {

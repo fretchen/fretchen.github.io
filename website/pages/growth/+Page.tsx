@@ -15,7 +15,7 @@ import {
 import { CHANNEL_CHAR_LIMITS, type Draft, type PostMetrics } from "../../types/growth";
 import InsightsSection from "../../components/InsightsSection";
 import { isOwnerAddress } from "../../utils/getChain";
-import { normalizePageUrl } from "../../utils/urlUtils";
+import { isHttpUrl, normalizePageUrl } from "../../utils/urlUtils";
 import { useWalletConnection } from "../../hooks/useWalletConnection";
 
 type Tab = "drafts" | "approved" | "published" | "rejected";
@@ -387,11 +387,14 @@ function DraftCardView({
             </div>
           )}
           {draft.hashtags.length > 0 && <p className={hashtagLine}>{draft.hashtags.join(" ")}</p>}
-          {draft.link && (
-            <a className={sourceLink} href={draft.link} target="_blank" rel="noopener noreferrer">
-              {draft.source_blog_post || draft.link}
-            </a>
-          )}
+          {draft.link &&
+            (isHttpUrl(draft.link) ? (
+              <a className={sourceLink} href={draft.link} target="_blank" rel="noopener noreferrer">
+                {draft.source_blog_post || draft.link}
+              </a>
+            ) : (
+              <span className={sourceLink}>{draft.source_blog_post || draft.link}</span>
+            ))}
           {history.length > 0 && (
             <details style={{ fontSize: "12px", color: "#666", margin: "6px 0" }}>
               <summary style={{ cursor: "pointer" }}>Previous posts for this page ({history.length})</summary>
@@ -682,15 +685,19 @@ export default function Page() {
                 return (
                   <details key={group.url} className={pageGroupRow}>
                     <summary className={pageGroupSummaryRow}>
-                      <a
-                        href={group.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className={pageGroupLink}
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        {group.displayUrl}
-                      </a>
+                      {isHttpUrl(group.url) ? (
+                        <a
+                          href={group.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className={pageGroupLink}
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          {group.displayUrl}
+                        </a>
+                      ) : (
+                        <span className={pageGroupLink}>{group.displayUrl}</span>
+                      )}
                       <span className={pageGroupMeta}>{group.drafts.length}×</span>
                       {group.lastPublished && (
                         <span className={pageGroupDim}>{new Date(group.lastPublished).toLocaleDateString()}</span>

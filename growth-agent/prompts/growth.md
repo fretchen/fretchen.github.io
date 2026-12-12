@@ -17,8 +17,6 @@ ${PLAN}
 ## Your tools
 
 - `read_analytics` — social metrics, per-post engagement and page traffic (trailing 30 days). Call it first.
-- `read_queue` — the content queue: pending/approved/published/rejected counts and upcoming schedule.
-- `read_registry` — all promotable page URLs from the sitemap registry.
 - `read_former_posts(page_url, channel)` — the N most recent published posts for a page+channel, so you do not reuse the same hook or claim framing.
 - `search_web` / `fetch_url` — paid research: read the actual article (`fetch_url` on the page_url) before writing about it; search for current context when useful. Always cite urls you rely on via `note_findings`.
 - `note_findings` — free notepad for claims + sources while researching.

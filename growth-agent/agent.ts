@@ -2,8 +2,8 @@
  * The Monday LLM loop — the growth agent's only paid part. Runs the agent kit's generic
  * `runAgent` against the repo's llm seller (llm-agent.fretchen.eu, mistral-large-latest,
  * tools forwarded, never executed server-side) with the web seller's search_web/fetch_url
- * as paid tools and free local domain tools (read_analytics, read_queue, read_registry,
- * read_former_posts) beside the notepad.
+ * as paid tools and the free local domain tools (read_analytics, read_former_posts) beside
+ * the notepad.
  *
  * Results commit through the `commit_drafts` finding tool (batched, zod-validated) with a
  * write-ahead `onFinding`: every accepted draft is appended to content_queue.json by a
@@ -17,16 +17,16 @@
  */
 import type { AgentTool } from "@fretchen/notes";
 import {
+  makeLlmChat,
   makeWebExec,
   runAgent,
-  type AssistantMsg,
-  type ChatMessage,
+  wrapSellerFetch,
   type FinalAnswer,
   type KeyValueStore,
   type ToolCall,
   type WrapUpFailure,
 } from "@fretchen/agent-kit";
-import { createBuyer, SpendLedger, SPEND_CAP, type Buyer, type PaidFetch } from "./buyer.js";
+import { createBuyer, SpendLedger, SPEND_CAP, type Buyer } from "./buyer.js";
 import {
   contentQueueSchema,
   growthAnswerSchema,
@@ -34,7 +34,6 @@ import {
   llmAnalysisSchema,
   performanceSchema,
   proposedDraftSchema,
-  registryCleanSchemaForTool,
   type ContentPlan,
   type Draft,
   type GrowthAnswer,
@@ -48,9 +47,6 @@ import { normalizeUrl, toDate, utcStamp } from "./utils.js";
 export const LLM_SELLER = "https://llm-agent.fretchen.eu"; // POST / — Mistral chat completions, metered per request
 export const WEB_SELLER = "https://web-agent.fretchen.eu"; // GET /search?q=…, GET /fetch?url=… — flat $0.005/call
 export const MODEL = "mistral-large-latest"; // the only model the llm seller serves
-
-/** Backoff between channel-busy retries: a seller-side claim holds the lock for seconds. */
-const CHANNEL_BUSY_WAITS_MS = [2000, 4000, 8000];
 
 // --- The commit_drafts finding tool -----------------------------------------------------------
 
@@ -147,8 +143,6 @@ export function validateCommit(args: unknown, now: Date): Draft {
 // --- The free domain tools ----------------------------------------------------------------------
 
 const READ_ANALYTICS = "read_analytics";
-const READ_QUEUE = "read_queue";
-const READ_REGISTRY = "read_registry";
 const READ_FORMER_POSTS = "read_former_posts";
 
 export const freeTools: AgentTool[] = [
@@ -157,22 +151,6 @@ export const freeTools: AgentTool[] = [
     function: {
       name: READ_ANALYTICS,
       description: "Social metrics, per-post engagement and trailing-30-day page traffic from the agent's own state.",
-      parameters: { type: "object", properties: {} },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: READ_QUEUE,
-      description: "The content queue: counts per status and the upcoming scheduled posts.",
-      parameters: { type: "object", properties: {} },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: READ_REGISTRY,
-      description: "All promotable page URLs from the sitemap registry (capped).",
       parameters: { type: "object", properties: {} },
     },
   },
@@ -249,34 +227,6 @@ export async function execFreeTool(call: ToolCall, stateStore: KeyValueStore): P
         top_posts_by_engagement: topPosts,
       });
     }
-    case READ_QUEUE: {
-      const queue = await loadModel(stateStore, KEYS.queue, contentQueueSchema, {
-        drafts: [],
-        approved: [],
-        published: [],
-        rejected: [],
-      });
-      const upcoming = [...(queue.drafts ?? []), ...(queue.approved ?? [])]
-        .filter((d) => d.scheduled_at)
-        .sort((a, b) => toDate(a.scheduled_at!).getTime() - toDate(b.scheduled_at!).getTime())
-        .slice(0, 10)
-        .map((d) => ({ id: d.id, channel: d.channel, status: d.status, scheduled_at: d.scheduled_at, link: d.link }));
-      return JSON.stringify({
-        counts: {
-          drafts: (queue.drafts ?? []).length,
-          approved: (queue.approved ?? []).length,
-          published: (queue.published ?? []).length,
-          rejected: (queue.rejected ?? []).length,
-        },
-        upcoming,
-      });
-    }
-    case READ_REGISTRY: {
-      const raw = await stateStore.get(KEYS.registryClean);
-      const data = raw === null ? null : (JSON.parse(raw) as { urls?: unknown });
-      const { urls } = registryCleanSchemaForTool.parse(data) as { urls: string[] };
-      return JSON.stringify({ count: urls.length, urls: urls.slice(0, 50) });
-    }
     case READ_FORMER_POSTS: {
       if (!args.page_url || !args.channel) {
         return JSON.stringify({ error: "page_url and channel are required" });
@@ -319,48 +269,8 @@ export interface GrowthLoopResult {
   notes: unknown[];
 }
 
-/** One paid chat hop, with the digest-proven retry/recovery semantics: one free retry on
- *  any 5xx (a failed llm hop settles nothing), channel_busy backoff, and a one-time channel
- *  reset on a stale cumulative_exceeds_balance record. `tools === undefined` omits the key
- *  entirely — `tools: []` is NOT "no tools". */
-function makeChat(fetchWithPayment: PaidFetch, ledger: SpendLedger) {
-  return async (messages: ChatMessage[], tools: AgentTool[] | undefined): Promise<AssistantMsg> => {
-    for (let attempt = 1; ; attempt++) {
-      const body = tools ? { model: MODEL, messages, tools } : { model: MODEL, messages };
-      const res = await fetchWithPayment(LLM_SELLER, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      ledger.record("llm hop", res);
-      if (!res.ok) {
-        const text = (await res.text()).slice(0, 400);
-        if (res.status >= 500 && attempt < 2) {
-          console.log(
-            `llm hop failed with HTTP ${res.status} (settled nothing, free) — retrying once: ${text.slice(0, 120)}`,
-          );
-          continue;
-        }
-        if (res.status === 402 && text.includes("cumulative_exceeds_balance")) {
-          throw new Error(
-            `llm seller 402 cumulative_exceeds_balance: fund the buyer wallet (>= 0.50 EURe — or USDC — on Base) or reset the channel records. ${text.slice(0, 120)}`,
-          );
-        }
-        throw new Error(`llm seller HTTP ${res.status}: ${text}`);
-      }
-      const parsed = (await res.json()) as { choices?: { message?: AssistantMsg }[] };
-      const msg = parsed?.choices?.[0]?.message;
-      if (!msg) {
-        throw new Error("no choices[0].message in llm response: " + JSON.stringify(parsed).slice(0, 300));
-      }
-      return msg;
-    }
-  };
-}
-
-/** Runs the Monday loop. Writes insights.json + llm_analysis.json from the final answer and
- *  WAL-persists every committed draft to content_queue.json (via onFinding + a final
- *  idempotent pass). */
+/** Runs the Monday loop. Writes insights.json + llm_analysis.json from the final answer;
+ *  every committed draft is WAL-persisted to content_queue.json per commit (onFinding). */
 export async function runGrowthLoop(opts: GrowthLoopOpts): Promise<GrowthLoopResult> {
   const now = opts.now ?? new Date();
   const today = now.toISOString().slice(0, 10);
@@ -371,34 +281,12 @@ export async function runGrowthLoop(opts: GrowthLoopOpts): Promise<GrowthLoopRes
   const buyer = opts.buyer ?? (await createBuyer({ privateKey: opts.privateKey!, store: opts.rootStore }));
   const ledger = new SpendLedger(buyer.storage, buyer.token, SPEND_CAP);
 
-  // Self-healing channel recovery (same as the digests): a stale over-claiming channel record
-  // is reset once and retried; channel_busy waits out a seller-side claim lock.
-  let channelResetDone = false;
-  const fetchWithPayment: PaidFetch = async (input, init) => {
-    for (let busy = 0; ;) {
-      const res = await buyer.fetchWithPayment(input, init);
-      const body402 = res.status === 402 ? await res.clone().text() : "";
-      if (body402.includes("channel_busy") && busy < CHANNEL_BUSY_WAITS_MS.length) {
-        const waitMs = CHANNEL_BUSY_WAITS_MS[busy];
-        busy++;
-        console.log(
-          `402 channel_busy (nothing settled) — retrying in ${waitMs}ms (${busy}/${CHANNEL_BUSY_WAITS_MS.length})`,
-        );
-        await new Promise((resolve) => setTimeout(resolve, waitMs));
-        continue;
-      }
-      if (body402.includes("cumulative_exceeds_balance") && !channelResetDone) {
-        channelResetDone = true;
-        console.warn("402 cumulative_exceeds_balance: resetting channel records, retrying once");
-        await buyer.storage.reset();
-        await buyer.storage.hydrate();
-        continue;
-      }
-      return res;
-    }
-  };
-
-  const chat = makeChat(fetchWithPayment, ledger);
+  // The sellers' client behavior — the 402 self-healing paid fetch (channel_busy backoff,
+  // one-time stale-record reset) and the metered chat hop (one free 5xx retry, actionable
+  // 402 messages) — lives in the agent kit, shared with the digests
+  // (@fretchen/agent-kit/src/sellers.ts; its sellers.test.ts pins the texts).
+  const fetchWithPayment = wrapSellerFetch(buyer);
+  const chat = makeLlmChat({ sellerUrl: LLM_SELLER, model: MODEL, fetchWithPayment, ledger });
   const webExec = makeWebExec({ fetchWithPayment, sellerUrl: WEB_SELLER, ledger });
 
   const execTool = async (call: ToolCall): Promise<string> => {
@@ -426,7 +314,7 @@ export async function runGrowthLoop(opts: GrowthLoopOpts): Promise<GrowthLoopRes
 
   const systemPrompt = fillPrompt(GROWTH_PROMPT_MD, today, strategyBlock(opts.strategy), planBlock(opts.plan));
   const taskMessage =
-    `Run the weekly growth pass for ${today}: read the analytics and queue, research the planned ` +
+    `Run the weekly growth pass for ${today}: read the analytics, research the planned ` +
     "pages (fetch the article content), and commit one draft per plan item with commit_drafts. " +
     "Then answer with the final JSON (narrative, growth_opportunities, best_pages_for_social).";
 
@@ -470,22 +358,6 @@ export async function runGrowthLoop(opts: GrowthLoopOpts): Promise<GrowthLoopRes
   });
 
   const answer = growthAnswerSchema.parse(run.answer);
-
-  // Final idempotent pass: every committed draft is in the queue (WAL did it; this dedupes
-  // by id and covers a failed WAL write).
-  const queue = await loadModel(stateStore, KEYS.queue, contentQueueSchema, {
-    drafts: [],
-    approved: [],
-    published: [],
-    rejected: [],
-  });
-  queue.drafts = queue.drafts ?? [];
-  for (const draft of run.findings) {
-    if (!queue.drafts.some((d) => d.id === draft.id)) {
-      queue.drafts.push(draft);
-    }
-  }
-  await saveModel(stateStore, KEYS.queue, queue);
 
   // Insights from the final answer — social_metrics are preserved (ingest owns them).
   const insights = await loadModel(stateStore, KEYS.insights, insightsSchema, { social_metrics: {} });

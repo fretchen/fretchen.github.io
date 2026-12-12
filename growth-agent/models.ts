@@ -145,11 +145,6 @@ export const performanceSchema = z.looseObject({
 });
 export type Performance = z.infer<typeof performanceSchema>;
 
-/** Shape of registry_clean.json as read by the read_registry tool. */
-export const registryCleanSchemaForTool = z.looseObject({
-  urls: z.array(z.string()).default([]),
-});
-
 // --- The Monday LLM loop's contracts --------------------------------------------------------
 
 /** One draft as committed through the `commit_drafts` finding tool (id/created/status/link

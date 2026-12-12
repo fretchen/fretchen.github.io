@@ -9,13 +9,14 @@ facilitator only verifies/settles for them — the buyer never talks to it.
 
 Pure TypeScript, Node 22. Four modules, one barrel:
 
-| Module        | Exports                                                                                                                                                          |
-| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `store.ts`    | `KeyValueStore`, `PutOpts`, `S3Store`, `FileStore`, `createStore({ backend, fileDir?, prefix? })`, `PRIVATE_PUT_OPTS`, `channelKey`                              |
-| `buyer.ts`    | `createBuyer`, `Buyer`, `PaidFetch`, `StoreChannelStorage`, `SpendLedger`, `selectBuyerToken`, `NETWORK`, `DEPOSIT_FLOOR`, `SPEND_CAP`                           |
-| `loop.ts`     | `runAgent(deps)`, `AgentDeps<F>`, `RunResult<F>`, message types, compaction + wrap-up mechanics, `RESEARCH_DEADLINE_MS`, `MAX_WRAPUP_HOPS`, `MAX_WRAPUP_FETCHES` |
-| `webtools.ts` | `PAID_TOOLS` (`search_web`, `fetch_url`), `makeWebExec({ fetchWithPayment, sellerUrl, ledger?, toolResultChars? })`, `TOOL_RESULT_CHARS`                         |
-| `parse.ts`    | `parseFinal`, `FinalAnswer`                                                                                                                                      |
+| Module        | Exports                                                                                                                                                                                       |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `store.ts`    | `KeyValueStore`, `PutOpts`, `S3Store`, `FileStore`, `createStore({ backend, fileDir?, prefix? })`, `PRIVATE_PUT_OPTS`, `channelKey`                                                           |
+| `buyer.ts`    | `createBuyer`, `Buyer`, `PaidFetch`, `StoreChannelStorage`, `SpendLedger`, `selectBuyerToken`, `NETWORK`, `DEPOSIT_FLOOR`, `SPEND_CAP`                                                        |
+| `loop.ts`     | `runAgent(deps)`, `AgentDeps<F>`, `RunResult<F>`, message types, compaction + wrap-up mechanics, `RESEARCH_DEADLINE_MS`, `MAX_WRAPUP_HOPS`, `MAX_WRAPUP_FETCHES`                              |
+| `webtools.ts` | `PAID_TOOLS` (`search_web`, `fetch_url`), `makeWebExec({ fetchWithPayment, sellerUrl, ledger?, toolResultChars? })`, `TOOL_RESULT_CHARS`                                                      |
+| `sellers.ts`  | `wrapSellerFetch(buyer)` (402 self-healing paid fetch: channel_busy backoff, stale-record reset-once), `makeLlmChat({ sellerUrl, model, fetchWithPayment, ledger })`, `CHANNEL_BUSY_WAITS_MS` |
+| `parse.ts`    | `parseFinal`, `FinalAnswer`                                                                                                                                                                   |
 
 ## Build before dependents
 

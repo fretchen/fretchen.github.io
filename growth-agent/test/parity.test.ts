@@ -10,14 +10,15 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import {
-  contentQueueSchema,
-  insightsSchema,
-  llmAnalysisSchema,
-  performanceSchema,
-  registryCleanSchemaForTool,
-  strategySchema,
-} from "../models.js";
+import { z } from "zod";
+import { contentQueueSchema, insightsSchema, llmAnalysisSchema, performanceSchema, strategySchema } from "../models.js";
+
+// registry_clean.json is written structurally by plan.ts (no model schema) — the parity
+// check is shape-only here: urls + excluded_count survive a parse → serialize round-trip.
+const registryCleanSchema = z.looseObject({
+  urls: z.array(z.string()),
+  excluded_count: z.number(),
+});
 
 const fixture = (name: string) => JSON.parse(readFileSync(path.join(__dirname, "fixtures", name), "utf8")) as unknown;
 
@@ -45,7 +46,7 @@ describe("state parity (fixtures round-trip losslessly)", () => {
 
   it("registry_clean.json", () => {
     const original = fixture("registry_clean.json");
-    expect(registryCleanSchemaForTool.parse(original)).toEqual(original);
+    expect(registryCleanSchema.parse(original)).toEqual(original);
   });
 
   it("llm_analysis.json", () => {

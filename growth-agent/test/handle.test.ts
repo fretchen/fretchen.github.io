@@ -19,7 +19,10 @@ afterAll(async () => {
 });
 
 describe("handle", () => {
-  it("returns 200 and writes the run log", async () => {
+  // Dynamic import of the full handler chain (agent-kit + viem) cold-loads several MB of
+  // bundled code; under the parallel suite that can exceed the 5s default, so this
+  // integration test carries its own timeout like bundle.test.ts.
+  it("returns 200 and writes the run log", { timeout: 30_000 }, async () => {
     const { handle } = await import("../growth.js");
     const res = await handle({}, {});
     expect(res.statusCode).toBe(200);

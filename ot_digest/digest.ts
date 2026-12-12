@@ -12,18 +12,10 @@
  * nothing. Only a hard failure (no buyer key, seller down, unparseable final answer) throws,
  * which the handler turns into a 500 with the error logged.
  */
-import type { AgentTool } from "@fretchen/notes";
-import { makeWebExec } from "@fretchen/agent-kit";
-import {
-  markListingUrls,
-  onWrapUpFailure,
-  runAgent,
-  unparseableFloor,
-  type AssistantMsg,
-  type ChatMessage,
-} from "./agent.js";
+import { makeLlmChat, makeWebExec, wrapSellerFetch } from "@fretchen/agent-kit";
+import { markListingUrls, onWrapUpFailure, runAgent, unparseableFloor } from "./agent.js";
 import { otConfig, type DigestConfig } from "./digest-config.js";
-import { createBuyer, SpendLedger, SPEND_CAP, type Buyer, type PaidFetch } from "./buyer.js";
+import { createBuyer, SpendLedger, SPEND_CAP, type Buyer } from "./buyer.js";
 import {
   defaultStore,
   DIGEST_MD_PUT_OPTS,
@@ -42,8 +34,6 @@ import {
 } from "./store.js";
 
 const LLM_SELLER = "https://llm-agent.fretchen.eu"; // POST / — Mistral chat completions, metered per request
-/** Backoff between channel-busy retries: a seller-side claim holds the lock for seconds. */
-const CHANNEL_BUSY_WAITS_MS = [2000, 4000, 8000];
 const WEB_SELLER = "https://web-agent.fretchen.eu"; // GET /search?q=…, GET /fetch?url=… — flat $0.005/call
 const MODEL = "mistral-large-latest";
 
@@ -172,90 +162,13 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts, config: Dige
   const buyer = opts.buyer ?? (await createBuyer({ privateKey: opts.privateKey!, store }));
   const ledger = new SpendLedger(buyer.storage, buyer.token, SPEND_CAP);
 
-  // Self-healing channel recovery. A 402 cumulative_exceeds_balance means the persisted
-  // channel record over-claims escrow: seller-side sweeps claim vouchers and refund the
-  // leftover escrow on-chain, and the client record never sees that. The record then blocks
-  // every new voucher (maxClaimable > on-chain balance) while the client believes it has
-  // enough and never re-deposits. Reset the records once and retry — the SDK re-deposits
-  // (deposit floor 0.50, wallet-funded) and the corrective-402 flow re-syncs the true
-  // cumulative. Harmless with the seller-reported ledger: the corrective jump no longer
-  // counts as run spend. A second failure with the same error reaches the caller's existing
-  // "fund the buyer wallet" message, which is then honest.
-  let channelResetDone = false;
-  const fetchWithPayment: PaidFetch = async (input, init) => {
-    // Transient 402 channel_busy: a seller-side claim (the llmx402cron sweep) holds the
-    // channel lock for a few seconds. A rejected 402 settles nothing, so retries are free —
-    // without them one overlapping claim sweep kills the whole run (observed 2026-12-11).
-    for (let busy = 0; ;) {
-      const res = await buyer.fetchWithPayment(input, init);
-      const body402 = res.status === 402 ? await res.clone().text() : "";
-      if (body402.includes("channel_busy") && busy < CHANNEL_BUSY_WAITS_MS.length) {
-        const waitMs = CHANNEL_BUSY_WAITS_MS[busy];
-        busy++;
-        console.log(
-          `402 channel_busy (a seller-side claim holds the lock, nothing settled) — retrying in ${waitMs}ms (${busy}/${CHANNEL_BUSY_WAITS_MS.length})`,
-        );
-        await new Promise((resolve) => setTimeout(resolve, waitMs));
-        continue;
-      }
-      if (body402.includes("cumulative_exceeds_balance") && !channelResetDone) {
-        channelResetDone = true;
-        console.warn(
-          "402 cumulative_exceeds_balance: channel record over-claims escrow (seller-side claim/refund invisible locally) — resetting channel records, retrying once",
-        );
-        await buyer.storage.reset();
-        await buyer.storage.hydrate();
-        continue;
-      }
-      return res;
-    }
-  };
-
-  // One paid chat hop, retried once on the twin's 40 s timeout: the bunny edge kills requests at
-  // ~59 s, so the twin races the upstream completion at 40 s and answers this 500 with the lock
-  // released and NOTHING SETTLED (llm_routes.ts) — a timed-out hop is free, a retry is safe.
-  // tools === undefined omits the key entirely — tools: [] is NOT "no tools".
-  const chat = async (messages: ChatMessage[], tools: AgentTool[] | undefined): Promise<AssistantMsg> => {
-    for (let attempt = 1; ; attempt++) {
-      const body = tools ? { model: MODEL, messages, tools } : { model: MODEL, messages };
-      const res = await fetchWithPayment(LLM_SELLER, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      ledger.record("llm hop", res);
-      if (!res.ok) {
-        const text = (await res.text()).slice(0, 400);
-        // Any 5xx from the llm seller settles nothing — settlement happens only after a
-        // completed answer; the twin's 40 s bound and upstream errors ("Could not reach
-        // Mistral: 520") both release the channel lock without charging — so one free retry
-        // per hop is safe for all of them, not just the 40 s bound.
-        if (res.status >= 500 && attempt < 2) {
-          console.log(
-            `llm hop failed with HTTP ${res.status} (settled nothing, free) — retrying once: ${text.slice(0, 120)}`,
-          );
-          continue;
-        }
-        if (res.status === 402 && text.includes("cumulative_exceeds_balance")) {
-          throw new Error(
-            `llm seller 402 cumulative_exceeds_balance: the channel record claims escrow the chain does not have — fund the buyer wallet (>= 0.50 EURe — or USDC — on Base) or reset the channel records. ${text.slice(0, 120)}`,
-          );
-        }
-        if (res.status === 402 && text.includes("channel_busy")) {
-          throw new Error(
-            `llm seller 402 channel_busy persists after ${CHANNEL_BUSY_WAITS_MS.length} retries — a seller-side claim keeps holding the channel lock; retry the run in a minute. ${text.slice(0, 120)}`,
-          );
-        }
-        throw new Error(`llm seller HTTP ${res.status}: ${text}`);
-      }
-      const parsed = (await res.json()) as { choices?: { message?: AssistantMsg }[] };
-      const msg = parsed?.choices?.[0]?.message;
-      if (!msg) {
-        throw new Error("no choices[0].message in llm response: " + JSON.stringify(parsed).slice(0, 300));
-      }
-      return msg;
-    }
-  };
+  // The sellers' client behavior — the 402 self-healing paid fetch (channel_busy backoff,
+  // one-time stale-record reset) and the metered chat hop (one free 5xx retry, actionable
+  // 402 messages) — lives in the agent kit, shared with every backend buyer
+  // (@fretchen/agent-kit/src/sellers.ts; its sellers.test.ts pins these texts, and
+  // test/digest.test.ts proves the run-level flow unchanged).
+  const fetchWithPayment = wrapSellerFetch(buyer);
+  const chat = makeLlmChat({ sellerUrl: LLM_SELLER, model: MODEL, fetchWithPayment, ledger });
 
   // Executes one paid search/fetch call against the web seller (the kit's web tools —
   // truncated before replaying: tool results are input tokens on every later hop, and the

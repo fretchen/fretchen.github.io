@@ -99,7 +99,7 @@ export function deepdiveConfig(vendor: string): DigestConfig {
     title: `Vendor Deep-Dive: ${vendor}`,
     windowDays: 0, // all-time — the task message carries the real instruction
     scope: "deepdive",
-    fillPrompt: (today, known, memory) => fillPrompt(VENDOR_DEEPDIVE_PROMPT_MD, today, 0, known, memory),
+    fillPrompt: (today, known, memory) => fillPrompt(VENDOR_DEEPDIVE_PROMPT_MD, today, 0, known, memory, vendor),
     taskMessage: (asOf, { candidates }) =>
       `Compile the all-time (2019–${asOf}) security dossier of the PV vendor ${vendor}. ` +
       `Work through the seed CVE candidates below (oldest first), verify each, report verified findings with report_finding, ` +

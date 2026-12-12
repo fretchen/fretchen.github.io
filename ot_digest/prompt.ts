@@ -3,9 +3,9 @@
  * truth, `*.generated.ts` the compiled copy the toolchain can bundle (tsx/tsdown/vitest all
  * choke on `?raw` imports — verified), and test/prompt.test.ts keeps the two in sync.
  *
- * Placeholders in the markdown are literal text (`${TODAY}`, `${WINDOW_DAYS}`, `${KNOWN}`)
- * and are filled here at call time, over the template the digest config supplies
- * (digest-config.ts).
+ * Placeholders in the markdown are literal text (`${TODAY}`, `${WINDOW_DAYS}`, `${KNOWN}`,
+ * `${MEMORY}`, and for the vendor deep-dive `${VENDOR}`) and are filled here at call time,
+ * over the template the digest config supplies (digest-config.ts).
  */
 export function fillPrompt(
   template: string,
@@ -13,10 +13,15 @@ export function fillPrompt(
   windowDays: number,
   known = "nothing yet",
   memory = "",
+  vendor?: string,
 ): string {
-  return template
+  let out = template
     .replaceAll("${TODAY}", today)
     .replaceAll("${WINDOW_DAYS}", String(windowDays))
     .replaceAll("${KNOWN}", known)
     .replaceAll("${MEMORY}", memory);
+  if (vendor !== undefined) {
+    out = out.replaceAll("${VENDOR}", vendor);
+  }
+  return out;
 }

@@ -170,6 +170,10 @@ describe("runDeepdive (fake buyer, MemoryStore)", () => {
     // memory from round 1 is in the system prompt (${MEMORY})
     expect(captured.systemPrompt).toContain("vendor:sungrow");
     expect(captured.systemPrompt).toContain("NVD");
+    // ${VENDOR} is substituted with the vendor name — no unfilled placeholder reaches the model
+    expect(captured.systemPrompt).toContain("dossier of ONE PV vendor: Sungrow");
+    expect(captured.systemPrompt).not.toContain("${VENDOR}");
+    expect(captured.systemPrompt).not.toContain("${CANDIDATES}");
     // the seed candidate already in the catalog is not re-offered
     expect(captured.taskMessage).toContain("CVE-2020-1111");
     expect(captured.taskMessage).not.toContain("CVE-2026-80304");

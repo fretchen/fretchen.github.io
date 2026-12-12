@@ -7,9 +7,10 @@
  * needed (analytics needs CAS because many beacon clients write concurrently; this runs alone
  * every two weeks).
  *
- * Every run ends in an artifact: a run stopped by the spend cap or the hop budget is
- * `status: "incomplete"` with the stop reason recorded — the cron never silently produces
- * nothing. Only a hard failure (no buyer key, seller down, unparseable final answer) throws,
+ * Every run ends in an artifact: a run stopped by the spend cap, the deadline or a seller-side
+ * failure is `status: "incomplete"` with the stop reason recorded (the agent kit floors hard
+ * seller errors mid-run; committed findings are WAL-persisted regardless) — the cron never
+ * silently produces nothing. Only a setup failure (no buyer key, unreadable store) throws,
  * which the handler turns into a 500 with the error logged.
  */
 import { makeLlmChat, makeWebExec, wrapSellerFetch } from "@fretchen/agent-kit";

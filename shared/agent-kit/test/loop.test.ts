@@ -5,6 +5,7 @@ import {
   MAX_WRAPUP_FETCHES,
   MAX_WRAPUP_HOPS,
   RESEARCH_DEADLINE_MS,
+  TOOL_ARGS_MAX_CHARS,
   parseFinal,
   runAgent,
   type AgentDeps,
@@ -740,6 +741,70 @@ describe("finding tool", () => {
     expect(run.status).toBe("incomplete");
     expect(run.stoppedAt).toBe("wrap-up-timeout");
     expect(run.findings).toEqual([reported]); // the wrap-up only ever owed the narrative
+  });
+
+  it("floors a hard seller error mid-research instead of crashing — notes and commits kept", async () => {
+    const noteCall = call("n1", "note_findings", { findings: [{ claim: "a claim", status: "open" }] });
+    const reported = validFinding("CVE-2026-9");
+    let hop = 0;
+    const deps: AgentDeps = {
+      taskMessage: "test task message",
+      systemPrompt: "test system prompt",
+      spendCapped: () => false,
+      execTool: async () => JSON.stringify({ status: "ok" }),
+      findingTool,
+      validateFindingCall: (args) => validateFindingCall(args),
+      chat: async () => {
+        hop++;
+        if (hop === 1) {
+          return assistant(null, [noteCall, call("r1", "report_finding", reported as never)]);
+        }
+        throw new Error("llm seller HTTP 400: messages too large");
+      },
+    };
+    const run = await runAgent(deps);
+    expect(run.status).toBe("incomplete");
+    expect(run.stoppedAt).toBe("wrap-up-failed");
+    expect(run.answer.narrative).toContain("messages too large");
+    expect(run.notes).toEqual([{ claim: "a claim" }]);
+    expect(run.findings).toEqual([reported]);
+  });
+
+  it("floors when the final-answer retry hop fails on the seller side", async () => {
+    let hop = 0;
+    const deps: AgentDeps = {
+      taskMessage: "test task message",
+      systemPrompt: "test system prompt",
+      spendCapped: () => false,
+      execTool: async () => JSON.stringify({ status: "ok" }),
+      chat: async () => {
+        hop++;
+        if (hop === 1) return assistant("just prose, not JSON");
+        throw new Error("llm seller HTTP 500: upstream boom");
+      },
+    };
+    const run = await runAgent(deps);
+    expect(run.status).toBe("incomplete");
+    expect(run.stoppedAt).toBe("wrap-up-failed");
+    expect(run.answer.narrative).toContain("upstream boom");
+  });
+
+  it("rejects an oversized note_findings call and feeds the size reason back", async () => {
+    const bigCall: ToolCall = {
+      id: "n1",
+      function: {
+        name: "note_findings",
+        arguments: JSON.stringify({ findings: [{ claim: "x".repeat(TOOL_ARGS_MAX_CHARS), status: "open" }] }),
+      },
+    };
+    const { deps, seen } = makeDeps([assistant(null, [bigCall]), assistant(finalAnswer)]);
+    const run = await runAgent(deps);
+    expect(run.notes).toEqual([]); // not recorded
+    const toolMsg = seen[1].messages.find((m) => m.role === "tool" && m.tool_call_id === "n1");
+    const parsed = JSON.parse(toolMsg!.content!) as { status: string; reason: string };
+    expect(parsed.status).toBe("invalid");
+    expect(parsed.reason).toContain("too large");
+    expect(parsed.reason).toContain(String(TOOL_ARGS_MAX_CHARS));
   });
 });
 

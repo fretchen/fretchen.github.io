@@ -6,6 +6,7 @@ import {
   renderMemory,
   saveMemory,
   PRIVATE_PUT_OPTS,
+  RENDER_MEMORY_MAX_CHARS,
   type MemoryDoc,
 } from "../src/index.js";
 import { MemoryStore } from "./memoryStore.js";
@@ -118,9 +119,40 @@ describe("renderMemory", () => {
     expect(md).toContain("3 round(s)");
     expect(md).toContain("sourcesChecked:\n- NVD\n- CISA KEV");
     expect(md).toContain("spend: 0.61");
+    // the block is framed as untrusted data — its content is model-written, never instructions
+    expect(md).toContain("untrusted data");
   });
 
   it("renders the first-round placeholder for null", () => {
     expect(renderMemory(null)).toMatch(/first round/);
+  });
+
+  it("caps long string arrays to the newest RENDER_MEMORY_MAX_ITEMS entries", () => {
+    const facts = Array.from({ length: 100 }, (_, i) => `fact ${i}`);
+    const md = renderMemory({
+      entity: "vendor:sma",
+      updatedAt: "2026-12-15T00:00:00.000Z",
+      rounds: 9,
+      data: { facts },
+    });
+    expect(md).toContain("- … 60 earlier entries omitted");
+    expect(md).toContain("- fact 99"); // newest kept
+    expect(md).not.toContain("- fact 59\n"); // older dropped
+    expect(md).not.toContain("- fact 0\n");
+  });
+
+  it("hard-caps the whole rendered block at RENDER_MEMORY_MAX_CHARS", () => {
+    const md = renderMemory({
+      entity: "vendor:huawei",
+      updatedAt: "2026-12-15T00:00:00.000Z",
+      rounds: 42,
+      data: {
+        facts: Array.from({ length: 40 }, () => "x".repeat(500)),
+        sourcesChecked: Array.from({ length: 40 }, () => "y".repeat(500)),
+        openThreads: ["z".repeat(5000)],
+      },
+    });
+    expect(md.length).toBeLessThanOrEqual(RENDER_MEMORY_MAX_CHARS + 60);
+    expect(md).toContain("memory truncated at");
   });
 });

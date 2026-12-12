@@ -12,7 +12,8 @@
  * - **Stop & answer** — when the spend cap or the research deadline ends the research, the
  *   wrap-up phase takes over: a flush hop (free tools, so deferred finding commits are not
  *   lost) and a tool-less narrative hop. Either guard produces an `incomplete` result,
- *   never a crashed run.
+ *   never a crashed run. A hard seller error mid-research floors the same way (nothing was
+ *   settled on a failed hop; notes and committed findings are kept).
  * - **notes ride along** — `note_findings` (@fretchen/notes) is free and local, wired in
  *   here as a provided free tool; its findings live in the conversation as the call's own
  *   arguments.
@@ -91,6 +92,15 @@ export const MAX_WRAPUP_HOPS = 5;
  */
 export const MAX_WRAPUP_FETCHES = 10;
 
+/**
+ * Size cap on one free tool call's arguments (note_findings). Free results are not compacted,
+ * and the assistant message carrying the arguments stays in the conversation for the whole
+ * run — an oversized call (a fetched page can steer the model to note huge batches) would
+ * otherwise grow the conversation toward the seller's ~196 KB messages cap. Rejected calls
+ * are fed back with the reason, so the model splits into smaller batches.
+ */
+export const TOOL_ARGS_MAX_CHARS = 4_000;
+
 // Compaction: a paid tool's raw result is replaced by this stub two hops after it arrived —
 // every hop re-sends the whole conversation as input tokens.
 const COMPACTED_RESULT = JSON.stringify({
@@ -148,8 +158,9 @@ export interface AgentDeps<F = unknown> {
   wrapUpMessage?: (ctx: { reason: string; notes: string; committed: string }) => string;
   /** The forced final hop's message when the wrap-up keeps committing past the hop limit. */
   forcedFinalMessage?: string;
-  /** Floor for a wrap-up hop that failed on the seller side (nothing was settled). */
-  onWrapUpFailure?: (err: unknown, reason: "spend-cap" | "deadline") => WrapUpFailure;
+  /** Floor for a seller-side chat failure — in the wrap-up AND mid-research (nothing was
+   *  settled): the run ends in a floored result keeping notes + committed findings. */
+  onWrapUpFailure?: (err: unknown, reason?: StopReason) => WrapUpFailure;
   /** Floor for a final answer that is not valid JSON (nothing further charged). */
   unparseableFloor?: (err: unknown) => FinalAnswer;
   /** The strict retry instruction sent when the final answer was prose instead of the
@@ -187,6 +198,14 @@ interface RunAccumulators<F> {
 async function freeToolResult<F>(tc: ToolCall, deps: AgentDeps<F>, acc: RunAccumulators<F>): Promise<string | null> {
   if (tc.function.name === "note_findings") {
     // free and local — the findings live in the conversation as this call's own arguments
+    if (tc.function.arguments.length > TOOL_ARGS_MAX_CHARS) {
+      return JSON.stringify({
+        status: "invalid",
+        reason:
+          `note_findings call too large (${tc.function.arguments.length} chars, max ${TOOL_ARGS_MAX_CHARS}) — ` +
+          "split into smaller batches of 1-3 claims",
+      });
+    }
     let result: ReturnType<typeof validateFindings>;
     let args: Record<string, unknown> | undefined;
     try {
@@ -388,7 +407,13 @@ async function parseFinalWithRetry<F>(
       };
     }
     messages.push({ role: "user", content: deps.retryFinalMessage ?? defaultRetryFinalMessage });
-    const msg = await deps.chat(messages, undefined);
+    let msg: AssistantMsg;
+    try {
+      msg = await deps.chat(messages, undefined);
+    } catch (err) {
+      // the retry hop failed on the seller side — floor like any other seller failure
+      return deps.onWrapUpFailure?.(err, reason) ?? defaultOnWrapUpFailure(err);
+    }
     messages.push(msg);
     // a second prose answer floors for good
     return finalAnswer(msg.content, reason, deps);
@@ -569,7 +594,22 @@ export async function runAgent<F>(deps: AgentDeps<F>): Promise<RunResult<F>> {
           "the budget will end.",
       });
     }
-    const msg = await deps.chat(messages, toolsAll);
+    let msg: AssistantMsg;
+    try {
+      msg = await deps.chat(messages, toolsAll);
+    } catch (err) {
+      // A hard seller error mid-research floors instead of crashing the run: the result
+      // keeps the notes and every committed finding (WAL-persisted by the caller), and the
+      // run ends incomplete with the failure recorded — nothing was settled on a failed hop.
+      const w = deps.onWrapUpFailure?.(err) ?? defaultOnWrapUpFailure(err);
+      return {
+        answer: w.answer,
+        findings: acc.findings,
+        status: "incomplete",
+        stoppedAt: w.stoppedAt,
+        notes: acc.notes,
+      };
+    }
     messages.push(msg);
     const toolCalls = msg.tool_calls ?? [];
     if (toolCalls.length === 0) {

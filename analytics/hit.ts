@@ -7,6 +7,7 @@
 import { isbot } from "isbot";
 
 import { type HitStorage, defaultStorage } from "./storage.js";
+import { loadSitemapPages, normalizePath } from "./sitemap.js";
 
 export interface ScalewayEvent {
   httpMethod: string;
@@ -169,6 +170,17 @@ export async function handleHit(event: ScalewayEvent, _context: unknown): Promis
   // bundle without this field should keep counting hits, just without the
   // landing/navigation split.
   const landing = parsed.landing === true;
+
+  // Sitemap allowlist: a page not in the official sitemap does not exist, so this
+  // hit is a bot probing the counter API directly (the beacon itself only ever
+  // sends canonical paths of real pages). Drop it silently — a 204 with an empty
+  // body is indistinguishable from an accepted hit and nothing is stored. Fail-open:
+  // loadSitemapPages returns null when the sitemap can't be fetched, and then every
+  // hit is accepted, so a sitemap outage never zeros the counter.
+  const sitemap = await loadSitemapPages();
+  if (sitemap !== null && !sitemap.has(normalizePath(path))) {
+    return { statusCode: 204, headers: corsHeaders, body: "" };
+  }
 
   await incrementHit(defaultStorage, ALLOWED_SITE, path, landing);
 

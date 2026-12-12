@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 // ===== Mocks (vi.hoisted ensures these are available when vi.mock factories run) =====
 
@@ -15,6 +15,7 @@ vi.mock("@fretchen/s3-utils", () => ({
 // ===== Import after mocks =====
 
 import { handleHit, type ScalewayEvent } from "../hit.js";
+import { clearSitemapCacheForTesting } from "../sitemap.js";
 
 // ===== Helpers =====
 
@@ -26,11 +27,41 @@ function makeEvent(overrides: Partial<ScalewayEvent> = {}): ScalewayEvent {
   };
 }
 
+const sitemapXml = (paths: string[]) =>
+  `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${paths
+    .map((p) => `<url><loc>https://www.fretchen.eu${p}</loc></url>`)
+    .join("")}</urlset>`;
+
+/**
+ * Stubs global fetch so sitemap.xml resolves to `paths` — or rejects when `paths`
+ * is null (sitemap unavailable → the allowlist must fail open). Returns the spy so
+ * tests can assert how often the sitemap was fetched.
+ */
+function stubSitemapFetch(paths: string[] | null): ReturnType<typeof vi.fn> {
+  const spy = vi.fn((url: unknown) => {
+    if (String(url).includes("sitemap.xml")) {
+      return paths === null
+        ? Promise.reject(new Error("sitemap unavailable"))
+        : Promise.resolve({ ok: true, text: async () => sitemapXml(paths) } as Response);
+    }
+    return Promise.reject(new Error(`unexpected fetch: ${String(url)}`));
+  });
+  vi.stubGlobal("fetch", spy);
+  return spy;
+}
+
 // ===== Tests =====
 
 describe("hit handler", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    clearSitemapCacheForTesting();
+    // Default: the paths the write tests below use are on the sitemap.
+    stubSitemapFetch(["/", "/blog/foo", "/new-page"]);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
   });
 
   it("responds to OPTIONS with CORS headers and no body", async () => {
@@ -155,6 +186,8 @@ describe("hit handler", () => {
   it("truncates an overlong path to MAX_PATH_LENGTH rather than rejecting it", async () => {
     mockGetS3ObjectWithMeta.mockResolvedValue(null);
     mockPutS3ObjectConditional.mockResolvedValue({ ok: true, etag: '"new-etag"' });
+    // The truncated path is not on any sitemap — fail-open lets the hit through.
+    stubSitemapFetch(null);
 
     const overlong = `/${"a".repeat(300)}`;
     const res = await handleHit(makeEvent({ body: JSON.stringify({ site: "fretchen.eu", path: overlong }) }), {});
@@ -323,5 +356,64 @@ describe("hit handler", () => {
     expect(res.statusCode).toBe(204);
     expect(mockGetS3ObjectWithMeta).toHaveBeenCalledTimes(3);
     expect(mockPutS3ObjectConditional).toHaveBeenCalledTimes(3);
+  });
+
+  describe("sitemap allowlist", () => {
+    // The Dec 8 scanner paths, in the percent-encoded form that passes sanitizePath
+    // (raw quotes/spaces are already 400'd by the path regex).
+    it.each(["/%27%20OR%201%3D1", "/..%2f..%2fetc%2fpasswd", "/%00", "/i1064-probe", "/wp-login.php"])(
+      "silently drops a non-sitemap probe path (%s): 204, nothing stored",
+      async (path) => {
+        const res = await handleHit(
+          makeEvent({ body: JSON.stringify({ site: "fretchen.eu", path, landing: true }) }),
+          {},
+        );
+
+        expect(res.statusCode).toBe(204);
+        expect(res.body).toBe("");
+        // No storage touched at all — the drop happens before the CAS read.
+        expect(mockGetS3ObjectWithMeta).not.toHaveBeenCalled();
+        expect(mockPutS3ObjectConditional).not.toHaveBeenCalled();
+      },
+    );
+
+    it("accepts a sitemap path, trailing slash normalized on both sides", async () => {
+      mockGetS3ObjectWithMeta.mockResolvedValue(null);
+      mockPutS3ObjectConditional.mockResolvedValue({ ok: true, etag: '"e"' });
+      // Sitemap lists "/blog/foo" without a slash; the beacon sends "/blog/foo/".
+      stubSitemapFetch(["/blog/foo"]);
+
+      const res = await handleHit(makeEvent({ body: JSON.stringify({ site: "fretchen.eu", path: "/blog/foo/" }) }), {});
+
+      expect(res.statusCode).toBe(204);
+      expect(mockPutS3ObjectConditional).toHaveBeenCalledTimes(1);
+    });
+
+    it("fails open when the sitemap cannot be fetched: hit is counted", async () => {
+      mockGetS3ObjectWithMeta.mockResolvedValue(null);
+      mockPutS3ObjectConditional.mockResolvedValue({ ok: true, etag: '"e"' });
+      stubSitemapFetch(null);
+
+      const res = await handleHit(
+        makeEvent({ body: JSON.stringify({ site: "fretchen.eu", path: "/not-in-any-sitemap" }) }),
+        {},
+      );
+
+      expect(res.statusCode).toBe(204);
+      expect(mockPutS3ObjectConditional).toHaveBeenCalledTimes(1);
+    });
+
+    it("caches the sitemap: several hits cause exactly one fetch", async () => {
+      mockGetS3ObjectWithMeta.mockResolvedValue(null);
+      mockPutS3ObjectConditional.mockResolvedValue({ ok: true, etag: '"e"' });
+      const fetchSpy = stubSitemapFetch(["/blog/foo"]);
+
+      await handleHit(makeEvent(), {});
+      await handleHit(makeEvent(), {});
+      await handleHit(makeEvent(), {});
+
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      expect(mockPutS3ObjectConditional).toHaveBeenCalledTimes(3);
+    });
   });
 });

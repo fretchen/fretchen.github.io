@@ -56,7 +56,18 @@ npm run dev         # GROWTH_STORAGE=file — full run against local state
 npm run dev:live    # real S3 (needs SCW_ACCESS_KEY/SCW_SECRET_KEY in .env)
 ```
 
-Warning: a local run on a **Monday** spends **real money** on Base mainnet, bounded by the 0.25 per-run spend cap; the first paid call also escrows a one-time 0.50 deposit. Needs `GROWTH_AGENT_BUYER_PRIVATE_KEY` in `.env`. On any other weekday the run is free (ingest + publish only, no LLM calls).
+Individual tasks (the successor of the old `run_local.py` flags) run as `npm run dev -- <task>`
+(or `npm run dev:live -- <task>` against real S3 — same effect as the Scaleway cron's task):
+
+```bash
+npm run dev -- diagnose   # read-only: queue, insights, performance, recent run logs
+npm run dev -- ingest     # only the analytics ingest (free — no LLM calls)
+npm run dev -- publish    # only publish approved due drafts (free)
+npm run dev -- plan       # only the deterministic Monday planner (free)
+npm run dev -- loop       # only the Monday LLM loop — SPENDS REAL MONEY
+```
+
+Warning: the `loop` task (and a full run on a **Monday**) spends **real money** on Base mainnet, bounded by the 0.25 per-run spend cap; the first paid call also escrows a one-time 0.50 deposit. Needs `GROWTH_AGENT_BUYER_PRIVATE_KEY` in `.env`. All other tasks are free (no LLM calls).
 
 ## Deployment
 
@@ -102,7 +113,8 @@ sitemap.ts          # fretchen.eu sitemap → registry URLs
 analyticsRollup.ts  # trailing-30d page traffic from the analytics rollups
 prompts/growth.md   # the Monday system prompt (source of truth)
 prompt.generated.ts # compiled by npm run compile-prompt (test/prompt.test.ts syncs)
-dev.ts              # local run helper (never deployed)
+dev.ts              # local run helper: npm run dev -- [ingest|publish|plan|loop|diagnose]
+diagnose.ts         # read-only state + run-log report (dev -- diagnose)
 test/               # vitest: parity, plan, publish, ingest, rollup, pageMeta, agent, growth, handle, prompt, bundle
 ```
 

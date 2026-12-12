@@ -88,6 +88,12 @@ describe("createMemoryTool", () => {
     expect(await loadMemory<TestData>(store, key)).toEqual(d2);
   });
 
+  it("accepts a custom tool name (agents with an existing prompt keep theirs)", () => {
+    const store = new MemoryStore();
+    const { tool } = createMemoryTool({ store, key: "k", entity: "e", now: () => "t", merge, name: "commit_insights" });
+    expect(tool.function.name).toBe("commit_insights");
+  });
+
   it("a rejected update (merge throws) leaves the stored doc untouched", async () => {
     const store = new MemoryStore();
     const key = memoryKey("p/", "e");

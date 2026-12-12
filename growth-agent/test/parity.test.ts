@@ -11,7 +11,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
-import { contentQueueSchema, insightsSchema, llmAnalysisSchema, performanceSchema, strategySchema } from "../models.js";
+import { contentQueueSchema, insightsSchema, performanceSchema, strategySchema } from "../models.js";
 
 // registry_clean.json is written structurally by plan.ts (no model schema) — the parity
 // check is shape-only here: urls + excluded_count survive a parse → serialize round-trip.
@@ -47,11 +47,6 @@ describe("state parity (fixtures round-trip losslessly)", () => {
   it("registry_clean.json", () => {
     const original = fixture("registry_clean.json");
     expect(registryCleanSchema.parse(original)).toEqual(original);
-  });
-
-  it("llm_analysis.json", () => {
-    const original = fixture("llm_analysis.json");
-    expect(llmAnalysisSchema.parse(original)).toEqual(original);
   });
 
   it("serialize(parse(x)) is byte-stable (indent 2, like the Python model_dump_json)", () => {

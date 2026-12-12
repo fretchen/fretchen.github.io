@@ -58,10 +58,10 @@ export async function saveMemory<TData>(store: KeyValueStore, key: string, doc: 
 }
 
 /** Render a memory doc as compact markdown for a `${MEMORY}` prompt placeholder. */
-export function renderMemory<TData>(doc: MemoryDoc<TData> | null): string {
+export function renderMemory<TData extends object>(doc: MemoryDoc<TData> | null): string {
   if (!doc) return "No memory yet for this entity — this is the first round.";
   const lines = [`Persistent memory for "${doc.entity}" (${doc.rounds} round(s), last updated ${doc.updatedAt}):`, ""];
-  for (const [key, value] of Object.entries(doc.data)) {
+  for (const [key, value] of Object.entries(doc.data as Record<string, unknown>)) {
     if (Array.isArray(value) && value.every((v) => typeof v === "string")) {
       lines.push(`${key}:`);
       for (const item of value) lines.push(`- ${item}`);
@@ -83,6 +83,8 @@ export interface MemoryToolOpts<TData> {
   merge: (prev: TData, update: unknown) => TData;
   /** Tool description for the model; the default is generic. */
   description?: string;
+  /** Tool name — default "update_memory"; agents with an existing prompt keep their name. */
+  name?: string;
 }
 
 export interface MemoryTool<TData> {
@@ -112,7 +114,7 @@ export function createMemoryTool<TData = Record<string, unknown>>(opts: MemoryTo
   const tool: AgentTool = {
     type: "function",
     function: {
-      name: "update_memory",
+      name: opts.name ?? "update_memory",
       description:
         opts.description ??
         "Update this entity's persistent memory (progress so far, sources checked, queries tried, " +

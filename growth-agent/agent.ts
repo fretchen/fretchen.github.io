@@ -18,12 +18,15 @@
  */
 import type { AgentTool } from "@fretchen/notes";
 import {
+  createMemoryTool,
   makeLlmChat,
   makeWebExec,
+  memoryKey,
   runAgent,
   wrapSellerFetch,
   type FinalAnswer,
   type KeyValueStore,
+  type MemoryDoc,
   type ToolCall,
   type WrapUpFailure,
 } from "@fretchen/agent-kit";
@@ -35,19 +38,18 @@ import {
   growthAnswerSchema,
   insightsCommitSchema,
   insightsSchema,
-  llmAnalysisSchema,
   performanceSchema,
   proposedDraftSchema,
   type ContentPlan,
   type Draft,
   type GrowthAnswer,
-  type InsightsCommit,
+  type PageForSocial,
   type ProposedDraft,
   type Strategy,
 } from "./models.js";
 import { fillPrompt, planBlock, strategyBlock } from "./prompt.js";
 import { GROWTH_PROMPT_MD } from "./prompt.generated.js";
-import { loadModel, saveModel, KEYS } from "./store.js";
+import { loadModel, saveModel, KEYS, STATE_PREFIX } from "./store.js";
 import { normalizeUrl, toDate, utcStamp } from "./utils.js";
 
 export const LLM_SELLER = "https://llm-agent.fretchen.eu"; // POST / — Mistral chat completions, metered per request
@@ -234,6 +236,29 @@ export const freeTools: AgentTool[] = [
 const PAID_TOOL_NAMES = new Set(["search_web", "fetch_url"]);
 const FREE_TOOL_NAMES = new Set(freeTools.map((t) => t.function.name));
 
+// --- Persistent memory (the agent kit's memory module — the one memory implementation) --------
+
+/** The growth loop's memory payload: the weekly LLM insights, WAL-committed per commit. */
+export interface GrowthMemory {
+  growth_opportunities: string[];
+  best_pages_for_social: PageForSocial[];
+  last_analysis: string | null;
+}
+
+/** The memory doc key: `growth-agent/weekly/memory.json` — private like all agent state. */
+export const GROWTH_MEMORY_KEY = memoryKey(STATE_PREFIX, "weekly");
+
+/** Merge one commit_insights update: validated by the commit schema (min(1) opportunities —
+ *  an empty commit can never clobber the previous week), newest wins, last_analysis stamped. */
+function mergeGrowthMemory(update: unknown, now: Date): GrowthMemory {
+  const parsed = insightsCommitSchema.parse(update);
+  return {
+    growth_opportunities: parsed.growth_opportunities,
+    best_pages_for_social: parsed.best_pages_for_social ?? [],
+    last_analysis: now.toISOString(),
+  };
+}
+
 function formerPostsContext(queue: { published?: Draft[] }, pageUrl: string, channel: string, n = 3): string {
   const canonical = normalizeUrl(pageUrl);
   const matches = (queue.published ?? [])
@@ -254,7 +279,11 @@ function formerPostsContext(queue: { published?: Draft[] }, pageUrl: string, cha
 }
 
 /** Executes one free domain tool against the agent's state. */
-export async function execFreeTool(call: ToolCall, stateStore: KeyValueStore, now: Date = new Date()): Promise<string> {
+export async function execFreeTool(
+  call: ToolCall,
+  stateStore: KeyValueStore,
+  memoryCommit?: (update: unknown) => Promise<MemoryDoc<GrowthMemory>>,
+): Promise<string> {
   const args = JSON.parse(call.function.arguments || "{}") as {
     page_url?: string;
     channel?: string;
@@ -295,13 +324,24 @@ export async function execFreeTool(call: ToolCall, stateStore: KeyValueStore, no
       return JSON.stringify({ former_posts: ctx || "(none yet)" });
     }
     case COMMIT_INSIGHTS: {
-      // The weekly insights commit — WAL like the drafts: written the moment the model
-      // commits them, so a floored final answer cannot clobber last week's insights. An
-      // empty opportunities list is rejected (the schema's min(1)) — no clobbering with
-      // nothing. social_metrics stay with the ingest and are preserved.
-      let parsed: InsightsCommit;
+      // The weekly insights commit — WAL via the agent kit's memory module (the one memory
+      // implementation): written the moment the model commits, so a floored final answer
+      // cannot clobber last week's insights. The commit schema's min(1) rejects an empty
+      // commit. insights.json stays as the byte-compatible projection for the growthapi and
+      // the /growth UI; social_metrics stay with the ingest and are preserved.
+      if (!memoryCommit) {
+        return JSON.stringify({ status: "invalid", reason: "commit_insights: memory is not wired" });
+      }
       try {
-        parsed = insightsCommitSchema.parse(JSON.parse(call.function.arguments || "{}"));
+        const update = JSON.parse(call.function.arguments || "{}") as unknown;
+        const doc = await memoryCommit(update);
+        const insights = await loadModel(stateStore, KEYS.insights, insightsSchema, { social_metrics: {} });
+        insights.social_metrics = insights.social_metrics ?? {};
+        insights.growth_opportunities = doc.data.growth_opportunities;
+        insights.best_pages_for_social = doc.data.best_pages_for_social;
+        insights.last_analysis = doc.data.last_analysis;
+        await saveModel(stateStore, KEYS.insights, insights);
+        return JSON.stringify({ status: "ok", recorded: doc.data.growth_opportunities.length });
       } catch (err) {
         if (err instanceof ZodError) {
           const issues = err.issues.map((i) => `${i.path.join(".") || "insights"}: ${i.message}`).join("; ");
@@ -315,21 +355,6 @@ export async function execFreeTool(call: ToolCall, stateStore: KeyValueStore, no
         }
         throw err;
       }
-      const insights = await loadModel(stateStore, KEYS.insights, insightsSchema, { social_metrics: {} });
-      insights.social_metrics = insights.social_metrics ?? {};
-      insights.growth_opportunities = parsed.growth_opportunities;
-      insights.best_pages_for_social = parsed.best_pages_for_social ?? [];
-      insights.last_analysis = now.toISOString();
-      await saveModel(stateStore, KEYS.insights, insights);
-      await saveModel(
-        stateStore,
-        KEYS.llmAnalysis,
-        llmAnalysisSchema.parse({
-          best_pages_for_social: parsed.best_pages_for_social ?? [],
-          growth_opportunities: parsed.growth_opportunities,
-        }),
-      );
-      return JSON.stringify({ status: "ok", recorded: parsed.growth_opportunities.length });
     }
     default:
       return JSON.stringify({ error: `unknown free tool ${call.function.name}` });
@@ -380,9 +405,21 @@ export async function runGrowthLoop(opts: GrowthLoopOpts): Promise<GrowthLoopRes
   const chat = makeLlmChat({ sellerUrl: LLM_SELLER, model: MODEL, fetchWithPayment, ledger });
   const webExec = makeWebExec({ fetchWithPayment, sellerUrl: WEB_SELLER, ledger });
 
+  // The one memory implementation: the kit's memory module, under the growth state prefix.
+  const memory = createMemoryTool<GrowthMemory>({
+    store: stateStore,
+    key: GROWTH_MEMORY_KEY,
+    entity: "growth:weekly",
+    now: () => now.toISOString(),
+    merge: (_prev, update) => mergeGrowthMemory(update, now),
+    name: COMMIT_INSIGHTS,
+    description:
+      "Commit the weekly insights — once, when your analysis is settled and before the final answer. Stored immediately.",
+  });
+
   const execTool = async (call: ToolCall): Promise<string> => {
     if (FREE_TOOL_NAMES.has(call.function.name)) {
-      return execFreeTool(call, stateStore, now);
+      return execFreeTool(call, stateStore, memory.commit);
     }
     return webExec(call);
   };

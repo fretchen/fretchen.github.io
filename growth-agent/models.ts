@@ -39,12 +39,6 @@ export const pageForSocialSchema = z.looseObject({
 });
 export type PageForSocial = z.infer<typeof pageForSocialSchema>;
 
-export const llmAnalysisSchema = z.looseObject({
-  best_pages_for_social: z.array(pageForSocialSchema).max(5).optional(),
-  growth_opportunities: z.array(z.string()).optional(),
-});
-export type LLMAnalysis = z.infer<typeof llmAnalysisSchema>;
-
 export const insightsSchema = z.looseObject({
   social_metrics: z.record(z.string(), socialMetricsSchema).optional(),
   growth_opportunities: z.array(z.string()).optional(),

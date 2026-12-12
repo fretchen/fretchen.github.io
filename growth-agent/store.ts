@@ -36,7 +36,6 @@ export const KEYS = {
   registry: "registry.json",
   registryClean: "registry_clean.json",
   registryExcluded: "registry_excluded.json",
-  llmAnalysis: "llm_analysis.json",
   log: (day: string) => `logs/${day}.json`,
 } as const;
 

@@ -48,14 +48,13 @@ describe("diagnose", () => {
       social_metrics: { mastodon: { followers: 412 } },
       growth_opportunities: ["one"],
       last_analysis: "2026-06-01T08:30:00+00:00",
+      best_pages_for_social: [
+        { url: "https://www.fretchen.eu/blog/7/", title: "t", reason: "r", selection_type: "proven" },
+      ],
     });
     store.seed(KEYS.performance, {
       posts: [{ id: "p1", channel: "mastodon", published_at: "2026-05-20T00:00:00Z" }],
       page_traffic: { "/blog/7": 512 },
-    });
-    store.seed(KEYS.llmAnalysis, {
-      best_pages_for_social: [{ url: "u", title: "t", reason: "r", selection_type: "proven" }],
-      growth_opportunities: ["one"],
     });
     store.seed(KEYS.log("2026-06-02"), { timestamp: "2026-06-02T08:00:00Z", status: "completed", result: {} });
     store.seed(KEYS.log("2026-06-01"), { timestamp: "2026-06-01T08:00:00Z", status: "crashed", error: "boom" });

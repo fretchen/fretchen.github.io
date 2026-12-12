@@ -12,7 +12,8 @@
  * - **Stop & answer** — when the spend cap or the research deadline ends the research, the
  *   wrap-up phase takes over: a flush hop (free tools, so deferred finding commits are not
  *   lost) and a tool-less narrative hop. Either guard produces an `incomplete` result,
- *   never a crashed run.
+ *   never a crashed run. A hard seller error mid-research floors the same way (nothing was
+ *   settled on a failed hop; notes and committed findings are kept).
  * - **notes ride along** — `note_findings` (@fretchen/notes) is free and local, wired in
  *   here as a provided free tool; its findings live in the conversation as the call's own
  *   arguments.
@@ -91,6 +92,15 @@ export const MAX_WRAPUP_HOPS = 5;
  */
 export const MAX_WRAPUP_FETCHES = 10;
 
+/**
+ * Size cap on one free tool call's arguments (note_findings). Free results are not compacted,
+ * and the assistant message carrying the arguments stays in the conversation for the whole
+ * run — an oversized call (a fetched page can steer the model to note huge batches) would
+ * otherwise grow the conversation toward the seller's ~196 KB messages cap. Rejected calls
+ * are fed back with the reason, so the model splits into smaller batches.
+ */
+export const TOOL_ARGS_MAX_CHARS = 4_000;
+
 // Compaction: a paid tool's raw result is replaced by this stub two hops after it arrived —
 // every hop re-sends the whole conversation as input tokens.
 const COMPACTED_RESULT = JSON.stringify({
@@ -148,10 +158,14 @@ export interface AgentDeps<F = unknown> {
   wrapUpMessage?: (ctx: { reason: string; notes: string; committed: string }) => string;
   /** The forced final hop's message when the wrap-up keeps committing past the hop limit. */
   forcedFinalMessage?: string;
-  /** Floor for a wrap-up hop that failed on the seller side (nothing was settled). */
-  onWrapUpFailure?: (err: unknown, reason: "spend-cap" | "deadline") => WrapUpFailure;
+  /** Floor for a seller-side chat failure — in the wrap-up AND mid-research (nothing was
+   *  settled): the run ends in a floored result keeping notes + committed findings. */
+  onWrapUpFailure?: (err: unknown, reason?: StopReason) => WrapUpFailure;
   /** Floor for a final answer that is not valid JSON (nothing further charged). */
   unparseableFloor?: (err: unknown) => FinalAnswer;
+  /** The strict retry instruction sent when the final answer was prose instead of the
+   *  contracted JSON — one tool-less retry hop runs before the floor. */
+  retryFinalMessage?: string;
 }
 
 export interface RunResult<F = unknown> {
@@ -184,6 +198,14 @@ interface RunAccumulators<F> {
 async function freeToolResult<F>(tc: ToolCall, deps: AgentDeps<F>, acc: RunAccumulators<F>): Promise<string | null> {
   if (tc.function.name === "note_findings") {
     // free and local — the findings live in the conversation as this call's own arguments
+    if (tc.function.arguments.length > TOOL_ARGS_MAX_CHARS) {
+      return JSON.stringify({
+        status: "invalid",
+        reason:
+          `note_findings call too large (${tc.function.arguments.length} chars, max ${TOOL_ARGS_MAX_CHARS}) — ` +
+          "split into smaller batches of 1-3 claims",
+      });
+    }
     let result: ReturnType<typeof validateFindings>;
     let args: Record<string, unknown> | undefined;
     try {
@@ -357,6 +379,47 @@ function finalAnswer<F>(content: string | null, reason: StopReason, deps: AgentD
   }
 }
 
+const defaultRetryFinalMessage =
+  "Your last message was not valid JSON. Answer again with ONLY the final JSON object " +
+  '(e.g. {"narrative": "..."}) — no prose, no markdown fences, nothing outside the JSON.';
+
+/** Parse the final answer; on prose (SyntaxError) run ONE strict tool-less retry hop before
+ *  flooring. Long narratives drift into prose on the last hop — the retry is the cheap fix
+ *  (one call) and the floor stays as the backstop. In the research loop the retry respects
+ *  the spend cap; in the wrap-up it may overshoot like every wrap-up hop. */
+async function parseFinalWithRetry<F>(
+  deps: AgentDeps<F>,
+  messages: ChatMessage[],
+  content: string | null,
+  reason: StopReason,
+  allowOvershoot: boolean,
+): Promise<WrapUpFailure> {
+  try {
+    return { answer: parseFinal(content), stoppedAt: reason };
+  } catch (err) {
+    if (!(err instanceof SyntaxError)) {
+      throw err;
+    }
+    if (!allowOvershoot && deps.spendCapped()) {
+      return {
+        answer: deps.unparseableFloor?.(err) ?? defaultUnparseableFloor(err),
+        stoppedAt: "unparseable-answer",
+      };
+    }
+    messages.push({ role: "user", content: deps.retryFinalMessage ?? defaultRetryFinalMessage });
+    let msg: AssistantMsg;
+    try {
+      msg = await deps.chat(messages, undefined);
+    } catch (err) {
+      // the retry hop failed on the seller side — floor like any other seller failure
+      return deps.onWrapUpFailure?.(err, reason) ?? defaultOnWrapUpFailure(err);
+    }
+    messages.push(msg);
+    // a second prose answer floors for good
+    return finalAnswer(msg.content, reason, deps);
+  }
+}
+
 /**
  * The wrap-up phase, run when a research guard fires (spend cap or wall-clock deadline) — a
  * FRESH, small conversation, not the research transcript:
@@ -424,7 +487,7 @@ async function wrapUp<F>(
     const calls = msg.tool_calls ?? [];
     if (calls.length === 0) {
       // natural termination: the model's answer without tool calls IS the final answer
-      return finalAnswer(msg.content, reason, deps);
+      return parseFinalWithRetry(deps, messages, msg.content, reason, true);
     }
     for (const tc of calls) {
       const free = await freeToolResult(tc, deps, acc);
@@ -463,7 +526,7 @@ async function wrapUp<F>(
   } catch (err) {
     return deps.onWrapUpFailure?.(err, reason) ?? defaultOnWrapUpFailure(err);
   }
-  return finalAnswer(msg.content, reason, deps);
+  return parseFinalWithRetry(deps, messages, msg.content, reason, true);
 }
 
 export async function runAgent<F>(deps: AgentDeps<F>): Promise<RunResult<F>> {
@@ -531,31 +594,33 @@ export async function runAgent<F>(deps: AgentDeps<F>): Promise<RunResult<F>> {
           "the budget will end.",
       });
     }
-    const msg = await deps.chat(messages, toolsAll);
+    let msg: AssistantMsg;
+    try {
+      msg = await deps.chat(messages, toolsAll);
+    } catch (err) {
+      // A hard seller error mid-research floors instead of crashing the run: the result
+      // keeps the notes and every committed finding (WAL-persisted by the caller), and the
+      // run ends incomplete with the failure recorded — nothing was settled on a failed hop.
+      const w = deps.onWrapUpFailure?.(err) ?? defaultOnWrapUpFailure(err);
+      return {
+        answer: w.answer,
+        findings: acc.findings,
+        status: "incomplete",
+        stoppedAt: w.stoppedAt,
+        notes: acc.notes,
+      };
+    }
     messages.push(msg);
     const toolCalls = msg.tool_calls ?? [];
     if (toolCalls.length === 0) {
-      let answer: FinalAnswer;
-      try {
-        answer = parseFinal(msg.content);
-      } catch (err) {
-        // Prose instead of the contracted JSON: floor the run (notes kept), do not crash.
-        if (!(err instanceof SyntaxError)) {
-          throw err;
-        }
-        return {
-          answer: deps.unparseableFloor?.(err) ?? defaultUnparseableFloor(err),
-          findings: acc.findings,
-          status: "incomplete",
-          stoppedAt: "unparseable-answer",
-          notes: acc.notes,
-        };
-      }
+      // natural termination: the model's answer without tool calls IS the final answer —
+      // with one strict JSON-only retry hop before the unparseable floor (prose happens)
+      const final = await parseFinalWithRetry(deps, messages, msg.content, "done", false);
       return {
-        answer,
+        answer: final.answer,
         findings: acc.findings,
-        status: "complete",
-        stoppedAt: "done",
+        status: final.stoppedAt === "done" ? "complete" : "incomplete",
+        stoppedAt: final.stoppedAt,
         notes: acc.notes,
       };
     }

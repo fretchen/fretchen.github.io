@@ -30,8 +30,14 @@ export interface DigestConfig {
    *  evidence quality; the base tags — weakness label, severity, fleet, exploited — are
    *  generic). Null for digests without extras. */
   extraTags?: (f: DigestFinding) => string[];
-  /** The fully-filled system prompt (template + today + known-catalog context). */
-  fillPrompt: (today: string, known?: string) => string;
+  /** The fully-filled system prompt (template + today + known-catalog context + memory). */
+  fillPrompt: (today: string, known?: string, memory?: string) => string;
+  /** Which report this config produces — stamped onto every finding at ingest ("window" for
+   *  the periodic digests; "deepdive" for manual vendor deep-dives). Default "window". */
+  scope?: "window" | "deepdive";
+  /** The research instruction (the loop's first user message). Default: the window digest's
+   *  "last N days" wording; a deep-dive overrides it with its all-time dossier task. */
+  taskMessage?: (asOf: string, ctx: { candidates?: string }) => string;
   /** Sector-specific required-field validation, run at ingest after the generic shape
    *  checks — throws on a finding the artifact must not accept. */
   validateFinding: (f: DigestFinding) => void;
@@ -147,7 +153,7 @@ export const otConfig: DigestConfig = {
   findingTool: otFindingTool,
   listingUrls: OT_LISTING_URLS,
   weaknessLabels: OT_WEAKNESS_LABELS,
-  fillPrompt: (today, known) => fillPrompt(DIGEST_PROMPT_MD, today, 14, known),
+  fillPrompt: (today, known, memory) => fillPrompt(DIGEST_PROMPT_MD, today, 14, known, memory),
   // The OT contract's required fields are the generic shape digest.ts already checks.
   validateFinding: () => {},
 };
@@ -363,7 +369,7 @@ export const fiConfig: DigestConfig = {
     }
     return tags;
   },
-  fillPrompt: (today, known) => fillPrompt(FI_DIGEST_PROMPT_MD, today, 30, known),
+  fillPrompt: (today, known, memory) => fillPrompt(FI_DIGEST_PROMPT_MD, today, 30, known, memory),
   validateFinding: (f) => {
     const fi = f as FiFinding;
     const required: [string, unknown[]][] = [

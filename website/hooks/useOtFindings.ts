@@ -1,9 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
 import {
+  DEEPDIVES_INDEX_URL,
   FI_FINDINGS_URL,
   FI_LATEST_URL,
   OT_FINDINGS_URL,
   OT_LATEST_URL,
+  vendorLatestUrl,
+  type DeepdiveIndexEntry,
   type FiLatest,
   type FiStore,
   type OtLatest,
@@ -73,6 +76,37 @@ export function useFiLatest() {
       }
       return res.json() as Promise<FiLatest>;
     },
+    staleTime: 5 * 60_000,
+  });
+}
+
+/** The public vendor deep-dive index (ot/deepdives/index.json) — which vendors have a dossier. */
+export function useDeepdiveIndex() {
+  return useQuery<DeepdiveIndexEntry[]>({
+    queryKey: ["deepdiveIndex"],
+    queryFn: async () => {
+      const res = await fetch(DEEPDIVES_INDEX_URL);
+      if (!res.ok) {
+        throw new Error(`Deep-dive index request failed (${res.status})`);
+      }
+      return res.json() as Promise<DeepdiveIndexEntry[]>;
+    },
+    staleTime: 5 * 60_000,
+  });
+}
+
+/** The newest dossier run of one vendor (ot/deepdives/<slug>/latest.json) — null slug = off. */
+export function useVendorLatest(slug: string | null) {
+  return useQuery<OtLatest>({
+    queryKey: ["vendorLatest", slug],
+    queryFn: async () => {
+      const res = await fetch(vendorLatestUrl(slug!));
+      if (!res.ok) {
+        throw new Error(`Vendor dossier request failed (${res.status})`);
+      }
+      return res.json() as Promise<OtLatest>;
+    },
+    enabled: slug !== null,
     staleTime: 5 * 60_000,
   });
 }

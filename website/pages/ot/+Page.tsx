@@ -3,9 +3,17 @@ import { css } from "../../styled-system/css";
 import { titleBar } from "../../layouts/shared";
 import { Link } from "../../components/Link";
 import { useIsMounted } from "../../hooks/useIsMounted";
-import { useFiFindings, useFiLatest, useOtFindings, useOtLatest } from "../../hooks/useOtFindings";
+import {
+  useDeepdiveIndex,
+  useFiFindings,
+  useFiLatest,
+  useOtFindings,
+  useOtLatest,
+  useVendorLatest,
+} from "../../hooks/useOtFindings";
 import {
   OT_BASE_URL,
+  slugify,
   type FiFinding,
   type FiEvidenceQuality,
   type FiInstitutionType,
@@ -260,47 +268,80 @@ export default function Page() {
   // The mounted guard keeps the prerendered HTML and the first client render
   // identical instead of flashing the fetched state (analytics-page pattern).
   const hasMounted = useIsMounted();
-  // PoC topic toggle: plain client state, no URL — deep links and per-topic routes
-  // are the planned refinement once this proves out.
+  // PoC navigation: plain client state, no URLs — topic toggle (Solar/Finance) plus the
+  // vendor deep-dive view inside the solar topic.
   const [topic, setTopic] = useState<Topic>("ot");
+  const [vendor, setVendor] = useState<string | null>(null);
   const otLatest = useOtLatest();
   const ot = useOtFindings();
   const fiLatest = useFiLatest();
   const fi = useFiFindings();
+  const deepdiveIndex = useDeepdiveIndex();
 
   const isOt = topic === "ot";
-  const latest = isOt ? otLatest : fiLatest;
+  // The vendor view exists only in the solar topic (PoC); switching topics leaves it.
+  const activeVendor = isOt ? vendor : null;
+  const vendorLatest = useVendorLatest(activeVendor);
+  const latest = activeVendor ? vendorLatest : isOt ? otLatest : fiLatest;
   const { data: store, isPending, error } = isOt ? ot : fi;
   const heading = HEADINGS[topic];
+  const vendorEntry = deepdiveIndex.data?.find((e) => e.slug === activeVendor);
 
-  const findings = [...(store?.findings ?? [])].sort(byRelevance);
-  const stats = isOt ? vendorStats(ot.data?.findings ?? []) : [];
+  // The digest view shows window findings only; deep-dive history lives in the vendor view.
+  const windowFindings = (store?.findings ?? []).filter((f) => f.scope !== "deepdive");
+  const findings = [...windowFindings].sort(byRelevance);
+  const stats = isOt ? vendorStats(windowFindings) : [];
+  // The vendor view shows ALL of the vendor's catalog findings (window + deep-dive).
+  const vendorFindings = activeVendor
+    ? [...(ot.data?.findings ?? [])].filter((f) => slugify(vendorOf(f) ?? "") === activeVendor).sort(byRelevance)
+    : [];
+  const vendorFirstSeen = vendorFindings
+    .map((f) => f.firstSeen ?? "")
+    .filter(Boolean)
+    .sort()[0];
+
+  const topicButton = (t: { id: Topic; label: string }) => (
+    <button
+      key={t.id}
+      type="button"
+      className={topic === t.id ? vendorChip : chip}
+      onClick={() => {
+        setTopic(t.id);
+        setVendor(null);
+      }}
+    >
+      {t.label}
+    </button>
+  );
 
   return (
     <div className={container}>
-      <div className={topicNav}>
-        {TOPICS.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            className={topic === t.id ? vendorChip : chip}
-            onClick={() => setTopic(t.id)}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
-      <h1 className={titleBar.title}>{heading.title}</h1>
-      <p className={subline}>
-        Compiled by an autonomous AI agent — a snapshot of {heading.window}, not a complete picture.
-        {latest.data && <> Stand: {latest.data.runAt.slice(0, 10)}.</>}
-        {isOt && (
-          <>
-            {" "}
-            <Link href="/blog/40/">How this is made</Link>: the agent pays for its own LLM and web-search calls.
-          </>
-        )}
-      </p>
+      <div className={topicNav}>{TOPICS.map(topicButton)}</div>
+      {activeVendor ? (
+        <>
+          <h1 className={titleBar.title}>Vendor Deep-Dive: {vendorEntry?.vendor ?? activeVendor}</h1>
+          <p className={subline}>
+            All-time history (since 2019) from a manual deep-dive — not the periodic {heading.window} digest.{" "}
+            <button type="button" className={vendorChip} onClick={() => setVendor(null)}>
+              ← Back to digest
+            </button>
+          </p>
+        </>
+      ) : (
+        <>
+          <h1 className={titleBar.title}>{heading.title}</h1>
+          <p className={subline}>
+            Compiled by an autonomous AI agent — a snapshot of {heading.window}, not a complete picture.
+            {latest.data && <> Stand: {latest.data.runAt.slice(0, 10)}.</>}
+            {isOt && (
+              <>
+                {" "}
+                <Link href="/blog/40/">How this is made</Link>: the agent pays for its own LLM and web-search calls.
+              </>
+            )}
+          </p>
+        </>
+      )}
 
       {!hasMounted ? (
         <p className={infoBox}>Loading...</p>
@@ -314,7 +355,11 @@ export default function Page() {
 
           {latest.data && (
             <section className={latestBox}>
-              <h2 className={sectionTitle}>Latest digest — {latest.data.runAt.slice(0, 10)}</h2>
+              <h2 className={sectionTitle}>
+                {activeVendor
+                  ? `Latest dossier — ${latest.data.runAt.slice(0, 10)}`
+                  : `Latest digest — ${latest.data.runAt.slice(0, 10)} (${heading.window})`}
+              </h2>
               <p className={narrative}>{latest.data.narrative}</p>
               <p className={artifactLinks}>
                 <a href={OT_BASE_URL + latest.data.digestJson}>Full run (JSON)</a>
@@ -324,7 +369,22 @@ export default function Page() {
             </section>
           )}
 
-          {isOt && stats.length > 0 && (
+          {!activeVendor && isOt && (deepdiveIndex.data?.length ?? 0) > 0 && (
+            <section className={latestBox}>
+              <h2 className={subSectionTitle}>Vendor deep-dives — long-term history</h2>
+              {deepdiveIndex.data!.map((e) => (
+                <div key={e.slug} className={vendorRow}>
+                  <span className={vendorChip}>{e.vendor}</span>
+                  <span className={chip}>last run {e.lastRun.slice(0, 10)}</span>
+                  <button type="button" className={chip} onClick={() => setVendor(e.slug)}>
+                    Open dossier →
+                  </button>
+                </div>
+              ))}
+            </section>
+          )}
+
+          {!activeVendor && isOt && stats.length > 0 && (
             <section className={latestBox}>
               <h2 className={subSectionTitle}>By vendor</h2>
               {stats.map((s) => (
@@ -339,29 +399,49 @@ export default function Page() {
                       {p}
                     </span>
                   ))}
+                  {deepdiveIndex.data?.some((e) => e.slug === slugify(s.vendor)) && (
+                    <button type="button" className={chip} onClick={() => setVendor(slugify(s.vendor))}>
+                      Deep-Dive →
+                    </button>
+                  )}
                 </div>
               ))}
             </section>
           )}
 
-          <h2 className={sectionTitle}>All findings</h2>
+          <h2 className={sectionTitle}>
+            {activeVendor
+              ? `All findings for ${vendorEntry?.vendor ?? activeVendor}`
+              : `All findings — ${heading.window}`}
+          </h2>
 
           {isPending ? (
             <p className={infoBox}>Loading digest...</p>
           ) : (
             <>
               <div className={statusLine}>
-                {findings.length} {findings.length === 1 ? "finding" : "findings"} in the catalog · store updated{" "}
-                {store?.updatedAt.slice(0, 10) ?? "—"}
+                {activeVendor
+                  ? `${vendorFindings.length} ${vendorFindings.length === 1 ? "finding" : "findings"} for this vendor · first seen ${vendorFirstSeen?.slice(0, 10) ?? "—"}`
+                  : `${findings.length} ${findings.length === 1 ? "finding" : "findings"} in the catalog · store updated ${store?.updatedAt.slice(0, 10) ?? "—"}`}
               </div>
 
-              {findings.length === 0 ? (
-                <p className={infoBox}>No findings yet — the digest {heading.cadence}.</p>
+              {(activeVendor ? vendorFindings.length : findings.length) === 0 ? (
+                <p className={infoBox}>
+                  {activeVendor
+                    ? "No findings yet for this vendor."
+                    : `No findings yet — the digest ${heading.cadence}.`}
+                </p>
               ) : (
                 <div className={list}>
-                  {isOt
-                    ? (findings as OtFinding[]).map((finding) => <OtFindingCard key={finding.url} finding={finding} />)
-                    : (findings as FiFinding[]).map((finding) => <FiFindingCard key={finding.url} finding={finding} />)}
+                  {activeVendor
+                    ? vendorFindings.map((finding) => <OtFindingCard key={finding.url} finding={finding} />)
+                    : isOt
+                      ? (findings as OtFinding[]).map((finding) => (
+                          <OtFindingCard key={finding.url} finding={finding} />
+                        ))
+                      : (findings as FiFinding[]).map((finding) => (
+                          <FiFindingCard key={finding.url} finding={finding} />
+                        ))}
                 </div>
               )}
             </>

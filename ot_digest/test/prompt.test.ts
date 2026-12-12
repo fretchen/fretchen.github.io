@@ -12,12 +12,15 @@ import { compilePrompt, parsePromptFile } from "../scripts/compile-prompt.mjs";
 import { fillPrompt } from "../prompt.js";
 import { DIGEST_PROMPT_MD } from "../prompt.generated.js";
 import { FI_DIGEST_PROMPT_MD } from "../fi-prompt.generated.js";
+import { VENDOR_DEEPDIVE_PROMPT_MD } from "../vendor-deepdive-prompt.generated.js";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const mdRaw = readFileSync(path.join(root, "prompts/digest.md"), "utf8");
 const generatedRaw = readFileSync(path.join(root, "prompt.generated.ts"), "utf8");
 const fiMdRaw = readFileSync(path.join(root, "prompts/fi-digest.md"), "utf8");
 const fiGeneratedRaw = readFileSync(path.join(root, "fi-prompt.generated.ts"), "utf8");
+const vdMdRaw = readFileSync(path.join(root, "prompts/vendor-deepdive.md"), "utf8");
+const vdGeneratedRaw = readFileSync(path.join(root, "vendor-deepdive-prompt.generated.ts"), "utf8");
 
 describe("parsePromptFile", () => {
   it("strips frontmatter and keeps the body", () => {
@@ -51,6 +54,10 @@ describe("prompt compilation sync", () => {
 
   it("the fi generated module exports the parsed body", () => {
     expect(FI_DIGEST_PROMPT_MD).toBe(parsePromptFile(fiMdRaw, "prompts/fi-digest.md").body);
+  });
+
+  it("vendor-deepdive-prompt.generated.ts equals a fresh compile of prompts/vendor-deepdive.md", () => {
+    expect(vdGeneratedRaw).toBe(compilePrompt(vdMdRaw, "prompts/vendor-deepdive.md", "VENDOR_DEEPDIVE_PROMPT_MD"));
   });
 });
 
@@ -102,6 +109,24 @@ describe("fillPrompt", () => {
     expect(filled).toContain("search narrowly");
     expect(filled).toContain("Do not plan a verification phase at the end");
     expect(filled).toContain("1-3 claims per note_findings call");
+  });
+
+  it("fills the vendor placeholder in the deep-dive prompt and carries no unfilled placeholders", () => {
+    const filled = fillPrompt(VENDOR_DEEPDIVE_PROMPT_MD, "2026-12-15", 0, "nothing yet", "", "Sungrow");
+    expect(filled).toContain("dossier of ONE PV vendor: Sungrow");
+    expect(filled).toContain("vendor = Sungrow");
+    expect(filled).not.toContain("${VENDOR}");
+    // seed candidates ride the task message, not the system prompt
+    expect(filled).not.toContain("${CANDIDATES}");
+    expect(filled).toContain("listed at the end of the task message");
+    expect(filled).not.toContain("${TODAY}");
+    expect(filled).not.toContain("${KNOWN}");
+    expect(filled).not.toContain("${MEMORY}");
+  });
+
+  it("leaves ${VENDOR} alone for prompts filled without a vendor", () => {
+    const filled = fillPrompt(DIGEST_PROMPT_MD, "2026-12-15", 14);
+    expect(filled).not.toContain("${VENDOR}");
   });
 });
 

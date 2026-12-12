@@ -270,19 +270,24 @@ describe("runDigest (fake buyer)", () => {
     expect(artifact.status).toBe("complete"); // retry succeeded
 
     // a 402 cumulative_exceeds_balance resets the stale channel record and retries ONCE;
-    // when the retry fails with the same error, the run fails with the clear funding message
+    // when the retry fails with the same error, the run floors into an incomplete artifact
+    // whose narrative carries the clear funding message
     const store2 = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
     const err402 = () =>
       new Response(JSON.stringify({ error: "invalid_batch_settlement_evm_cumulative_exceeds_balance" }), {
         status: 402,
       });
     const buyer2 = makeBuyer(store2, [err402(), err402()]);
-    await expect(
-      runDigest({ updatedAt: "", findings: [] }, { buyer: buyer2, store: store2, now }, otConfig),
-    ).rejects.toThrow(/cumulative_exceeds_balance.*fund the buyer wallet/s);
-    // the stale record was reset exactly once (deleted), and nothing was written — the run failed before the merge
+    const { artifact: artifact2 } = await runDigest(
+      { updatedAt: "", findings: [] },
+      { buyer: buyer2, store: store2, now },
+      otConfig,
+    );
+    expect(artifact2.status).toBe("incomplete");
+    expect(artifact2.stoppedAt).toBe("wrap-up-failed");
+    expect(artifact2.narrative).toMatch(/cumulative_exceeds_balance.*fund the buyer wallet/s);
+    // the stale record was reset exactly once (deleted)
     expect(store2.deletes).toEqual([channelKey(USDC.address, CHANNEL_ID)]);
-    expect(store2.objects.has(STORE_KEY)).toBe(false);
   });
 
   it("self-heals a stale channel record: 402 cumulative_exceeds_balance -> reset -> retry succeeds", async () => {
@@ -319,18 +324,19 @@ describe("runDigest (fake buyer)", () => {
     }
   });
 
-  it("fails with a clear message when 402 channel_busy persists past the retries", async () => {
+  it("floors with a clear message when 402 channel_busy persists past the retries", async () => {
     vi.useFakeTimers();
     try {
       const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
       const busy402 = () =>
         new Response(JSON.stringify({ error: "invalid_batch_settlement_evm_channel_busy" }), { status: 402 });
       const buyer = makeBuyer(store, Array.from({ length: 5 }, busy402));
-      const run = expect(runDigest({ updatedAt: "", findings: [] }, { buyer, store, now }, otConfig)).rejects.toThrow(
-        /channel_busy persists after 3 retries.*retry the run/s,
-      );
+      const run = runDigest({ updatedAt: "", findings: [] }, { buyer, store, now }, otConfig);
       await vi.advanceTimersByTimeAsync(20000); // flush the 2s + 4s + 8s backoff sleeps
-      await run;
+      const { artifact } = await run;
+      expect(artifact.status).toBe("incomplete");
+      expect(artifact.stoppedAt).toBe("wrap-up-failed");
+      expect(artifact.narrative).toMatch(/channel_busy persists after 3 retries.*retry the run/s);
     } finally {
       vi.useRealTimers();
     }
@@ -403,16 +409,19 @@ describe("runDigest (fake buyer)", () => {
     expect((await loadStore(store)).findings).toHaveLength(1);
   });
 
-  it("a hard crash after a commit keeps the finding in the store (WAL)", async () => {
+  it("a hard seller error after a commit floors into an incomplete artifact and keeps the finding (WAL)", async () => {
     const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
-    // hop 1 commits a finding (persisted immediately); hop 2 dies with a hard error that is
-    // neither a floor case nor a 5xx retry — the run crashes with NO artifact, but the
-    // committed finding must already be in the catalog
+    // hop 1 commits a finding (persisted immediately); hop 2 dies with a hard seller error —
+    // the run floors into an incomplete artifact instead of crashing, and the committed
+    // finding is both in the artifact and already in the catalog
     const boom = new Error("boom: unrecoverable");
     const buyer = makeBuyer(store, [reportCall(), boom]);
-    await expect(runDigest({ updatedAt: "", findings: [] }, { buyer, store, now }, otConfig)).rejects.toThrow(/boom/);
-    // no artifacts from a crashed run — but the WAL kept the commit
-    expect(store.objects.has(digestJsonKey(now.toISOString()))).toBe(false);
+    const { artifact, added } = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now }, otConfig);
+    expect(artifact.status).toBe("incomplete");
+    expect(artifact.stoppedAt).toBe("wrap-up-failed");
+    expect(artifact.narrative).toContain("boom: unrecoverable");
+    expect(artifact.findings).toHaveLength(1);
+    expect(added).toBe(1);
     const persisted = await loadStore(store);
     expect(persisted.findings).toHaveLength(1);
     expect(persisted.findings[0].title).toContain("Sungrow iSolarCloud admin bypass");
@@ -445,7 +454,8 @@ describe("runDigest (fake buyer)", () => {
       ],
     };
     const proseMsg = { role: "assistant" as const, content: "Nothing new this fortnight — see my notes." };
-    const buyer = makeBuyer(store, [toolMsg, proseMsg]);
+    // prose twice: the kit's one strict JSON-only retry hop runs between them, then floors
+    const buyer = makeBuyer(store, [toolMsg, proseMsg, { ...proseMsg, content: "still prose, sorry" }]);
     const { artifact, added } = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now }, otConfig);
     expect(artifact.status).toBe("incomplete");
     expect(artifact.stoppedAt).toBe("unparseable-answer");

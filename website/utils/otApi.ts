@@ -14,6 +14,23 @@ export const OT_FINDINGS_URL = `${OT_BASE_URL}ot/findings.json`;
  *  a reader finds the latest narrative. */
 export const OT_LATEST_URL = `${OT_BASE_URL}ot/latest.json`;
 
+/** Public index of the manual vendor deep-dives (`ot/deepdives/index.json`, written by
+ *  `npm run deepdive`) — anonymous listing is disabled, so this pointer is how a reader
+ *  finds the dossiers. Mirrored from ot_digest/deepdive.ts (DeepdiveIndexEntry). */
+export const DEEPDIVES_INDEX_URL = `${OT_BASE_URL}ot/deepdives/index.json`;
+
+export interface DeepdiveIndexEntry {
+  slug: string;
+  vendor: string;
+  lastRun: string;
+}
+
+/** The newest dossier run's pointer for one vendor (`ot/deepdives/<slug>/latest.json`). */
+export const vendorLatestUrl = (slug: string): string => `${OT_BASE_URL}ot/deepdives/${slug}/latest.json`;
+
+/** Same slug rule as ot_digest/deepdive.ts — maps a catalog vendor name to its dossier folder. */
+export const slugify = (vendor: string): string => vendor.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+
 /** Weakness class of a finding — the bounded enum ot_digest's prompt contracts on. */
 export type OtWeakness = "identity" | "ota" | "cloud" | "local" | "exposure" | "unknown";
 
@@ -48,6 +65,10 @@ export interface OtFinding {
   urlIsListing?: boolean;
   /** ISO timestamp of the run that added this url to the catalog. */
   firstSeen?: string;
+  /** Which report produced this finding: "window" (the periodic digest) or "deepdive" (a
+   *  manual vendor deep-dive). The 14-day view filters deep-dive entries out; the vendor
+   *  history shows everything. Absent on entries from before the field existed (= window). */
+  scope?: "window" | "deepdive";
 }
 
 export interface OtStore {
@@ -116,6 +137,8 @@ export interface FiFinding {
   urlIsListing?: boolean;
   /** ISO timestamp of the run that first added this url to the catalog. */
   firstSeen?: string;
+  /** Which report produced this finding — see OtFinding.scope. */
+  scope?: "window" | "deepdive";
 }
 
 export interface FiStore {

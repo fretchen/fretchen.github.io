@@ -1,0 +1,192 @@
+/**
+ * Manual vendor deep-dive: `npm run deepdive -- <vendor>` (file store) /
+ * `npm run deepdive:live -- <vendor>` (real S3). NOT a cron — run by hand.
+ *
+ * A deep-dive shares the OT digest's catalog (`ot/findings.json` — dedupe by CVE id/url makes
+ * the overlap safe, `firstSeen` survives) but writes its own artifacts under
+ * `ot/deepdives/<vendor>/` and never touches `ot/latest.json`. Findings are stamped
+ * `scope: "deepdive"` so readers can keep the 14-day view clean. The run carries a persistent
+ * memory doc (`ot-internal/deepdives/vendor:<vendor>/memory.json`, via the agent kit's
+ * memory module) so repeated rounds continue where the last one stopped instead of re-searching.
+ */
+import { createMemoryTool, loadMemory, memoryKey, renderMemory, saveMemory, type MemoryDoc } from "@fretchen/agent-kit";
+import { runDigest, type MemoryBinding, type RunDigestResult } from "./digest.js";
+import type { Buyer } from "./buyer.js";
+import { otConfig, type DigestConfig } from "./digest-config.js";
+import { defaultStore, loadStore, storeKeys, STORE_PUT_OPTS, type KeyValueStore, type OtStore } from "./store.js";
+import { VENDOR_DEEPDIVE_PROMPT_MD } from "./vendor-deepdive-prompt.generated.js";
+import { fetchVendorCves, renderCandidates, type VendorCve } from "./vendor-cves.js";
+import { fillPrompt } from "./prompt.js";
+
+/** The deep-dive's memory payload — ot_digest-local shape (the kit stays agent-agnostic). */
+export interface VendorMemory {
+  sourcesChecked: string[];
+  queriesTried: string[];
+  openThreads: string[];
+  facts: string[];
+  candidatesDone: string[];
+  /** Seed paging: how many remaining seed CVEs were already offered to the agent (in pages of
+   *  SEED_PAGE_SIZE) — a noisy vendor seed can be thousands of CVEs, far beyond one prompt. */
+  seedOffset?: number;
+  seedTotal?: number;
+}
+
+/** How many seed candidates one deep-dive round gets — bounded so the task message stays far
+ *  under the seller's ~196 KB conversation cap even for huge seeds. */
+export const SEED_PAGE_SIZE = 80;
+
+const union = (a: string[] = [], b: string[] = []): string[] => [...new Set([...a, ...b])];
+
+/** Merge an update_memory call into the vendor memory: arrays union, facts append. */
+export function mergeVendorMemory(prev: VendorMemory, update: unknown): VendorMemory {
+  const u = update as Partial<VendorMemory>;
+  if (typeof u !== "object" || u === null) {
+    throw new Error("update must be an object");
+  }
+  return {
+    ...prev,
+    sourcesChecked: union(prev.sourcesChecked, u.sourcesChecked),
+    queriesTried: union(prev.queriesTried, u.queriesTried),
+    openThreads: union(prev.openThreads, u.openThreads),
+    facts: [...(prev.facts ?? []), ...(u.facts ?? [])],
+    candidatesDone: union(prev.candidatesDone, u.candidatesDone),
+    seedOffset: u.seedOffset ?? prev.seedOffset,
+    seedTotal: u.seedTotal ?? prev.seedTotal,
+  };
+}
+
+/** The vendor's slug — the dossier's S3 folder name (`ot/deepdives/<slug>/`). The website
+ *  mirrors this rule (website/utils/otApi.ts slugify) to map catalog vendors to dossiers. */
+export const slug = (vendor: string): string => vendor.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+
+/** One entry of the public deep-dive index (`ot/deepdives/index.json`) — anonymous bucket
+ *  listing is disabled, so this pointer is how a reader finds the dossiers. */
+export interface DeepdiveIndexEntry {
+  slug: string;
+  vendor: string;
+  lastRun: string;
+}
+
+export const DEEPDIVES_INDEX_KEY = "ot/deepdives/index.json";
+
+/** Upsert one vendor's entry into the public index — fresh read-modify-write (WAL-style). */
+export async function upsertDeepdiveIndex(
+  store: KeyValueStore,
+  entry: DeepdiveIndexEntry,
+): Promise<DeepdiveIndexEntry[]> {
+  const raw = await store.get(DEEPDIVES_INDEX_KEY);
+  let index: DeepdiveIndexEntry[] = [];
+  try {
+    const parsed: unknown = raw ? JSON.parse(raw) : null;
+    if (Array.isArray(parsed)) {
+      index = parsed as DeepdiveIndexEntry[];
+    }
+  } catch {
+    index = [];
+  }
+  const next = [entry, ...index.filter((e) => e.slug !== entry.slug)].sort((a, b) =>
+    b.lastRun.localeCompare(a.lastRun),
+  );
+  await store.put(DEEPDIVES_INDEX_KEY, JSON.stringify(next, null, 2) + "\n", STORE_PUT_OPTS);
+  return next;
+}
+
+/** The deep-dive config: same OT finding contract, all-time dossier task, deepdive scope. */
+export function deepdiveConfig(vendor: string): DigestConfig {
+  return {
+    ...otConfig,
+    id: "ot",
+    title: `Vendor Deep-Dive: ${vendor}`,
+    windowDays: 0, // all-time — the task message carries the real instruction
+    scope: "deepdive",
+    fillPrompt: (today, known, memory) => fillPrompt(VENDOR_DEEPDIVE_PROMPT_MD, today, 0, known, memory, vendor),
+    taskMessage: (asOf, { candidates }) =>
+      `Compile the all-time (2019–${asOf}) security dossier of the PV vendor ${vendor}. ` +
+      `Work through the seed CVE candidates below (oldest first), verify each, report verified findings with report_finding, ` +
+      `and research non-CVE sources (research labs, CERTs, vendor PSIRT) for ${vendor}. ` +
+      `Seed candidates not yet in the catalog:\n${candidates ?? "none"}`,
+  };
+}
+
+export interface DeepdiveOpts {
+  privateKey?: string;
+  buyer?: Buyer;
+  store?: KeyValueStore;
+  now?: Date;
+  asOf?: string;
+  /** Skip the NVD seed fetch (tests). */
+  seedCves?: VendorCve[];
+}
+
+export async function runDeepdive(vendor: string, opts: DeepdiveOpts = {}): Promise<RunDigestResult> {
+  const store = opts.store ?? defaultStore;
+  const otKeys = storeKeys("ot");
+  const vendorSlug = slug(vendor);
+  const deepKeys = {
+    storeKey: otKeys.storeKey, // the SHARED catalog
+    latestKey: `ot/deepdives/${vendorSlug}/latest.json`,
+    digestJsonKey: (runAt: string) => `ot/deepdives/${vendorSlug}/${runAt.replaceAll(":", "-")}.json`,
+    digestMdKey: (runAt: string) => `ot/deepdives/${vendorSlug}/${runAt.replaceAll(":", "-")}.md`,
+  };
+
+  const prev: OtStore = await loadStore(store, otKeys.storeKey);
+
+  // Persistent memory: load, bind the free update_memory tool (WAL via the kit), render for ${MEMORY}.
+  const memKey = memoryKey("ot-internal/deepdives/", `vendor:${vendorSlug}`);
+  const prevMem = await loadMemory<VendorMemory>(store, memKey);
+  const { tool, commit } = createMemoryTool<VendorMemory>({
+    store,
+    key: memKey,
+    entity: `vendor:${vendorSlug}`,
+    now: () => (opts.now ?? new Date()).toISOString(),
+    merge: mergeVendorMemory,
+    description:
+      `Update the persistent deep-dive memory for ${vendor} (sourcesChecked, queriesTried, openThreads, facts, candidatesDone). ` +
+      "Written through immediately and read back on the next deep-dive round — free.",
+  });
+  const memory: MemoryBinding = { tool, commit, rendered: renderMemory(prevMem) };
+
+  // Seed: deterministic NVD backbone since 2019, minus what the catalog already knows.
+  const seed = opts.seedCves ?? (await fetchVendorCves(vendor));
+  const knownIds = new Set(
+    prev.findings
+      .filter((f) => (f.vendor ?? "").toLowerCase().includes(vendor.toLowerCase()))
+      .flatMap((f) => f.cveIds ?? []),
+  );
+  const remaining = seed.filter((c) => !knownIds.has(c.id));
+  // Page the seed by position in the FULL seed list (wrapping at the end): only
+  // SEED_PAGE_SIZE candidates go into this round's task message, already-known ones filtered
+  // out — the offset is persisted in the memory doc after the run, so the next round continues.
+  const seedOffset = (prevMem?.data.seedOffset ?? 0) % Math.max(seed.length, 1);
+  const page = seed.slice(seedOffset, seedOffset + SEED_PAGE_SIZE).filter((c) => !knownIds.has(c.id));
+  const candidates =
+    renderCandidates(page) +
+    `\n(seed page: ${page.length} shown of ${remaining.length} remaining, offset ${seedOffset} — the next round continues after this page)`;
+
+  console.log(
+    `deepdive ${vendorSlug}: seed ${seed.length} CVEs, ${remaining.length} remaining after catalog, memory rounds ${prevMem?.rounds ?? 0}`,
+  );
+  const result = await runDigest(
+    prev,
+    {
+      ...opts,
+      store,
+      keys: deepKeys,
+      memory,
+      candidates,
+      knownVendor: vendor,
+    },
+    deepdiveConfig(vendor),
+  );
+  await upsertDeepdiveIndex(store, { slug: vendorSlug, vendor, lastRun: result.artifact.runAt });
+  // Advance the seed page in the memory doc (fresh read-modify-write — the agent's own
+  // update_memory commits during the run must not be clobbered).
+  const memAfter: MemoryDoc<VendorMemory> =
+    (await loadMemory<VendorMemory>(store, memKey)) ?? ((await memory.commit({})) as MemoryDoc<VendorMemory>);
+  memAfter.data.seedOffset = seedOffset + page.length; // wraps at the next run
+  memAfter.data.seedTotal = seed.length;
+  await saveMemory(store, memKey, memAfter);
+  return result;
+}
+
+export type { MemoryDoc };

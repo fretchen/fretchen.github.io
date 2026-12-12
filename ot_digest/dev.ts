@@ -22,7 +22,24 @@ if (!privateKey) {
 }
 
 // Args: [digest id (default "ot"), optional asOf date (YYYY-MM-DD) for re-running a window]
-const id = (process.argv[2] ?? "ot") as DigestId;
+//       or: deepdive <vendor> — manual all-time vendor dossier (writes ot/deepdives/<vendor>/)
+const arg = process.argv[2] ?? "ot";
+
+if (arg === "deepdive") {
+  const vendor = process.argv[3];
+  if (!vendor) {
+    console.error('usage: npm run deepdive -- <vendor>   (e.g. "Sungrow")');
+    process.exit(1);
+  }
+  const { runDeepdive } = await import("./deepdive.js");
+  const { artifact, added, updated } = await runDeepdive(vendor, { privateKey, store: defaultStore });
+  console.log(
+    `deepdive ${vendor} run ${artifact.runAt} — ${artifact.findings.length} findings (+${added} new, ${updated} updated), status ${artifact.status}${artifact.status === "incomplete" ? ` (${artifact.stoppedAt})` : ""}, spend ${artifact.spend.toFixed(4)} ${artifact.token} (${artifact.paidCalls} paid calls)`,
+  );
+  process.exit(0);
+}
+
+const id = arg as DigestId;
 const config = digestConfigs[id];
 if (!config) {
   console.error(`unknown digest "${id}" — expected one of: ${Object.keys(digestConfigs).join(", ")}`);

@@ -3,7 +3,7 @@
  * the former `scripts/run_local.py --diagnose`. Never writes.
  */
 import type { KeyValueStore } from "@fretchen/agent-kit";
-import { contentQueueSchema, emptyQueue, insightsSchema, llmAnalysisSchema, performanceSchema } from "./models.js";
+import { contentQueueSchema, emptyQueue, insightsSchema, performanceSchema } from "./models.js";
 import { KEYS, loadModel } from "./store.js";
 import { toDate } from "./utils.js";
 
@@ -39,13 +39,7 @@ export async function diagnose(stateStore: KeyValueStore): Promise<string> {
   out.push(`  growth_opportunities: ${(insights.growth_opportunities ?? []).length}`);
   out.push(`  last_analysis: ${insights.last_analysis ?? "(never)"}`);
 
-  const analysisRaw = await stateStore.get(KEYS.llmAnalysis);
-  if (analysisRaw !== null) {
-    const analysis = llmAnalysisSchema.parse(JSON.parse(analysisRaw));
-    out.push("=== LLM Analysis ===");
-    out.push(`  Pages for social: ${(analysis.best_pages_for_social ?? []).length}`);
-    out.push(`  Growth opportunities: ${(analysis.growth_opportunities ?? []).length}`);
-  }
+  out.push(`  Pages for social: ${(insights.best_pages_for_social ?? []).length}`);
 
   const perf = await loadModel(stateStore, KEYS.performance, performanceSchema, { posts: [] });
   out.push("=== Performance ===");

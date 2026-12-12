@@ -5,6 +5,7 @@ import {
   MAX_WRAPUP_FETCHES,
   MAX_WRAPUP_HOPS,
   RESEARCH_DEADLINE_MS,
+  TOOL_ARGS_MAX_CHARS,
   parseFinal,
   runAgent,
   type AgentDeps,
@@ -412,19 +413,60 @@ describe("runAgent", () => {
     expect(run.notes).toEqual([{ claim: "a claim" }]);
   });
 
-  it("floors a non-JSON final answer instead of throwing, keeping the notes", async () => {
+  it("floors a non-JSON final answer after ONE strict retry hop, keeping the notes", async () => {
     const noteCall = call("n1", "note_findings", { findings: [{ claim: "a claim", status: "open" }] });
-    const { deps } = makeDeps([assistant(null, [noteCall]), assistant("Nothing new — summary in prose.")]);
+    // prose, then prose again on the retry — the floor fires only after the retry
+    const { deps, seen } = makeDeps([
+      assistant(null, [noteCall]),
+      assistant("Nothing new — summary in prose."),
+      assistant("still prose, sorry"),
+    ]);
     const run = await runAgent(deps);
     expect(run.status).toBe("incomplete");
     expect(run.stoppedAt).toBe("unparseable-answer");
     expect(run.findings).toEqual([]);
     expect(run.answer.narrative).toContain("not valid JSON");
     expect(run.notes).toEqual([{ claim: "a claim" }]);
+    // the retry hop carried the strict JSON-only instruction and no tools
+    const retry = seen.at(-1);
+    expect(retry?.tools).toBeUndefined();
+    expect(String(retry?.messages.at(-1)?.content)).toMatch(/not valid JSON/);
+  });
+
+  it("recovers with one retry hop when the second answer is valid JSON", async () => {
+    const { deps, seen } = makeDeps([
+      assistant("All seed CVEs reviewed, here is the chronology…"), // prose first
+      assistant(JSON.stringify({ narrative: "Chronology as JSON." })), // retry succeeds
+    ]);
+    const run = await runAgent(deps);
+    expect(run.status).toBe("complete");
+    expect(run.stoppedAt).toBe("done");
+    expect(run.answer.narrative).toBe("Chronology as JSON.");
+    expect(seen).toHaveLength(2); // one retry hop happened
+  });
+
+  it("skips the retry hop when the spend cap is already reached", async () => {
+    // hop 1 answers in prose AND trips the cap — the retry must not run past the cap
+    let capped = false;
+    let chats = 0;
+    const deps: AgentDeps = {
+      taskMessage: "test task message",
+      systemPrompt: "test system prompt",
+      spendCapped: () => capped,
+      execTool: async () => JSON.stringify({ status: "ok" }),
+      chat: async () => {
+        chats++;
+        capped = true;
+        return assistant("prose answer");
+      },
+    };
+    const run = await runAgent(deps);
+    expect(run.stoppedAt).toBe("unparseable-answer");
+    expect(chats).toBe(1); // no retry past the cap
   });
 
   it("uses the caller's unparseable floor when supplied", async () => {
-    const { deps } = makeDeps([assistant("prose, not JSON")]);
+    const { deps } = makeDeps([assistant("prose, not JSON"), assistant("still prose")]);
     const run = await runAgent({
       ...deps,
       unparseableFloor: (err) => ({
@@ -699,6 +741,70 @@ describe("finding tool", () => {
     expect(run.status).toBe("incomplete");
     expect(run.stoppedAt).toBe("wrap-up-timeout");
     expect(run.findings).toEqual([reported]); // the wrap-up only ever owed the narrative
+  });
+
+  it("floors a hard seller error mid-research instead of crashing — notes and commits kept", async () => {
+    const noteCall = call("n1", "note_findings", { findings: [{ claim: "a claim", status: "open" }] });
+    const reported = validFinding("CVE-2026-9");
+    let hop = 0;
+    const deps: AgentDeps = {
+      taskMessage: "test task message",
+      systemPrompt: "test system prompt",
+      spendCapped: () => false,
+      execTool: async () => JSON.stringify({ status: "ok" }),
+      findingTool,
+      validateFindingCall: (args) => validateFindingCall(args),
+      chat: async () => {
+        hop++;
+        if (hop === 1) {
+          return assistant(null, [noteCall, call("r1", "report_finding", reported as never)]);
+        }
+        throw new Error("llm seller HTTP 400: messages too large");
+      },
+    };
+    const run = await runAgent(deps);
+    expect(run.status).toBe("incomplete");
+    expect(run.stoppedAt).toBe("wrap-up-failed");
+    expect(run.answer.narrative).toContain("messages too large");
+    expect(run.notes).toEqual([{ claim: "a claim" }]);
+    expect(run.findings).toEqual([reported]);
+  });
+
+  it("floors when the final-answer retry hop fails on the seller side", async () => {
+    let hop = 0;
+    const deps: AgentDeps = {
+      taskMessage: "test task message",
+      systemPrompt: "test system prompt",
+      spendCapped: () => false,
+      execTool: async () => JSON.stringify({ status: "ok" }),
+      chat: async () => {
+        hop++;
+        if (hop === 1) return assistant("just prose, not JSON");
+        throw new Error("llm seller HTTP 500: upstream boom");
+      },
+    };
+    const run = await runAgent(deps);
+    expect(run.status).toBe("incomplete");
+    expect(run.stoppedAt).toBe("wrap-up-failed");
+    expect(run.answer.narrative).toContain("upstream boom");
+  });
+
+  it("rejects an oversized note_findings call and feeds the size reason back", async () => {
+    const bigCall: ToolCall = {
+      id: "n1",
+      function: {
+        name: "note_findings",
+        arguments: JSON.stringify({ findings: [{ claim: "x".repeat(TOOL_ARGS_MAX_CHARS), status: "open" }] }),
+      },
+    };
+    const { deps, seen } = makeDeps([assistant(null, [bigCall]), assistant(finalAnswer)]);
+    const run = await runAgent(deps);
+    expect(run.notes).toEqual([]); // not recorded
+    const toolMsg = seen[1].messages.find((m) => m.role === "tool" && m.tool_call_id === "n1");
+    const parsed = JSON.parse(toolMsg!.content!) as { status: string; reason: string };
+    expect(parsed.status).toBe("invalid");
+    expect(parsed.reason).toContain("too large");
+    expect(parsed.reason).toContain(String(TOOL_ARGS_MAX_CHARS));
   });
 });
 

@@ -7,8 +7,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { StoreChannelStorage, type Buyer } from "@fretchen/agent-kit";
 import type { SettlementTokenInfo } from "@fretchen/chain-utils";
-import { commitDraftsTool, normalizeHashtags, runGrowthLoop, validateCommit } from "../agent.js";
-import { contentQueueSchema, insightsSchema, llmAnalysisSchema, type ContentPlan, type Strategy } from "../models.js";
+import { commitDraftsTool, GROWTH_MEMORY_KEY, normalizeHashtags, runGrowthLoop, validateCommit } from "../agent.js";
+import { contentQueueSchema, insightsSchema, type ContentPlan, type Strategy } from "../models.js";
 import { KEYS } from "../store.js";
 import { MemoryStore } from "./memoryStore.js";
 
@@ -187,13 +187,18 @@ describe("runGrowthLoop", () => {
     // (the loop logged it; assert via the second draft's content being the valid one)
     expect(queue.drafts!.every((d) => d.content.length > 0)).toBe(true);
 
-    // insights + llm_analysis written by commit_insights (WAL, during the loop)
+    // insights.json projection + the kit memory doc, both written by commit_insights (WAL, during the loop)
     const insights = insightsSchema.parse(stateStore.readJson(KEYS.insights));
     expect(insights.growth_opportunities).toHaveLength(5);
     expect(insights.best_pages_for_social).toHaveLength(1);
     expect(insights.last_analysis).toBe(NOW.toISOString());
-    const analysis = llmAnalysisSchema.parse(stateStore.readJson(KEYS.llmAnalysis));
-    expect(analysis.best_pages_for_social).toHaveLength(1);
+    const mem = stateStore.readJson(GROWTH_MEMORY_KEY) as {
+      rounds: number;
+      data: { growth_opportunities: string[] };
+    };
+    expect(mem.rounds).toBe(1);
+    expect(mem.data.growth_opportunities).toHaveLength(5);
+    expect(stateStore.readJson("llm_analysis.json")).toBeNull(); // the duplicate is gone
 
     // the answer is narrative-only
     expect(res.answer.narrative).toBe("Posted one draft.");
@@ -235,7 +240,7 @@ describe("runGrowthLoop", () => {
     expect(insights.growth_opportunities).toEqual(["keep me"]);
     expect(insights.last_analysis).toBe("2026-05-25T08:00:00Z");
     expect(insights.social_metrics?.mastodon?.followers).toBe(412);
-    expect(stateStore.readJson(KEYS.llmAnalysis)).toBeNull();
+    expect(stateStore.readJson("llm_analysis.json")).toBeNull();
   });
 
   it("commit_insights with an empty opportunities list is rejected (anti-clobber guard)", async () => {
@@ -253,7 +258,7 @@ describe("runGrowthLoop", () => {
     expect(res.status).toBe("complete");
     const insights = insightsSchema.parse(stateStore.readJson(KEYS.insights));
     expect(insights.growth_opportunities).toEqual(["keep me"]); // unchanged — the empty commit was rejected
-    expect(stateStore.readJson(KEYS.llmAnalysis)).toBeNull();
+    expect(stateStore.readJson("llm_analysis.json")).toBeNull();
   });
 
   it("commit_insights with a non-site URL is rejected (prompt-injection hardening), prior insights survive", async () => {
@@ -280,7 +285,7 @@ describe("runGrowthLoop", () => {
     expect(res.status).toBe("complete");
     const insights = insightsSchema.parse(stateStore.readJson(KEYS.insights));
     expect(insights.growth_opportunities).toEqual(["keep me"]); // unchanged — the invalid commit was rejected
-    expect(stateStore.readJson(KEYS.llmAnalysis)).toBeNull();
+    expect(stateStore.readJson("llm_analysis.json")).toBeNull();
   });
 
   it("requires a buyer or key", async () => {

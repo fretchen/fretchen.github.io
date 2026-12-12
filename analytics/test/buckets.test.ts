@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   addDays,
   daysInRange,
+  MAX_CONCURRENT_READS,
   readDayFromHourly,
   readRollupDays,
   rebuildDays,
@@ -102,6 +103,37 @@ describe("readDayFromHourly", () => {
       "counts/fretchen.eu/2026-08-10T00.json": hourBucket(1, { "/": 1 }),
     });
     expect((await readDayFromHourly(store, SITE, "2026-08-10"))?.hits).toBe(1);
+  });
+
+  it("never has more than MAX_CONCURRENT_READS gets in flight across a full day", async () => {
+    const seed = Object.fromEntries(
+      Array.from({ length: 24 }, (_, h) => [
+        `counts/fretchen.eu/2026-08-10T${String(h).padStart(2, "0")}.json`,
+        hourBucket(1, { "/": 1 }),
+      ]),
+    );
+    const store = new MemoryHitStorage(seed);
+
+    const day = await readDayFromHourly(store, SITE, "2026-08-10");
+
+    expect(day?.hits).toBe(24);
+    expect(store.maxInFlightGets).toBeGreaterThan(1); // reads actually overlap
+    expect(store.maxInFlightGets).toBeLessThanOrEqual(MAX_CONCURRENT_READS);
+  });
+
+  it("treats a failed hour key as absent instead of rejecting the day", async () => {
+    const seed = Object.fromEntries(
+      Array.from({ length: 24 }, (_, h) => [
+        `counts/fretchen.eu/2026-08-10T${String(h).padStart(2, "0")}.json`,
+        hourBucket(1, { "/": 1 }),
+      ]),
+    );
+    const store = new MemoryHitStorage(seed);
+    store.failGetKeys.add("counts/fretchen.eu/2026-08-10T08.json");
+
+    const day = await readDayFromHourly(store, SITE, "2026-08-10");
+
+    expect(day?.hits).toBe(23); // the failed hour is lost, the other 23 still count
   });
 });
 
@@ -246,5 +278,46 @@ describe("rebuildDays", () => {
 
     expect(result.failed).toEqual(["2026-08-09"]);
     expect(result.rebuilt["2026-08-09"]?.hits).toBe(3);
+  });
+
+  it("keeps total gets in flight within MAX_CONCURRENT_READS across a 14-day window", async () => {
+    // The shape of the 2026-12 outage: HOURLY_FALLBACK_DAYS candidate days at once.
+    const candidates = daysInRange("2026-07-27", "2026-08-09");
+    expect(candidates).toHaveLength(14);
+    const seed = Object.fromEntries(
+      candidates.flatMap((day) =>
+        Array.from({ length: 24 }, (_, h) => [
+          `counts/fretchen.eu/${day}T${String(h).padStart(2, "0")}.json`,
+          hourBucket(1, { "/": 1 }),
+        ]),
+      ),
+    );
+    const store = new MemoryHitStorage(seed);
+
+    const result = await rebuildDays(store, SITE, candidates, TODAY);
+
+    expect(Object.keys(result.rebuilt)).toHaveLength(14);
+    expect(store.gets.filter((key) => key.startsWith("counts/"))).toHaveLength(14 * 24);
+    expect(store.maxInFlightGets).toBeLessThanOrEqual(MAX_CONCURRENT_READS);
+  });
+
+  it("still rebuilds the other days when some hour keys fail", async () => {
+    const candidates = ["2026-08-08", "2026-08-09"];
+    const seed = Object.fromEntries(
+      candidates.flatMap((day) => [
+        [`counts/fretchen.eu/${day}T08.json`, hourBucket(5, { "/": 5 })],
+        [`counts/fretchen.eu/${day}T09.json`, hourBucket(2, { "/": 2 })],
+      ]),
+    );
+    const store = new MemoryHitStorage(seed);
+    store.failGetKeys.add("counts/fretchen.eu/2026-08-08T08.json");
+    store.failGetKeys.add("counts/fretchen.eu/2026-08-09T08.json");
+
+    const result = await rebuildDays(store, SITE, candidates, TODAY);
+
+    expect(result.rebuilt["2026-08-08"]?.hits).toBe(2); // failed hour lost, not fatal
+    expect(result.rebuilt["2026-08-09"]?.hits).toBe(2);
+    expect(result.failed).toEqual([]);
+    expect(result.written).toEqual(expect.arrayContaining(candidates));
   });
 });

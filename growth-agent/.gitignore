@@ -1,9 +1,11 @@
-__pycache__/
-*.pyc
-.venv/
-.env
-.ruff_cache/
-.deepeval/
-state/
 node_modules/
-terraform-bootstrap/.terraform/
+.env
+.env.local
+coverage/
+dist/
+*.log
+.DS_Store
+.serverless/
+
+# Local file-storage runs (GROWTH_STORAGE=file, npm run dev)
+state/

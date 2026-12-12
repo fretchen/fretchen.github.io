@@ -1,0 +1,19 @@
+{
+  "posts": [
+    {
+      "id": "draft_bluesky_en_20260522093000_0",
+      "channel": "bluesky",
+      "published_at": "2026-05-23T07:00:05+00:00",
+      "platform_id": "at://did:plc:abc/app.bsky.feed.post/3k2abc",
+      "reblogs": 4,
+      "favourites": 31,
+      "replies": 2,
+      "link_clicks": null,
+      "website_referral_sessions": 0
+    }
+  ],
+  "page_traffic": {
+    "/blog/7": 512,
+    "/blog/28": 341
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "social_metrics": {
+    "mastodon": { "followers": 412 },
+    "bluesky": { "followers": 238 }
+  },
+  "growth_opportunities": [
+    "Posts about x402 get the most reblogs; double down on payment-protocol explainers.",
+    "German-language posts underperform; keep English."
+  ],
+  "last_analysis": "2026-06-01T08:30:00+00:00",
+  "best_pages_for_social": [
+    {
+      "url": "https://www.fretchen.eu/blog/28",
+      "title": "Batch settlement",
+      "reason": "Highest engagement last month",
+      "selection_type": "proven"
+    },
+    {
+      "url": "https://www.fretchen.eu/blog/31",
+      "title": "Untested quantum post",
+      "reason": "Relevant to audience, never shared",
+      "selection_type": "exploratory"
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "content_pillars": [
+    "Politische Ökonomie & Spieltheorie",
+    "Blockchain & Web3 (NFTs, x402, Smart Contracts)",
+    "Quantencomputing & QML",
+    "AI-Tools & Infrastruktur"
+  ],
+  "channels": ["mastodon", "bluesky"],
+  "tone": "insightful, technical, opinionated, accessible",
+  "target_audience": "Tech-curious academics, developers, blockchain enthusiasts",
+  "website_url": "https://fretchen.eu"
+}

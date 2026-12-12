@@ -1,6 +1,64 @@
 {
   "name": "growth-agent",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
-  "description": "AI Growth Agent — Scaleway Serverless Container (cron only)"
+  "description": "AI growth agent cron (Scaleway Function, cron-only): daily ingest+publish with no LLM spend; Mondays additionally run an x402-buyer LLM loop (insights + plan + draft posts) against the repo's llm/web sellers, state in Scaleway S3 under growth-agent/",
+  "type": "module",
+  "main": "dist/growth.js",
+  "scripts": {
+    "build": "tsdown",
+    "compile-prompt": "tsx scripts/compile-prompt.mts",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --write \"**/*.{ts,js,json,md}\"",
+    "format:check": "prettier --check \"**/*.{ts,js,json,md}\"",
+    "typecheck": "tsc --noEmit",
+    "check": "npm run lint && npm run format:check && npm run typecheck && npm run test:coverage",
+    "dev": "NODE_ENV=test GROWTH_STORAGE=file npx tsx dev.ts",
+    "dev:live": "NODE_ENV=test npx tsx dev.ts",
+    "deploy": "npm run build && serverless deploy",
+    "info": "serverless info",
+    "logs": "serverless logs -f growthagent",
+    "remove": "serverless remove"
+  },
+  "keywords": [
+    "growth",
+    "x402",
+    "agent",
+    "serverless",
+    "scaleway"
+  ],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "@fretchen/agent-kit": "file:../shared/agent-kit",
+    "@fretchen/chain-utils": "file:../shared/chain-utils",
+    "@fretchen/notes": "file:../shared/notes",
+    "@fretchen/s3-utils": "file:../shared/s3-utils",
+    "zod": "^4.6.6"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.0",
+    "@types/node": "26.6.6",
+    "@vitest/coverage-v8": "^5.1.0",
+    "dotenv": "^18.0.10",
+    "eslint": "^10.15.0",
+    "eslint-plugin-security": "^4.2.1",
+    "prettier": "^3.10.1",
+    "serverless-scaleway-functions": ">=0.4.16",
+    "tsdown": "^0.23.7",
+    "tsx": "^4.23.5",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.73.0",
+    "vitest": "^5.1.0"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "allowScripts": {
+    "argon2@0.30.3": true
+  }
 }

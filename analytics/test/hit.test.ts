@@ -364,7 +364,10 @@ describe("hit handler", () => {
     it.each(["/%27%20OR%201%3D1", "/..%2f..%2fetc%2fpasswd", "/%00", "/i1064-probe", "/wp-login.php"])(
       "silently drops a non-sitemap probe path (%s): 204, nothing stored",
       async (path) => {
-        const res = await handleHit(makeEvent({ body: JSON.stringify({ site: "fretchen.eu", path, landing: true }) }), {});
+        const res = await handleHit(
+          makeEvent({ body: JSON.stringify({ site: "fretchen.eu", path, landing: true }) }),
+          {},
+        );
 
         expect(res.statusCode).toBe(204);
         expect(res.body).toBe("");
@@ -391,7 +394,10 @@ describe("hit handler", () => {
       mockPutS3ObjectConditional.mockResolvedValue({ ok: true, etag: '"e"' });
       stubSitemapFetch(null);
 
-      const res = await handleHit(makeEvent({ body: JSON.stringify({ site: "fretchen.eu", path: "/not-in-any-sitemap" }) }), {});
+      const res = await handleHit(
+        makeEvent({ body: JSON.stringify({ site: "fretchen.eu", path: "/not-in-any-sitemap" }) }),
+        {},
+      );
 
       expect(res.statusCode).toBe(204);
       expect(mockPutS3ObjectConditional).toHaveBeenCalledTimes(1);

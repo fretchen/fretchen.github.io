@@ -7,12 +7,16 @@ const mockUseOtFindings = vi.fn();
 const mockUseOtLatest = vi.fn();
 const mockUseFiFindings = vi.fn();
 const mockUseFiLatest = vi.fn();
+const mockUseDeepdiveIndex = vi.fn();
+const mockUseVendorLatest = vi.fn();
 
 vi.mock("../hooks/useOtFindings", () => ({
   useOtFindings: () => mockUseOtFindings(),
   useOtLatest: () => mockUseOtLatest(),
   useFiFindings: () => mockUseFiFindings(),
   useFiLatest: () => mockUseFiLatest(),
+  useDeepdiveIndex: () => mockUseDeepdiveIndex(),
+  useVendorLatest: () => mockUseVendorLatest(),
 }));
 
 vi.mock("../styled-system/css", () => ({
@@ -91,6 +95,8 @@ describe("OT digest page", () => {
     mockUseOtLatest.mockReturnValue({ data: latest, isPending: false, error: null });
     mockUseFiFindings.mockReturnValue(findingsResult(fiStore([fiFinding()]) as unknown as OtStore));
     mockUseFiLatest.mockReturnValue({ data: fiLatest, isPending: false, error: null });
+    mockUseDeepdiveIndex.mockReturnValue({ data: [], isPending: false, error: null });
+    mockUseVendorLatest.mockReturnValue({ data: undefined, isPending: false, error: null });
   });
 
   afterEach(() => {
@@ -285,7 +291,7 @@ describe("OT digest page", () => {
   it("defaults to the solar topic: vendor section and how-this-is-made link, no FI content", () => {
     render(<Page />);
     expect(screen.getByText("OT Security Digest")).toBeInTheDocument();
-    expect(screen.getByText(/the last 14 days/)).toBeInTheDocument();
+    expect(screen.getByText(/snapshot of the last 14 days/)).toBeInTheDocument();
     expect(screen.getByText("By vendor")).toBeInTheDocument();
     expect(screen.getByText(/How this is made/)).toBeInTheDocument();
     expect(screen.queryByText("DFI Client FI Security Digest")).not.toBeInTheDocument();
@@ -296,7 +302,7 @@ describe("OT digest page", () => {
     fireEvent.click(screen.getByRole("button", { name: "Finance" }));
 
     expect(screen.getByText("DFI Client FI Security Digest")).toBeInTheDocument();
-    expect(screen.getByText(/the last 30 days/)).toBeInTheDocument();
+    expect(screen.getByText(/snapshot of the last 30 days/)).toBeInTheDocument();
     // FI chips from the label maps, not raw enums
     expect(screen.getByText("institution incident")).toBeInTheDocument();
     expect(screen.getByText("Africa")).toBeInTheDocument();
@@ -336,5 +342,99 @@ describe("OT digest page", () => {
     expect(screen.getByText("OT Security Digest")).toBeInTheDocument();
     expect(screen.getByText("By vendor")).toBeInTheDocument();
     expect(screen.queryByText("DFI Client FI Security Digest")).not.toBeInTheDocument();
+  });
+});
+
+describe("vendor deep-dive view", () => {
+  const vendorLatest: OtLatest = {
+    runAt: "2026-12-12T21:55:11.699Z",
+    status: "complete",
+    stoppedAt: "done",
+    narrative: "Sungrow chronology: 2019 dongle, 2023 firmware, 2025 SUN:DOWN, 2026 admin bypass.",
+    digestJson: "ot/deepdives/sungrow/2026-12-12T21-55-11.699Z.json",
+    digestMd: "ot/deepdives/sungrow/2026-12-12T21-55-11.699Z.md",
+  };
+
+  beforeEach(() => {
+    mockUseOtLatest.mockReturnValue({ data: latest, isPending: false, error: null });
+    mockUseFiFindings.mockReturnValue(findingsResult(fiStore([fiFinding()]) as unknown as OtStore));
+    mockUseFiLatest.mockReturnValue({ data: fiLatest, isPending: false, error: null });
+    mockUseOtFindings.mockReturnValue(
+      findingsResult(
+        store([
+          finding(), // window finding, Sungrow (vendor derived from title)
+          finding({
+            title: "CVE-2020-1111: Sungrow SH5k-20 dongle open Wi-Fi (history)",
+            url: "https://nvd.nist.gov/vuln/detail/CVE-2020-1111",
+            date: "2020-01-15",
+            vendor: "Sungrow",
+            scope: "deepdive",
+            firstSeen: "2026-12-12T21:55:11.699Z",
+          }),
+          finding({
+            title: "CVE-2026-99999: Huawei SUN2000 issue",
+            url: "https://nvd.nist.gov/vuln/detail/CVE-2026-99999",
+            date: "2026-12-01",
+            vendor: "Huawei",
+          }),
+        ]),
+      ),
+    );
+    mockUseDeepdiveIndex.mockReturnValue({
+      data: [{ slug: "sungrow", vendor: "Sungrow", lastRun: "2026-12-12T21:55:11.699Z" }],
+      isPending: false,
+      error: null,
+    });
+    mockUseVendorLatest.mockReturnValue({ data: vendorLatest, isPending: false, error: null });
+  });
+
+  it("shows the vendor deep-dives section with an entry per dossier", () => {
+    render(<Page />);
+    expect(screen.getByText(/Vendor deep-dives — long-term history/)).toBeInTheDocument();
+    expect(screen.getAllByText("Sungrow").length).toBeGreaterThanOrEqual(2); // section row + By-vendor row
+    expect(screen.getByText("last run 2026-12-12")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Open dossier →" })).toBeInTheDocument();
+    // the row-level button stays too
+    expect(screen.getByRole("button", { name: "Deep-Dive →" })).toBeInTheDocument();
+  });
+
+  it("section entry opens the vendor view", () => {
+    render(<Page />);
+    fireEvent.click(screen.getByRole("button", { name: "Open dossier →" }));
+    expect(screen.getByText("Vendor Deep-Dive: Sungrow")).toBeInTheDocument();
+  });
+
+  it("click opens the vendor view: dossier narrative, vendor findings only, deep-dive included", () => {
+    render(<Page />);
+    fireEvent.click(screen.getByRole("button", { name: "Deep-Dive →" }));
+
+    expect(screen.getByText("Vendor Deep-Dive: Sungrow")).toBeInTheDocument();
+    expect(screen.getByText(/not the periodic/)).toBeInTheDocument();
+    expect(screen.getByText(/Latest dossier — 2026-12-12/)).toBeInTheDocument();
+    expect(screen.getByText(/Sungrow chronology/)).toBeInTheDocument();
+    // artifact links point at the dossier prefix
+    expect(screen.getByRole("link", { name: "Full run (JSON)" })).toHaveAttribute(
+      "href",
+      "https://my-imagestore.s3.nl-ams.scw.cloud/ot/deepdives/sungrow/2026-12-12T21-55-11.699Z.json",
+    );
+    // vendor view lists both Sungrow findings (window + deepdive), not the Huawei one
+    expect(screen.getByText(/CVE-2026-80304/)).toBeInTheDocument();
+    expect(screen.getByText(/CVE-2020-1111/)).toBeInTheDocument();
+    expect(screen.queryByText(/CVE-2026-99999/)).not.toBeInTheDocument();
+    expect(screen.getByText(/2 findings for this vendor · first seen 2026-12-12/)).toBeInTheDocument();
+    // the digest-only labels are gone in the vendor view
+    expect(screen.queryByText(/All findings — the last 14 days/)).not.toBeInTheDocument();
+  });
+
+  it("back button returns to the digest view with the window label", () => {
+    render(<Page />);
+    fireEvent.click(screen.getByRole("button", { name: "Deep-Dive →" }));
+    fireEvent.click(screen.getByRole("button", { name: /Back to digest/ }));
+
+    expect(screen.getByText("OT Security Digest")).toBeInTheDocument();
+    expect(screen.getByText(/All findings — the last 14 days/)).toBeInTheDocument();
+    // deep-dive finding hidden again in the digest list
+    expect(screen.queryByText(/CVE-2020-1111/)).not.toBeInTheDocument();
+    expect(screen.getByText(/CVE-2026-80304/)).toBeInTheDocument();
   });
 });

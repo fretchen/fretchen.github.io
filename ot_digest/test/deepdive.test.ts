@@ -6,7 +6,7 @@
  * persistent memory across two rounds (round 2 sees round 1's memory in the system prompt).
  */
 import { describe, it, expect } from "vitest";
-import { runDeepdive, mergeVendorMemory } from "../deepdive.js";
+import { DEEPDIVES_INDEX_KEY, runDeepdive, mergeVendorMemory } from "../deepdive.js";
 import { StoreChannelStorage, type Buyer } from "../buyer.js";
 import type { SettlementTokenInfo } from "@fretchen/chain-utils";
 import { CHANNEL_PREFIX, channelKey, loadStore, STORE_KEY } from "../store.js";
@@ -114,6 +114,43 @@ describe("runDeepdive (fake buyer, MemoryStore)", () => {
     expect(mem?.rounds).toBe(1);
     expect(mem?.entity).toBe("vendor:sungrow");
     expect((mem?.data as { sourcesChecked: string[] }).sourcesChecked).toEqual(["NVD"]);
+    // the public index pointer got the vendor (public-read so the website can find dossiers)
+    const index = JSON.parse(store.objects.get(DEEPDIVES_INDEX_KEY)!) as {
+      slug: string;
+      vendor: string;
+      lastRun: string;
+    }[];
+    expect(index).toEqual([{ slug: "sungrow", vendor: "Sungrow", lastRun: artifact.runAt }]);
+    expect(store.puts.find((p) => p.key === DEEPDIVES_INDEX_KEY)?.opts.acl).toBe("public-read");
+  });
+
+  it("index upserts by slug: a second vendor appends, a re-run updates", async () => {
+    const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
+    await runDeepdive("Sungrow", {
+      buyer: makeBuyer(store, [finalMsg]),
+      store,
+      now,
+      seedCves: seed,
+    });
+    await runDeepdive("Huawei", {
+      buyer: makeBuyer(store, [finalMsg]),
+      store,
+      now: new Date("2026-12-13T10:00:00.000Z"),
+      seedCves: [],
+    });
+    let index = JSON.parse(store.objects.get(DEEPDIVES_INDEX_KEY)!) as { slug: string; lastRun: string }[];
+    expect(index.map((e) => e.slug).sort()).toEqual(["huawei", "sungrow"]);
+    // re-run Sungrow later: upserted, not duplicated, newest first
+    await runDeepdive("Sungrow", {
+      buyer: makeBuyer(store, [finalMsg]),
+      store,
+      now: new Date("2026-12-14T10:00:00.000Z"),
+      seedCves: seed,
+    });
+    index = JSON.parse(store.objects.get(DEEPDIVES_INDEX_KEY)!) as { slug: string; lastRun: string }[];
+    expect(index).toHaveLength(2);
+    expect(index[0].slug).toBe("sungrow");
+    expect(index[0].lastRun).toBe("2026-12-14T10:00:00.000Z");
   });
 
   it("round 2: the system prompt carries round 1's memory and the task message drops known CVEs", async () => {
@@ -139,6 +176,30 @@ describe("runDeepdive (fake buyer, MemoryStore)", () => {
     // memory accumulated: rounds=2
     const mem = await loadMemory(store, memoryKey("ot-internal/deepdives/", "vendor:sungrow"));
     expect(mem?.rounds).toBeGreaterThanOrEqual(1);
+  });
+
+  it("pages a huge seed across rounds via memory seedOffset and caps the task message", async () => {
+    // 150 seed CVEs, page size 80 -> round 1 offers 80, then advances the offset to 80
+    const bigSeed = Array.from({ length: 150 }, (_, i) => ({
+      id: `CVE-2026-${String(10000 + i)}`,
+      published: "2026-01-01",
+      severity: "medium",
+      summary: "seed entry",
+    }));
+    const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
+    const captured: { taskMessage?: string } = {};
+    const buyer = makeBuyer(store, [finalMsg], captured);
+    await runDeepdive("Huawei", { buyer, store, now, seedCves: bigSeed });
+
+    expect(captured.taskMessage).toContain("CVE-2026-10000"); // first page starts at 0
+    expect(captured.taskMessage).not.toContain("CVE-2026-10080"); // page boundary
+    expect(captured.taskMessage).toContain("80 shown of 150 remaining, offset 0");
+    expect(captured.taskMessage!.length).toBeLessThan(30_000); // far under the seller cap
+    const mem = (await loadMemory(store, memoryKey("ot-internal/deepdives/", "vendor:huawei"))) as {
+      data: { seedOffset: number; seedTotal: number };
+    };
+    expect(mem.data.seedOffset).toBe(80);
+    expect(mem.data.seedTotal).toBe(150);
   });
 
   it("mergeVendorMemory unions arrays and rejects non-objects", () => {

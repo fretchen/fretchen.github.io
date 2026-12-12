@@ -19,8 +19,7 @@ export const PAGE_TRAFFIC_WINDOW_DAYS = 30; // matches the per-post metrics refr
 const SAFE_PATH_KEY_RE = /^\/[\w/.\-~%]*$/;
 const MAX_PATH_KEY_LENGTH = 200;
 
-const isSafePathKey = (path: string): boolean =>
-  path.length <= MAX_PATH_KEY_LENGTH && SAFE_PATH_KEY_RE.test(path);
+const isSafePathKey = (path: string): boolean => path.length <= MAX_PATH_KEY_LENGTH && SAFE_PATH_KEY_RE.test(path);
 
 /** Every YYYY-MM the [start, end] range touches, inclusive. */
 export function monthsBetween(start: Date, end: Date): string[] {

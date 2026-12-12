@@ -140,9 +140,7 @@ describe("validateCommit", () => {
 
   it("rejects a page_url that is not the site's own https page (prompt-injection hardening)", () => {
     expect(() => validateCommit({ ...validDraft, page_url: "javascript:alert(1)" }, NOW)).toThrowError(/page_url/);
-    expect(() => validateCommit({ ...validDraft, page_url: "javascript:alert(1)" }, NOW)).toThrowError(
-      /fretchen\.eu/,
-    );
+    expect(() => validateCommit({ ...validDraft, page_url: "javascript:alert(1)" }, NOW)).toThrowError(/fretchen\.eu/);
     expect(() => validateCommit({ ...validDraft, page_url: "https://evil.com/x" }, NOW)).toThrowError(/page_url/);
   });
 });

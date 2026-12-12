@@ -12,7 +12,8 @@
  *   `rollup/fretchen.eu/<YYYY-MM>.json`) and the x402 buyer's channel context under the
  *   private `growth-internal/channels/` prefix.
  *
- * `GROWTH_STORAGE=file` selects the local file backend (dev runs under `state/`).
+ * `GROWTH_STORAGE=file` selects the local file backend (dev runs under `state/`,
+ * overridable via `GROWTH_FILE_DIR` for the isolated test backend).
  */
 import { createStore, PRIVATE_PUT_OPTS, type KeyValueStore } from "@fretchen/agent-kit";
 import type { z } from "zod";
@@ -41,15 +42,19 @@ export const KEYS = {
 
 const backend = (): "s3" | "file" => (process.env.GROWTH_STORAGE === "file" ? "file" : "s3");
 
+/** File-backend root: `state/` for dev runs. `GROWTH_FILE_DIR` points the handler test at an
+ *  isolated temp dir — a test run must never read or delete a developer's real local state. */
+const fileDir = process.env.GROWTH_FILE_DIR ?? "state";
+
 /** The agent's state store (prefixed `growth-agent/`). */
 export const stateStore: KeyValueStore = createStore({
   backend: backend(),
-  fileDir: "state",
+  fileDir,
   prefix: STATE_PREFIX,
 });
 
 /** Bucket-root store: analytics rollups and the buyer's channel context. */
-export const rootStore: KeyValueStore = createStore({ backend: backend(), fileDir: "state" });
+export const rootStore: KeyValueStore = createStore({ backend: backend(), fileDir });
 
 /** Reads and schema-validates a JSON state object; `fallback` when the key does not exist
  *  (the Python `load_model` semantics). */

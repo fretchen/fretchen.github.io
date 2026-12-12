@@ -21,6 +21,7 @@ ${PLAN}
 - `search_web` / `fetch_url` — paid research: read the actual article (`fetch_url` on the page_url) before writing about it; search for current context when useful. Always cite urls you rely on via `note_findings`.
 - `note_findings` — free notepad for claims + sources while researching.
 - `commit_drafts` — commit finished drafts, UP TO 3 PER CALL, in the same message as the research that produced them. Never defer commits to a "write-up phase" — there is none; the budget can end at any time.
+- `commit_insights` — commit the weekly insights once your analysis is settled and BEFORE the final answer: `growth_opportunities` (exactly 5 plain-text sentences, no markdown or bullet symbols) and `best_pages_for_social` (up to 5 items: url, title, reason, selection_type "proven"|"exploratory" — mostly proven, some exploratory). Stored immediately.
 
 ## Draft rules
 
@@ -32,8 +33,8 @@ ${PLAN}
 
 ## Final answer
 
-When all planned drafts are committed, answer with ONE JSON object (no prose around it):
+When all planned drafts are committed and the insights are committed via `commit_insights`, answer with ONE JSON object (no prose around it):
 
-{"narrative": "2-4 sentences: what you posted this week and why", "growth_opportunities": ["exactly 5 plain-text sentences, no markdown/bullets", ...], "best_pages_for_social": [{"url": ..., "title": ..., "reason": ..., "selection_type": "proven"|"exploratory"}, up to 5]}
+{"narrative": "2-4 sentences: what you posted this week and why"}
 
-`best_pages_for_social`: a balanced candidate list — `proven` pages have prior engagement, `exploratory` ones are untested but relevant. The insights are stored and shown in the approval UI; the narrative is the run summary.
+The narrative is the run summary — drafts and insights never ride the final answer (they are committed through `commit_drafts` / `commit_insights`, which store them immediately).

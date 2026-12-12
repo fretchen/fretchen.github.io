@@ -79,11 +79,14 @@ describe("fillPrompt", () => {
 
   it("the prompt carries the tool contract and the final-answer shape", () => {
     expect(GROWTH_PROMPT_MD).toContain("commit_drafts");
+    expect(GROWTH_PROMPT_MD).toContain("commit_insights");
     expect(GROWTH_PROMPT_MD).toContain("read_analytics");
     expect(GROWTH_PROMPT_MD).toContain("fetch_url");
     expect(GROWTH_PROMPT_MD).toContain("growth_opportunities");
     expect(GROWTH_PROMPT_MD).toContain("best_pages_for_social");
     expect(GROWTH_PROMPT_MD).toContain("max 500 characters");
     expect(GROWTH_PROMPT_MD).toContain("NO hashtags");
+    // the final answer is narrative-only; insights ride commit_insights, not the answer
+    expect(GROWTH_PROMPT_MD).toContain('{"narrative": "2-4 sentences: what you posted this week and why"}');
   });
 });

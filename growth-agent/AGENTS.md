@@ -23,8 +23,9 @@ the architecture, commands and deployment.
   deposit floor (0.50) are contract, not tuning knobs — raise them only with the user's explicit
   say-so. Whole units of the paid token (EURe preferred, USDC fallback, chosen per run from the
   wallet's balances); token facts come from `@fretchen/chain-utils`, never hardcoded.
-- Publishing is never model-callable: the LLM loop only commits drafts (pending_approval); the
-  publish node releases approved drafts. Do not add a publish tool to the loop.
+- Publishing is never model-callable: the LLM loop only commits drafts (pending_approval,
+  commit_drafts) and the weekly insights (commit_insights); the publish node releases
+  approved drafts. Do not add a publish tool to the loop.
 - `pageMeta.ts` enforces an https + same-origin (fretchen.eu) allowlist on every outbound fetch —
   keep it; it is the SSRF defense-in-depth recorded in SECURITY.md.
 - The function is cron-only: no HTTP endpoint, so no CORS headers (same as `ot_digest`).

@@ -72,6 +72,7 @@ switch (task) {
     console.log(
       `loop ${res.status}${res.status === "incomplete" ? ` (${res.stoppedAt})` : ""} — ${res.drafts.length} drafts, spend ${res.spend.toFixed(4)} ${res.token} (${res.paidCalls} paid calls)`,
     );
+    console.log(`narrative: ${res.answer.narrative}`);
     break;
   }
   case "diagnose": {

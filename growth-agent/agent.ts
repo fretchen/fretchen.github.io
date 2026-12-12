@@ -8,9 +8,10 @@
  * Results commit through the `commit_drafts` finding tool (batched, zod-validated) with a
  * write-ahead `onFinding`: every accepted draft is appended to content_queue.json by a
  * fresh read-modify-write, so a hard kill never loses committed drafts and the agent never
- * holds a stale queue across the growthapi approval writer. The final answer carries the
- * weekly insights ({ narrative, growth_opportunities, best_pages_for_social }) for
- * insights.json / llm_analysis.json — drafts never ride the final answer.
+ * holds a stale queue across the growthapi approval writer. The weekly insights commit the
+ * same way through the free `commit_insights` tool (WAL to insights.json/llm_analysis.json)
+ * — so the final answer is the narrative only: one field, truncation-proof against the
+ * seller's per-message output ceiling, and a floored answer cannot clobber the insights.
  *
  * Pure logic at the edges: `chat`/`execTool`/the buyer are injectable, so the loop is
  * testable without network or money.
@@ -27,9 +28,11 @@ import {
   type WrapUpFailure,
 } from "@fretchen/agent-kit";
 import { createBuyer, SpendLedger, SPEND_CAP, type Buyer } from "./buyer.js";
+import { ZodError } from "zod";
 import {
   contentQueueSchema,
   growthAnswerSchema,
+  insightsCommitSchema,
   insightsSchema,
   llmAnalysisSchema,
   performanceSchema,
@@ -37,6 +40,8 @@ import {
   type ContentPlan,
   type Draft,
   type GrowthAnswer,
+  type InsightsCommit,
+  type ProposedDraft,
   type Strategy,
 } from "./models.js";
 import { fillPrompt, planBlock, strategyBlock } from "./prompt.js";
@@ -119,9 +124,25 @@ export function normalizeHashtags(hashtags: string[] | undefined): string[] {
 let draftCounter = 0;
 
 /** Validates one commit_drafts item and stamps it into a full queue Draft (id/created/status/
- *  link are deterministic — never model-supplied). */
+ *  link are deterministic — never model-supplied). A zod failure throws a FIELD-ORIENTED
+ *  message (not the raw zod JSON) — it is fed back to the model, which corrects in one hop
+ *  instead of guessing at a truncated error array. */
 export function validateCommit(args: unknown, now: Date): Draft {
-  const p = proposedDraftSchema.parse(args);
+  let p: ProposedDraft;
+  try {
+    p = proposedDraftSchema.parse(args);
+  } catch (err) {
+    if (err instanceof ZodError) {
+      const issues = err.issues.map((i) => `${i.path.join(".") || "item"}: ${i.message}`).join("; ");
+      throw new Error(
+        `commit_drafts item invalid (${issues}). Each item needs: page_url (string), ` +
+          'channel ("mastodon"|"bluesky"), content (string); optional: page_title, language, ' +
+          "hashtags, scheduled_at (ISO 8601 from the plan item), quality_score, quality_issues.",
+        { cause: err },
+      );
+    }
+    throw err;
+  }
   const language = p.language ?? "en";
   const id = `draft_${p.channel}_${language}_${utcStamp(now)}_${draftCounter++}`;
   return {
@@ -144,6 +165,7 @@ export function validateCommit(args: unknown, now: Date): Draft {
 
 const READ_ANALYTICS = "read_analytics";
 const READ_FORMER_POSTS = "read_former_posts";
+const COMMIT_INSIGHTS = "commit_insights";
 
 export const freeTools: AgentTool[] = [
   {
@@ -167,6 +189,39 @@ export const freeTools: AgentTool[] = [
           n: { type: "number", description: "How many former posts (default 3)." },
         },
         required: ["page_url", "channel"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: COMMIT_INSIGHTS,
+      description:
+        "Commit the weekly insights — once, when your analysis is settled and before the final answer. Stored immediately.",
+      parameters: {
+        type: "object",
+        properties: {
+          growth_opportunities: {
+            type: "array",
+            items: { type: "string" },
+            description: "Exactly 5 plain-text sentences, no markdown or bullet symbols.",
+          },
+          best_pages_for_social: {
+            type: "array",
+            maxItems: 5,
+            items: {
+              type: "object",
+              properties: {
+                url: { type: "string" },
+                title: { type: "string" },
+                reason: { type: "string" },
+                selection_type: { type: "string", enum: ["proven", "exploratory"] },
+              },
+              required: ["url", "title", "reason"],
+            },
+          },
+        },
+        required: ["growth_opportunities"],
       },
     },
   },
@@ -195,7 +250,7 @@ function formerPostsContext(queue: { published?: Draft[] }, pageUrl: string, cha
 }
 
 /** Executes one free domain tool against the agent's state. */
-export async function execFreeTool(call: ToolCall, stateStore: KeyValueStore): Promise<string> {
+export async function execFreeTool(call: ToolCall, stateStore: KeyValueStore, now: Date = new Date()): Promise<string> {
   const args = JSON.parse(call.function.arguments || "{}") as {
     page_url?: string;
     channel?: string;
@@ -239,6 +294,43 @@ export async function execFreeTool(call: ToolCall, stateStore: KeyValueStore): P
       });
       const ctx = formerPostsContext(queue, args.page_url, args.channel, args.n ?? 3);
       return JSON.stringify({ former_posts: ctx || "(none yet)" });
+    }
+    case COMMIT_INSIGHTS: {
+      // The weekly insights commit — WAL like the drafts: written the moment the model
+      // commits them, so a floored final answer cannot clobber last week's insights. An
+      // empty opportunities list is rejected (the schema's min(1)) — no clobbering with
+      // nothing. social_metrics stay with the ingest and are preserved.
+      let parsed: InsightsCommit;
+      try {
+        parsed = insightsCommitSchema.parse(JSON.parse(call.function.arguments || "{}"));
+      } catch (err) {
+        if (err instanceof ZodError) {
+          const issues = err.issues.map((i) => `${i.path.join(".") || "insights"}: ${i.message}`).join("; ");
+          return JSON.stringify({
+            status: "invalid",
+            reason:
+              `commit_insights: ${issues}. Expected: growth_opportunities (array of plain-text ` +
+              "sentences, at least 1) and best_pages_for_social (up to 5 items: url, title, " +
+              'reason, selection_type "proven"|"exploratory").',
+          });
+        }
+        throw err;
+      }
+      const insights = await loadModel(stateStore, KEYS.insights, insightsSchema, { social_metrics: {} });
+      insights.social_metrics = insights.social_metrics ?? {};
+      insights.growth_opportunities = parsed.growth_opportunities;
+      insights.best_pages_for_social = parsed.best_pages_for_social ?? [];
+      insights.last_analysis = now.toISOString();
+      await saveModel(stateStore, KEYS.insights, insights);
+      await saveModel(
+        stateStore,
+        KEYS.llmAnalysis,
+        llmAnalysisSchema.parse({
+          best_pages_for_social: parsed.best_pages_for_social ?? [],
+          growth_opportunities: parsed.growth_opportunities,
+        }),
+      );
+      return JSON.stringify({ status: "ok", recorded: parsed.growth_opportunities.length });
     }
     default:
       return JSON.stringify({ error: `unknown free tool ${call.function.name}` });
@@ -291,7 +383,7 @@ export async function runGrowthLoop(opts: GrowthLoopOpts): Promise<GrowthLoopRes
 
   const execTool = async (call: ToolCall): Promise<string> => {
     if (FREE_TOOL_NAMES.has(call.function.name)) {
-      return execFreeTool(call, stateStore);
+      return execFreeTool(call, stateStore, now);
     }
     return webExec(call);
   };
@@ -315,8 +407,9 @@ export async function runGrowthLoop(opts: GrowthLoopOpts): Promise<GrowthLoopRes
   const systemPrompt = fillPrompt(GROWTH_PROMPT_MD, today, strategyBlock(opts.strategy), planBlock(opts.plan));
   const taskMessage =
     `Run the weekly growth pass for ${today}: read the analytics, research the planned ` +
-    "pages (fetch the article content), and commit one draft per plan item with commit_drafts. " +
-    "Then answer with the final JSON (narrative, growth_opportunities, best_pages_for_social).";
+    "pages (fetch the article content), commit one draft per plan item with commit_drafts, and " +
+    "commit the weekly insights with commit_insights. Then answer with the final JSON: " +
+    '{"narrative": "..."} — the narrative only; drafts and insights never ride the final answer.';
 
   console.log(`growth loop ${now.toISOString()} | buyer ${buyer.address} | ${buyer.token.symbol}`);
   const run = await runAgent<Draft>({
@@ -334,11 +427,11 @@ export async function runGrowthLoop(opts: GrowthLoopOpts): Promise<GrowthLoopRes
     wrapUpMessage: ({ reason, notes, committed }) =>
       `The weekly budget is over (${reason}). Notes and committed drafts are below. If a planned page ` +
       "has no committed draft yet, commit the most important remaining one or two NOW with commit_drafts " +
-      "(up to 3 per call, one call). When nothing is left to commit, answer with the final JSON: " +
-      '{"narrative": "...", "growth_opportunities": [...], "best_pages_for_social": [...]} — drafts never ride the final answer.\n\n' +
+      "(up to 3 per call, one call); commit the weekly insights with commit_insights if not done " +
+      'yet. When nothing is left to commit, answer with the final JSON: {"narrative": "..."} — the narrative only.\n\n' +
       `Research notes:\n${notes}\n\nAlready committed drafts (do not re-commit):\n${committed}`,
     forcedFinalMessage:
-      'Answer NOW with the final JSON object: {"narrative": "...", "growth_opportunities": [...], "best_pages_for_social": [...]} — your drafts are already committed.',
+      'Answer NOW with the final JSON object: {"narrative": "..."} — the narrative only; your drafts and insights are already committed.',
     onWrapUpFailure: (err): WrapUpFailure => {
       const detail = String((err as Error).message).slice(0, 200);
       return {
@@ -359,17 +452,8 @@ export async function runGrowthLoop(opts: GrowthLoopOpts): Promise<GrowthLoopRes
 
   const answer = growthAnswerSchema.parse(run.answer);
 
-  // Insights from the final answer — social_metrics are preserved (ingest owns them).
-  const insights = await loadModel(stateStore, KEYS.insights, insightsSchema, { social_metrics: {} });
-  insights.growth_opportunities = answer.growth_opportunities ?? [];
-  insights.best_pages_for_social = answer.best_pages_for_social ?? [];
-  insights.last_analysis = now.toISOString();
-  await saveModel(stateStore, KEYS.insights, insights);
-  const analysis = llmAnalysisSchema.parse({
-    best_pages_for_social: answer.best_pages_for_social ?? [],
-    growth_opportunities: answer.growth_opportunities ?? [],
-  });
-  await saveModel(stateStore, KEYS.llmAnalysis, analysis);
+  // The weekly insights were committed during the loop (commit_insights — WAL, same as the
+  // drafts), so a floored final answer cannot clobber them. Nothing else to persist here.
 
   return {
     answer,

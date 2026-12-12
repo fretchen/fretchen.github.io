@@ -14,9 +14,9 @@ Cron (08:00 UTC daily) → growth.handle
   → ingest  (Mastodon/Bluesky metrics, analytics rollups → insights.json, performance.json)
   → publish (approved drafts with scheduled_at ≤ now → platform + content_queue.json)
   → Monday only: plan (sitemap registry + weighted draw → content_plan.json)
-                → agent loop (runAgent from agent-kit: commit_drafts finding tool + paid
-                  search_web/fetch_url + free domain tools → content_queue.json drafts,
-                  insights.json, llm_analysis.json)
+                → agent loop (runAgent from agent-kit): commit_drafts finding tool → drafts in
+                  content_queue.json; commit_insights free tool → insights.json/llm_analysis.json;
+                  paid search_web/fetch_url + free read_analytics/read_former_posts
                                     ↕
               growthapi (scw_js/) reads/writes the same growth-agent/ S3 state
 ```
@@ -48,6 +48,9 @@ npm test        # vitest
 npm run check   # lint + format:check + typecheck + test:coverage
 npm run build   # tsdown -> dist/
 ```
+
+The test suite runs the handler against its own throwaway temp dir (`GROWTH_FILE_DIR`) — it
+never reads or deletes your local `state/`.
 
 Local runs use the file backend (`state/`, gitignored):
 
@@ -120,6 +123,6 @@ test/               # vitest: parity, plan, publish, ingest, rollup, pageMeta, a
 
 ## Known limitations
 
-- The Monday loop is bounded by the 0.25/run spend cap and an 8-minute research deadline; a capped run still commits its drafts (WAL) and ends `incomplete` with the stop reason logged.
+- The Monday loop is bounded by the 0.25/run spend cap and an 8-minute research deadline; a capped run still commits its drafts and insights (both WAL) and ends `incomplete` with the stop reason logged.
 - The LLM seller rejects `max_tokens`, so draft length is enforced in the prompt and again at publish time (CHAR_LIMITS, kept in sync with `website/types/growth.ts`).
 - `content_queue.json` has two writers (this function and the growthapi approval flow); the agent's commits are fresh read-modify-write appends, so a simultaneous approval can still be lost — same narrow race as before.

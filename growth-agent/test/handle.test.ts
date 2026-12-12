@@ -1,21 +1,27 @@
 /**
  * Handler smoke test: handle() runs end-to-end against the file backend (GROWTH_STORAGE=file
- * is set before the package modules load — they read it at import time), writes the
- * logs/<day>.json run log, and returns 200. No platform tokens in the test env → the
- * platform clients are skipped; on a Monday the LLM loop degrades (no buyer key) without
- * failing the run.
+ * and GROWTH_FILE_DIR are set before the package modules load — they read them at import
+ * time), writes the logs/<day>.json run log, and returns 200. The file backend points at an
+ * isolated temp dir — never the dev runs' state/, which a test run must neither read nor
+ * delete. No platform tokens in the test env → the platform clients are skipped; on a Monday
+ * the LLM loop degrades (no buyer key) without failing the run.
  */
-import { afterAll, describe, expect, it } from "vitest";
-import { rm } from "node:fs/promises";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
 process.env.GROWTH_STORAGE = "file";
 
-const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+let stateDir: string;
+
+beforeAll(async () => {
+  stateDir = await mkdtemp(path.join(tmpdir(), "growth-agent-handle-test-"));
+  process.env.GROWTH_FILE_DIR = stateDir;
+});
 
 afterAll(async () => {
-  await rm(path.join(root, "state"), { recursive: true, force: true });
+  await rm(stateDir, { recursive: true, force: true });
 });
 
 describe("handle", () => {

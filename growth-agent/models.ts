@@ -162,12 +162,20 @@ export const proposedDraftSchema = z.looseObject({
 });
 export type ProposedDraft = z.infer<typeof proposedDraftSchema>;
 
-/** The loop's final answer: a short narrative plus the weekly insights written to
- *  insights.json / llm_analysis.json. Drafts never ride the final answer — they are
- *  committed through commit_drafts during the loop (the kit's finding-tool contract). */
+/** The loop's final answer: the narrative ONLY. Drafts commit through commit_drafts and the
+ *  weekly insights through commit_insights during the loop (both WAL-persisted) — so the
+ *  final answer is one field (truncation-proof against the seller's output ceiling) and a
+ *  floored final answer cannot clobber the committed insights. */
 export const growthAnswerSchema = z.looseObject({
   narrative: z.string(),
-  growth_opportunities: z.array(z.string()).optional(),
-  best_pages_for_social: z.array(pageForSocialSchema).optional(),
 });
 export type GrowthAnswer = z.infer<typeof growthAnswerSchema>;
+
+/** One commit_insights call: the weekly growth opportunities + the best-pages candidate
+ *  list. At least one opportunity is required — an empty commit is rejected, so a successful
+ *  commit can never clobber the previous week's insights with nothing. */
+export const insightsCommitSchema = z.looseObject({
+  growth_opportunities: z.array(z.string()).min(1),
+  best_pages_for_social: z.array(pageForSocialSchema).max(5).optional(),
+});
+export type InsightsCommit = z.infer<typeof insightsCommitSchema>;

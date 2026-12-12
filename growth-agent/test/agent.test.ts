@@ -79,13 +79,18 @@ const plan: ContentPlan = {
   diagnostics: {},
 };
 
-const finalAnswer = JSON.stringify({
-  narrative: "Posted one draft.",
+const finalAnswer = JSON.stringify({ narrative: "Posted one draft." });
+
+const insightsArgs = {
   growth_opportunities: ["one", "two", "three", "four", "five"],
   best_pages_for_social: [
     { url: "https://www.fretchen.eu/blog/7/", title: "Post 7", reason: "r", selection_type: "proven" },
   ],
-});
+};
+
+function commitInsightsCall(id: string): ScriptedMsg {
+  return { tool_calls: [{ id, function: { name: "commit_insights", arguments: JSON.stringify(insightsArgs) } }] };
+}
 
 function commitCall(id: string, findings: unknown[]): ScriptedMsg {
   return {
@@ -110,6 +115,19 @@ function setup() {
 }
 
 describe("validateCommit", () => {
+  it("throws a field-oriented error the model can correct in one hop", () => {
+    let message = "";
+    try {
+      validateCommit({ channel: "mastodon", content: "x" }, NOW); // page_url missing
+    } catch (err) {
+      message = String((err as Error).message);
+    }
+    expect(message).toContain("commit_drafts item invalid");
+    expect(message).toContain("page_url");
+    expect(message).toContain("Each item needs:");
+    expect(message).not.toMatch(/"code": "invalid_type"/); // no raw zod JSON
+  });
+
   it("stamps id/created/status/link deterministically and normalizes hashtags", () => {
     const d = validateCommit(validDraft, NOW);
     expect(d.id).toMatch(/^draft_mastodon_en_20260601080000_\d+$/);
@@ -138,6 +156,7 @@ describe("runGrowthLoop", () => {
         validDraft,
         { ...validDraft, channel: "bluesky", page_url: "https://www.fretchen.eu/blog/28/" },
       ]),
+      commitInsightsCall("ti"),
       { content: finalAnswer },
     ]);
     const res = await runGrowthLoop({
@@ -162,14 +181,15 @@ describe("runGrowthLoop", () => {
     // (the loop logged it; assert via the second draft's content being the valid one)
     expect(queue.drafts!.every((d) => d.content.length > 0)).toBe(true);
 
-    // insights + llm_analysis written from the final answer
+    // insights + llm_analysis written by commit_insights (WAL, during the loop)
     const insights = insightsSchema.parse(stateStore.readJson(KEYS.insights));
     expect(insights.growth_opportunities).toHaveLength(5);
+    expect(insights.best_pages_for_social).toHaveLength(1);
     expect(insights.last_analysis).toBe(NOW.toISOString());
     const analysis = llmAnalysisSchema.parse(stateStore.readJson(KEYS.llmAnalysis));
     expect(analysis.best_pages_for_social).toHaveLength(1);
 
-    // the answer is validated
+    // the answer is narrative-only
     expect(res.answer.narrative).toBe("Posted one draft.");
   });
 
@@ -192,13 +212,42 @@ describe("runGrowthLoop", () => {
     expect(res.spend).toBeGreaterThanOrEqual(0.25);
   });
 
-  it("a prose final answer floors the run instead of crashing", async () => {
+  it("a prose final answer floors the run instead of crashing — and does NOT clobber prior insights", async () => {
     const { stateStore, rootStore } = setup();
+    // last week's insights are already stored; the floored run must leave them untouched
+    stateStore.seed(KEYS.insights, {
+      social_metrics: { mastodon: { followers: 412 } },
+      growth_opportunities: ["keep me"],
+      last_analysis: "2026-05-25T08:00:00Z",
+    });
     const { buyer } = fakeBuyer([{ content: "here is your digest, in prose…" }]);
     const res = await runGrowthLoop({ stateStore, rootStore, buyer, plan, strategy, now: NOW });
     expect(res.status).toBe("incomplete");
     expect(res.stoppedAt).toBe("unparseable-answer");
     expect(res.answer.narrative).toContain("not valid JSON");
+    const insights = insightsSchema.parse(stateStore.readJson(KEYS.insights));
+    expect(insights.growth_opportunities).toEqual(["keep me"]);
+    expect(insights.last_analysis).toBe("2026-05-25T08:00:00Z");
+    expect(insights.social_metrics?.mastodon?.followers).toBe(412);
+    expect(stateStore.readJson(KEYS.llmAnalysis)).toBeNull();
+  });
+
+  it("commit_insights with an empty opportunities list is rejected (anti-clobber guard)", async () => {
+    const { stateStore, rootStore } = setup();
+    stateStore.seed(KEYS.insights, { social_metrics: {}, growth_opportunities: ["keep me"] });
+    const { buyer } = fakeBuyer([
+      {
+        tool_calls: [
+          { id: "ti", function: { name: "commit_insights", arguments: JSON.stringify({ growth_opportunities: [] }) } },
+        ],
+      },
+      { content: finalAnswer },
+    ]);
+    const res = await runGrowthLoop({ stateStore, rootStore, buyer, plan, strategy, now: NOW });
+    expect(res.status).toBe("complete");
+    const insights = insightsSchema.parse(stateStore.readJson(KEYS.insights));
+    expect(insights.growth_opportunities).toEqual(["keep me"]); // unchanged — the empty commit was rejected
+    expect(stateStore.readJson(KEYS.llmAnalysis)).toBeNull();
   });
 
   it("requires a buyer or key", async () => {

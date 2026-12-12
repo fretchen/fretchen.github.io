@@ -31,6 +31,7 @@ import { createBuyer, SpendLedger, SPEND_CAP, type Buyer } from "./buyer.js";
 import { ZodError } from "zod";
 import {
   contentQueueSchema,
+  emptyQueue,
   growthAnswerSchema,
   insightsCommitSchema,
   insightsSchema,
@@ -286,12 +287,7 @@ export async function execFreeTool(call: ToolCall, stateStore: KeyValueStore, no
       if (!args.page_url || !args.channel) {
         return JSON.stringify({ error: "page_url and channel are required" });
       }
-      const queue = await loadModel(stateStore, KEYS.queue, contentQueueSchema, {
-        drafts: [],
-        approved: [],
-        published: [],
-        rejected: [],
-      });
+      const queue = await loadModel(stateStore, KEYS.queue, contentQueueSchema, emptyQueue());
       const ctx = formerPostsContext(queue, args.page_url, args.channel, args.n ?? 3);
       return JSON.stringify({ former_posts: ctx || "(none yet)" });
     }
@@ -391,12 +387,7 @@ export async function runGrowthLoop(opts: GrowthLoopOpts): Promise<GrowthLoopRes
   // WAL: every accepted commit is appended to content_queue.json by a FRESH read-modify-write
   // (never from a cached queue — the growthapi approval flow writes the same object).
   const onFinding = async (draft: Draft): Promise<void> => {
-    const queue = await loadModel(stateStore, KEYS.queue, contentQueueSchema, {
-      drafts: [],
-      approved: [],
-      published: [],
-      rejected: [],
-    });
+    const queue = await loadModel(stateStore, KEYS.queue, contentQueueSchema, emptyQueue());
     queue.drafts = queue.drafts ?? [];
     if (!queue.drafts.some((d) => d.id === draft.id)) {
       queue.drafts.push(draft);

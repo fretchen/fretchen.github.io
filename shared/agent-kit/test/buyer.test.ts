@@ -181,6 +181,16 @@ describe("SpendLedger in an 18-decimal token", () => {
     expect(ledger.spendCapped()).toBe(true);
   });
 
+  it("rejects a non-finite spend cap — a garbage env value must fail fast, not silently unbind it", async () => {
+    const token = eure();
+    const store = new MemoryStore();
+    const storage = new StoreChannelStorage(store, token.address, CHANNEL_PREFIX);
+    await storage.set("0xchannel", { chargedCumulativeAmount: "0" } as never);
+    // Number("0,05") — the German-locale decimal comma — is NaN; every >= against it is
+    // false, so without the guard the cap would never bind
+    expect(() => new SpendLedger(storage, token, Number("0,05"))).toThrow(/spend cap/);
+  });
+
   it("counts the voucher receipt's extra.chargedAmount — the per-call charge of a batch-settlement settlement", async () => {
     const token = eure();
     const store = new MemoryStore();

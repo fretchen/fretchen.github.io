@@ -4,7 +4,7 @@
  * approved it through the growthapi function — the LLM loop can propose, never publish.
  */
 import type { KeyValueStore } from "@fretchen/agent-kit";
-import { contentQueueSchema, type ContentQueue, type Draft } from "../models.js";
+import { contentQueueSchema, emptyQueue, type Draft } from "../models.js";
 import { BlueskyClient } from "../platforms/bluesky.js";
 import { MastodonClient } from "../platforms/mastodon.js";
 import { loadModel, saveModel, KEYS } from "../store.js";
@@ -47,12 +47,7 @@ export async function publishDraft(
  *  Oversized drafts are skipped (left approved) — the publish-side char-limit check. */
 export async function publishApprovedDrafts(deps: PublishDeps): Promise<string[]> {
   const store = deps.stateStore;
-  const queue = await loadModel(store, KEYS.queue, contentQueueSchema, {
-    drafts: [],
-    approved: [],
-    published: [],
-    rejected: [],
-  } satisfies ContentQueue);
+  const queue = await loadModel(store, KEYS.queue, contentQueueSchema, emptyQueue());
   const now = deps.now ?? new Date();
 
   const publishedIds: string[] = [];

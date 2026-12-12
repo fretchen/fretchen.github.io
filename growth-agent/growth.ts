@@ -15,7 +15,7 @@ import { ingestAnalytics, platformClientsFromEnv } from "./nodes/ingest.js";
 import { planNode } from "./nodes/plan.js";
 import { publishApprovedDrafts } from "./nodes/publish.js";
 import { loadModel, rootStore, saveModel, stateStore, KEYS } from "./store.js";
-import { contentPlanSchema, strategySchema, type Strategy } from "./models.js";
+import { contentPlanSchema, emptyPlan, strategySchema, type Strategy } from "./models.js";
 import { dayKey } from "./utils.js";
 import type { BlueskyClient } from "./platforms/bluesky.js";
 import type { MastodonClient } from "./platforms/mastodon.js";
@@ -61,10 +61,7 @@ export async function runGrowth(opts: RunGrowthOpts = {}): Promise<GrowthRunResu
     const planRes = await planNode({ stateStore: store, now, rng: opts.rng, fetchFn: opts.fetchFn });
     planCreated = planRes.planCreated;
     try {
-      const plan = await loadModel(store, KEYS.plan, contentPlanSchema, {
-        items: [],
-        diagnostics: {},
-      });
+      const plan = await loadModel(store, KEYS.plan, contentPlanSchema, emptyPlan());
       const strategy: Strategy = await loadModel(store, KEYS.strategy, strategySchema, {
         content_pillars: [],
         channels: [],

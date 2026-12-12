@@ -3,7 +3,7 @@
  * the former `scripts/run_local.py --diagnose`. Never writes.
  */
 import type { KeyValueStore } from "@fretchen/agent-kit";
-import { contentQueueSchema, insightsSchema, llmAnalysisSchema, performanceSchema } from "./models.js";
+import { contentQueueSchema, emptyQueue, insightsSchema, llmAnalysisSchema, performanceSchema } from "./models.js";
 import { KEYS, loadModel } from "./store.js";
 import { toDate } from "./utils.js";
 
@@ -14,12 +14,7 @@ const LOG_SHOW = 5;
 export async function diagnose(stateStore: KeyValueStore): Promise<string> {
   const out: string[] = [];
 
-  const queue = await loadModel(stateStore, KEYS.queue, contentQueueSchema, {
-    drafts: [],
-    approved: [],
-    published: [],
-    rejected: [],
-  });
+  const queue = await loadModel(stateStore, KEYS.queue, contentQueueSchema, emptyQueue());
   out.push("=== Content Queue ===");
   out.push(`  Pending:   ${(queue.drafts ?? []).length}`);
   out.push(`  Approved:  ${(queue.approved ?? []).length}`);

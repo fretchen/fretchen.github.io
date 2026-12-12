@@ -17,7 +17,7 @@ import "dotenv/config";
 import { runGrowthLoop } from "./agent.js";
 import { diagnose } from "./diagnose.js";
 import { handle } from "./growth.js";
-import { contentPlanSchema, strategySchema } from "./models.js";
+import { contentPlanSchema, emptyPlan, strategySchema } from "./models.js";
 import { ingestAnalytics, platformClientsFromEnv } from "./nodes/ingest.js";
 import { planNode } from "./nodes/plan.js";
 import { publishApprovedDrafts } from "./nodes/publish.js";
@@ -60,7 +60,7 @@ switch (task) {
       process.exit(1);
     }
     console.warn("WARNING: the loop spends real money (0.25/run cap, 0.50 escrow on first call)");
-    const plan = await loadModel(stateStore, KEYS.plan, contentPlanSchema, { items: [], diagnostics: {} });
+    const plan = await loadModel(stateStore, KEYS.plan, contentPlanSchema, emptyPlan());
     const strategy = await loadModel(stateStore, KEYS.strategy, strategySchema, {
       content_pillars: [],
       channels: [],

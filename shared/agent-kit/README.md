@@ -1,7 +1,7 @@
 # @fretchen/agent-kit
 
-The maximal code shared between this repo's **backend cron agents** — `ot_digest/` today, the
-`growth-agent/` port next. A backend agent is an **x402 client (buyer)**: it runs a tool loop
+The maximal code shared between this repo's **backend cron agents** — `ot_digest/` and
+`growth-agent/` today. A backend agent is an **x402 client (buyer)**: it runs a tool loop
 against the paid LLM seller (`llm-agent.fretchen.eu`) and pays the web seller
 (`web-agent.fretchen.eu`) per `search_web`/`fetch_url` call, through one batch-settlement
 channel on Base (EURe preferred, USDC fallback). The sellers are the resource servers; the

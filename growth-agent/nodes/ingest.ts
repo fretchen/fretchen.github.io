@@ -8,10 +8,10 @@ import type { KeyValueStore } from "@fretchen/agent-kit";
 import { collectPageTraffic } from "../analyticsRollup.js";
 import {
   contentQueueSchema,
+  emptyQueue,
   insightsSchema,
   performanceSchema,
   postMetricsSchema,
-  type ContentQueue,
   type Draft,
   type Performance,
   type PostMetrics,
@@ -101,12 +101,7 @@ export async function ingestAnalytics(deps: IngestDeps): Promise<boolean> {
  *  performance.json — posts outside the refresh window are preserved unchanged. */
 export async function collectPostMetrics(deps: IngestDeps, now: Date = new Date()): Promise<void> {
   try {
-    const queue = await loadModel(deps.stateStore, KEYS.queue, contentQueueSchema, {
-      drafts: [],
-      approved: [],
-      published: [],
-      rejected: [],
-    } satisfies ContentQueue);
+    const queue = await loadModel(deps.stateStore, KEYS.queue, contentQueueSchema, emptyQueue());
     const existing = await loadModel(deps.stateStore, KEYS.performance, performanceSchema, {
       posts: [],
     } satisfies Performance);

@@ -11,6 +11,8 @@ import { fetchSitemapUrls } from "../sitemap.js";
 import {
   contentPlanSchema,
   contentQueueSchema,
+  emptyPlan,
+  emptyQueue,
   type ContentPlan,
   type ContentPlanItem,
   type ContentQueue,
@@ -339,12 +341,7 @@ export async function buildPlanItems(
 export async function planNode(deps: PlanDeps): Promise<{ planCreated: boolean }> {
   const store = deps.stateStore;
   try {
-    const queue = await loadModel(store, KEYS.queue, contentQueueSchema, {
-      drafts: [],
-      approved: [],
-      published: [],
-      rejected: [],
-    } satisfies ContentQueue);
+    const queue = await loadModel(store, KEYS.queue, contentQueueSchema, emptyQueue());
     const now = deps.now ?? new Date();
 
     const futureApproved = (queue.approved ?? []).filter((d) => d.scheduled_at && toDate(d.scheduled_at) > now);
@@ -352,14 +349,14 @@ export async function planNode(deps: PlanDeps): Promise<{ planCreated: boolean }
     const needed = Math.max(0, PIPELINE_TARGET - existing);
     if (needed === 0) {
       console.log(`[growth] pipeline full (${existing} pending+approved), skipping planning`);
-      await saveModel(store, KEYS.plan, { items: [], diagnostics: {} } satisfies ContentPlan);
+      await saveModel(store, KEYS.plan, emptyPlan());
       return { planCreated: false };
     }
 
     const registry = await prepareRegistryUrls(store, deps);
     if (registry.urls.length === 0) {
       console.log("[growth] no registry URLs found, skipping planning");
-      await saveModel(store, KEYS.plan, { items: [], diagnostics: {} } satisfies ContentPlan);
+      await saveModel(store, KEYS.plan, emptyPlan());
       return { planCreated: false };
     }
 
@@ -369,7 +366,7 @@ export async function planNode(deps: PlanDeps): Promise<{ planCreated: boolean }
     const chosen = weightedDraw(drawUrls, lastDays, needed, HALF_LIFE_DAYS, deps.rng);
     if (chosen.length === 0) {
       console.log("[growth] no pages sampled, skipping planning");
-      await saveModel(store, KEYS.plan, { items: [], diagnostics: {} } satisfies ContentPlan);
+      await saveModel(store, KEYS.plan, emptyPlan());
       return { planCreated: false };
     }
 
@@ -401,5 +398,5 @@ export async function planNode(deps: PlanDeps): Promise<{ planCreated: boolean }
 
 /** Loads the persisted plan (defaults to an empty one). */
 export async function loadPlan(store: KeyValueStore): Promise<ContentPlan> {
-  return loadModel(store, KEYS.plan, contentPlanSchema, { items: [], diagnostics: {} });
+  return loadModel(store, KEYS.plan, contentPlanSchema, emptyPlan());
 }

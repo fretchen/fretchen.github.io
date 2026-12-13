@@ -144,6 +144,53 @@ describe("runDeepdive (fake buyer, MemoryStore)", () => {
     expect(catalog.findings[0].scope).toBe("deepdive");
   });
 
+  it("narrateOnly: re-formulates the stored dossier without research (no seed, seedOffset untouched)", async () => {
+    const prevRunAt = "2026-12-12T10:00:00.000Z";
+    const prevArtifactKey = `ot/deepdives/sungrow/${prevRunAt.replaceAll(":", "-")}.json`;
+    const prevArtifact = {
+      runAt: prevRunAt,
+      asOf: "2026-12-12",
+      windowDays: 0,
+      status: "complete",
+      stoppedAt: "done",
+      spend: 0.2,
+      token: "USDC",
+      paidCalls: 40,
+      narrative: "Old dossier narrative.",
+      findings: [sungrowFinding],
+      notes: [{ claim: "a stored note", status: "open" }],
+    };
+    const store = new MemoryStore({
+      [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" },
+      "ot/deepdives/sungrow/latest.json": {
+        runAt: prevRunAt,
+        status: "complete",
+        stoppedAt: "done",
+        narrative: "Old dossier narrative.",
+        digestJson: prevArtifactKey,
+        digestMd: prevArtifactKey.replace(/\.json$/, ".md"),
+      },
+      [prevArtifactKey]: prevArtifact,
+    });
+    const buyer = makeBuyer(store, [finalMsg]); // the wrap-up answers the final JSON directly
+    const { artifact } = await runDeepdive("Sungrow", { buyer, store, now, narrateOnly: true });
+
+    expect(artifact.status).toBe("complete");
+    expect(artifact.narrative).toBe("Sungrow dossier: one 2026 auth bypass, earlier history pending."); // re-narrated
+    expect(artifact.notes).toEqual([{ claim: "a stored note", status: "open" }]);
+    expect(artifact.findings).toHaveLength(1); // the stored finding rides along
+    // a NEW artifact under the vendor prefix, and the latest pointer moved to it
+    const newKey = `ot/deepdives/sungrow/${now.toISOString().replaceAll(":", "-")}.json`;
+    expect(store.objects.has(newKey)).toBe(true);
+    const latest = JSON.parse(store.objects.get("ot/deepdives/sungrow/latest.json")!) as { digestJson: string };
+    expect(latest.digestJson).toBe(newKey);
+    // no research happened: the memory's seedOffset did NOT advance
+    const mem = (await loadMemory(store, memoryKey("ot-internal/deepdives/", "vendor:sungrow"))) as {
+      data: { seedOffset?: number };
+    } | null;
+    expect(mem?.data.seedOffset ?? 0).toBe(0);
+  });
+
   it("index upserts by slug: a second vendor appends, a re-run updates", async () => {
     const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
     await runDeepdive("Sungrow", {

@@ -203,15 +203,19 @@ export function extractIds(text: string): string[] {
 }
 
 /**
- * URL identity key for id-less entities: lowercase host, no query/fragment, trailing slash
- * ensured — utm-tagged or mirrored permalinks of one entry then dedupe by url. Mirrored as
- * `normalizePageUrl` in website/utils/urlUtils.ts (same semantics) — keep in sync.
+ * URL identity key for id-less entities: lowercase host, trailing slash on the path, fragment
+ * dropped, and only TRACKING query params removed (utm_*, fbclid, gclid) — the rest of the
+ * query is kept sorted, because for many permalink schemes the query IS the identity
+ * (cve.org/CVERecord?id=CVE-…, cert-in …?VLCODE=CIAD-…). Mirrored in the website's citation
+ * parser (website/utils/citations.ts) — keep in sync.
  */
 export function normalizeUrlKey(url: string): string {
   try {
     const u = new URL(url);
     const path = u.pathname === "/" || u.pathname.endsWith("/") ? u.pathname : u.pathname + "/";
-    return u.origin + path;
+    const params = [...u.searchParams.entries()].filter(([k]) => !/^(utm($|_.*)|fbclid|gclid)$/i.test(k)).sort();
+    const query = params.length > 0 ? `?${params.map(([k, v]) => `${k}=${v}`).join("&")}` : "";
+    return u.origin + path + query;
   } catch {
     return url;
   }

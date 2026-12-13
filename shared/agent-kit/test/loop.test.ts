@@ -806,6 +806,34 @@ describe("finding tool", () => {
     expect(parsed.reason).toContain("too large");
     expect(parsed.reason).toContain(String(TOOL_ARGS_MAX_CHARS));
   });
+
+  it("skipResearch: formulates from the given state with NO research hop (wrap-up only, search off)", async () => {
+    const notes = [{ claim: "a claim", status: "open" as const }];
+    const reported = validFinding("CVE-2026-1");
+    let toolsSeen: unknown;
+    const deps: AgentDeps = {
+      taskMessage: "never sent",
+      systemPrompt: "test system prompt",
+      spendCapped: () => false,
+      execTool: async () => JSON.stringify({ status: "ok" }),
+      findingTool,
+      validateFindingCall: (args) => validateFindingCall(args),
+      skipResearch: { notes: notes as never, findings: [reported] },
+      chat: async (_messages, tools) => {
+        toolsSeen = tools; // the wrap-up menu: notepad + fetch_url + finding tool, NO search_web
+        return assistant(JSON.stringify({ narrative: "re-narrated from state" }));
+      },
+    };
+    const run = await runAgent(deps);
+    expect(run.status).toBe("complete");
+    expect(run.stoppedAt).toBe("done");
+    expect(run.answer.narrative).toBe("re-narrated from state");
+    expect(run.findings).toEqual([reported]); // the stored commits ride along
+    expect(run.notes).toEqual(notes);
+    const names = (toolsSeen as { function: { name: string } }[]).map((t) => t.function.name);
+    expect(names).toContain("report_finding");
+    expect(names).not.toContain("search_web");
+  });
 });
 
 describe("batched finding tool", () => {

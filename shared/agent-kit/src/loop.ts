@@ -71,7 +71,10 @@ export type StopReason =
   | "max-hops"
   | "wrap-up-timeout"
   | "wrap-up-failed"
-  | "unparseable-answer";
+  | "unparseable-answer"
+  /** Narrative-only rerun (deps.skipResearch): the research phase was skipped on purpose —
+   *  a successful formulation reports "done", exactly like a completed research run. */
+  | "renarrate";
 
 /**
  * The wall-clock bound on the research phase (default). The two guards of a run are the spend
@@ -151,6 +154,10 @@ export interface AgentDeps<F = unknown> {
   researchDeadlineMs?: number;
   maxWrapUpHops?: number;
   maxWrapUpFetches?: number;
+  /** Narrative-only rerun: skip the research loop entirely and formulate (wrap-up) from
+   *  this already-collected state — e.g. a stored run's notes + committed findings. The
+   *  wrap-up still may commit findings (WAL) and verify urls; search stays off. */
+  skipResearch?: { notes: NoteFinding[]; findings: F[] };
   /** Tools offered in the wrap-up menu besides the notepad and the free tools — default
    *  [fetch_url]: verification, not discovery. Paid wrap-up calls are budgeted by maxWrapUpFetches. */
   wrapUpTools?: AgentTool[];
@@ -440,11 +447,7 @@ async function parseFinalWithRetry<F>(
  * Every wrap-up hop is a metered LLM call, deliberately allowed past the spend cap; the
  * overshoot is bounded by the hop limit and the paid-call budget.
  */
-async function wrapUp<F>(
-  deps: AgentDeps<F>,
-  acc: RunAccumulators<F>,
-  reason: "spend-cap" | "deadline",
-): Promise<WrapUpFailure> {
+async function wrapUp<F>(deps: AgentDeps<F>, acc: RunAccumulators<F>, reason: StopReason): Promise<WrapUpFailure> {
   const maxWrapUpHops = deps.maxWrapUpHops ?? MAX_WRAPUP_HOPS;
   const maxWrapUpFetches = deps.maxWrapUpFetches ?? MAX_WRAPUP_FETCHES;
   const wrapUpTools = deps.wrapUpTools ?? [FETCH_URL_TOOL];
@@ -533,6 +536,20 @@ export async function runAgent<F>(deps: AgentDeps<F>): Promise<RunResult<F>> {
   const clock = deps.clock ?? Date.now;
   const startedAt = clock();
   const researchDeadlineMs = deps.researchDeadlineMs ?? RESEARCH_DEADLINE_MS;
+  // Narrative-only rerun: no research loop at all — the wrap-up formulates from the given
+  // state (a stored run's notes + committed findings). A clean formulation is "complete".
+  if (deps.skipResearch) {
+    const acc: RunAccumulators<F> = { notes: deps.skipResearch.notes, findings: deps.skipResearch.findings };
+    const w = await wrapUp(deps, acc, "renarrate");
+    const done = w.stoppedAt === "renarrate"; // the wrap-up reports the phase name on success
+    return {
+      answer: w.answer,
+      findings: acc.findings,
+      status: done ? "complete" : "incomplete",
+      stoppedAt: done ? "done" : w.stoppedAt,
+      notes: acc.notes,
+    };
+  }
   // Two guards bound the research phase: the spend cap (deps.spendCapped, read before every
   // paid call) and the wall-clock deadline — it also catches free-tool loops money would
   // never stop. Both end in the wrap-up phase, never a crash.

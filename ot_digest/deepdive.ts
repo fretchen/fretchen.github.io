@@ -10,10 +10,21 @@
  * memory module) so repeated rounds continue where the last one stopped instead of re-searching.
  */
 import { createMemoryTool, loadMemory, memoryKey, renderMemory, saveMemory, type MemoryDoc } from "@fretchen/agent-kit";
+import type { Finding as NoteFinding } from "@fretchen/notes";
 import { runDigest, type MemoryBinding, type RunDigestResult } from "./digest.js";
 import type { Buyer } from "./buyer.js";
 import { otConfig, type DigestConfig } from "./digest-config.js";
-import { defaultStore, loadStore, storeKeys, STORE_PUT_OPTS, type KeyValueStore, type OtStore } from "./store.js";
+import {
+  defaultStore,
+  loadStore,
+  storeKeys,
+  STORE_PUT_OPTS,
+  type DigestArtifact,
+  type DigestFinding,
+  type KeyValueStore,
+  type OtLatest,
+  type OtStore,
+} from "./store.js";
 import { VENDOR_DEEPDIVE_PROMPT_MD } from "./vendor-deepdive-prompt.generated.js";
 import { fetchVendorCves, renderCandidates, type VendorCve } from "./vendor-cves.js";
 import { fillPrompt } from "./prompt.js";
@@ -117,10 +128,15 @@ export interface DeepdiveOpts {
   asOf?: string;
   /** Skip the NVD seed fetch (tests). */
   seedCves?: VendorCve[];
+  /** Narrative-only rerun (`npm run renarrate -- deepdive <vendor>`): no research, no seed —
+   *  formulate from the latest stored dossier run's notes + findings. */
+  narrateOnly?: boolean;
 }
 
 export async function runDeepdive(vendor: string, opts: DeepdiveOpts = {}): Promise<RunDigestResult> {
-  const store = opts.store ?? defaultStore;
+  // split the deep-dive-only flags off the forwarded run opts (narrateOnly there is the state object)
+  const { narrateOnly: narrateFlag, seedCves, ...runOpts } = opts;
+  const store = runOpts.store ?? defaultStore;
   const otKeys = storeKeys("ot");
   const vendorSlug = slug(vendor);
   const deepKeys = {
@@ -139,7 +155,7 @@ export async function runDeepdive(vendor: string, opts: DeepdiveOpts = {}): Prom
     store,
     key: memKey,
     entity: `vendor:${vendorSlug}`,
-    now: () => (opts.now ?? new Date()).toISOString(),
+    now: () => (runOpts.now ?? new Date()).toISOString(),
     merge: mergeVendorMemory,
     description:
       `Update the persistent deep-dive memory for ${vendor} (sourcesChecked, queriesTried, openThreads, facts, candidatesDone). ` +
@@ -148,7 +164,8 @@ export async function runDeepdive(vendor: string, opts: DeepdiveOpts = {}): Prom
   const memory: MemoryBinding = { tool, commit, rendered: renderMemory(prevMem) };
 
   // Seed: deterministic NVD backbone since 2019, minus what the catalog already knows.
-  const seed = opts.seedCves ?? (await fetchVendorCves(vendor));
+  // (narrateOnly: no seed — the wrap-up formulates from the stored run, no research.)
+  const seed = narrateFlag ? [] : (seedCves ?? (await fetchVendorCves(vendor)));
   const knownIds = new Set(
     prev.findings
       .filter((f) => (f.vendor ?? "").toLowerCase().includes(vendor.toLowerCase()))
@@ -165,21 +182,40 @@ export async function runDeepdive(vendor: string, opts: DeepdiveOpts = {}): Prom
     `\n(seed page: ${page.length} shown of ${remaining.length} remaining, offset ${seedOffset} — the next round continues after this page)`;
 
   console.log(
-    `deepdive ${vendorSlug}: seed ${seed.length} CVEs, ${remaining.length} remaining after catalog, memory rounds ${prevMem?.rounds ?? 0}`,
+    `deepdive ${vendorSlug}: seed ${seed.length} CVEs, ${remaining.length} remaining after catalog, memory rounds ${prevMem?.rounds ?? 0}${narrateFlag ? " — NARRATE-ONLY (no research)" : ""}`,
   );
+  // Narrative-only rerun: formulate from the latest stored dossier run's notes + findings.
+  let narrateOnly: { notes: NoteFinding[]; findings: DigestFinding[] } | undefined;
+  if (narrateFlag) {
+    const latestRaw = await store.get(`ot/deepdives/${vendorSlug}/latest.json`);
+    if (!latestRaw) {
+      throw new Error(`no stored deep-dive run for "${vendorSlug}" — run deepdive first`);
+    }
+    const latest = JSON.parse(latestRaw) as OtLatest;
+    const artifactRaw = await store.get(latest.digestJson);
+    if (!artifactRaw) {
+      throw new Error(`dossier artifact ${latest.digestJson} missing`);
+    }
+    const prevArtifact = JSON.parse(artifactRaw) as DigestArtifact;
+    narrateOnly = { notes: prevArtifact.notes, findings: prevArtifact.findings };
+  }
   const result = await runDigest(
     prev,
     {
-      ...opts,
+      ...runOpts,
       store,
       keys: deepKeys,
       memory,
       candidates,
       knownVendor: vendor,
+      narrateOnly,
     },
     deepdiveConfig(vendor),
   );
   await upsertDeepdiveIndex(store, { slug: vendorSlug, vendor, lastRun: result.artifact.runAt });
+  if (narrateFlag) {
+    return result; // no research happened — the seed page must not advance
+  }
   // Advance the seed page in the memory doc (fresh read-modify-write — the agent's own
   // update_memory commits during the run must not be clobbered).
   const memAfter: MemoryDoc<VendorMemory> =

@@ -7,12 +7,28 @@
  * renderer can map to entities; unknown tokens stay plain text (old artifacts without
  * citations render unchanged).
  *
- * The advisory-id vocabulary is MIRRORED from ot_digest/store.ts (ADVISORY_ID) and the URL
- * key semantics from its normalizeUrlKey — website/utils/urlUtils.ts normalizePageUrl has
- * the same semantics (lowercase host via URL, no query/fragment, trailing slash). Keep all
- * three in sync; no cross-package import by design.
+ * The advisory-id vocabulary and the URL key semantics are MIRRORED from
+ * ot_digest/store.ts (ADVISORY_ID, normalizeUrlKey) — keep in sync; no cross-package
+ * import by design.
  */
-import { normalizePageUrl } from "./urlUtils";
+
+/**
+ * URL identity key, MIRRORED from ot_digest/store.ts normalizeUrlKey — keep in sync. Unlike
+ * urlUtils.normalizePageUrl (analytics semantics: query dropped) this keeps the query minus
+ * tracking params, because for many permalink schemes the query IS the identity
+ * (cve.org/CVERecord?id=CVE-…, cert-in …?VLCODE=CIAD-…).
+ */
+export function normalizeUrlKey(url: string): string {
+  try {
+    const u = new URL(url);
+    const path = u.pathname === "/" || u.pathname.endsWith("/") ? u.pathname : u.pathname + "/";
+    const params = [...u.searchParams.entries()].filter(([k]) => !/^(utm($|_.*)|fbclid|gclid)$/i.test(k)).sort();
+    const query = params.length > 0 ? `?${params.map(([k, v]) => `${k}=${v}`).join("&")}` : "";
+    return u.origin + path + query;
+  } catch {
+    return url;
+  }
+}
 
 /** Advisory-id families, mirrored from ot_digest/store.ts — keep in sync. */
 export const ADVISORY_ID =
@@ -43,7 +59,7 @@ export function buildCitationIndex<T extends CitableEntity>(items: T[]): Map<str
       index.set(id.toUpperCase(), item);
     }
     if (item.url) {
-      index.set(normalizePageUrl(item.url), item);
+      index.set(normalizeUrlKey(item.url), item);
     }
   }
   return index;
@@ -51,6 +67,10 @@ export function buildCitationIndex<T extends CitableEntity>(items: T[]): Map<str
 
 // [label](url) markdown link, or a bracketed token [ … ] (id list or plain text).
 const TOKEN = /\[([^\]\n]{1,120})\]\(([^)\s]{1,2048})\)|\[([^\]\n]{1,120})\]/g;
+
+/** Advisory ids inside a bracket label, uppercase. */
+const idsOf = (label: string): string[] =>
+  [...label.matchAll(new RegExp(ADVISORY_ID.source, "gi"))].map((m) => m[1].toUpperCase());
 
 /**
  * Split a narrative into text / citation / external-link segments. A bracket token is a
@@ -70,17 +90,22 @@ export function splitCitations<T>(text: string, index: Map<string, T>): Citation
     const label = match[1] ?? match[3] ?? "";
     const url = match[2];
     if (url !== undefined) {
-      // markdown link form [label](url)
-      const entity = index.get(normalizePageUrl(url));
+      // markdown link form [label](url): resolve by url, or — when the label carries advisory
+      // ids (the model often writes [CVE-…](cve.org?…)) — by those ids
+      const entity =
+        index.get(normalizeUrlKey(url)) ??
+        idsOf(label)
+          .map((id) => index.get(id))
+          .find((e) => e !== undefined);
       if (entity) {
         n += 1;
-        segments.push({ type: "cite", id: label, label, url, entity, n });
+        segments.push({ type: "cite", id: idsOf(label).join(", ") || label, label, url, entity, n });
       } else {
         segments.push({ type: "link", text: label, url });
       }
     } else {
       // bracketed token: a citation when it holds advisory ids known to the index
-      const ids = [...label.matchAll(new RegExp(ADVISORY_ID.source, "gi"))].map((m) => m[1].toUpperCase());
+      const ids = idsOf(label);
       const entity = ids.map((id) => index.get(id)).find((e) => e !== undefined);
       if (ids.length > 0 && entity) {
         n += 1;

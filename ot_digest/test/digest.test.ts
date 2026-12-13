@@ -438,6 +438,37 @@ describe("runDigest (fake buyer)", () => {
     expect(store.objects.has(STORE_KEY)).toBe(false);
   });
 
+  it("narrateOnly: formulates from the stored run's state with NO research hop (search not even offered)", async () => {
+    const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
+    // the wrap-up answers the final JSON directly — one llm call, no research loop
+    let toolsSeen: string[] = [];
+    let llmCalls = 0;
+    const buyer = makeBuyer(store, [finalMsg], (body) => {
+      llmCalls++;
+      toolsSeen = ((body.tools as { function: { name: string } }[] | undefined) ?? []).map((t) => t.function.name);
+    });
+    const { artifact, added } = await runDigest(
+      { updatedAt: "", findings: [] },
+      {
+        buyer,
+        store,
+        now,
+        narrateOnly: { notes: [{ claim: "a claim" }], findings: [completeFinding as never] },
+      },
+      otConfig,
+    );
+    expect(llmCalls).toBe(1); // wrap-up only
+    expect(toolsSeen).toContain("report_finding");
+    expect(toolsSeen).not.toContain("search_web"); // research tools are not even offered
+    expect(artifact.status).toBe("complete");
+    expect(artifact.stoppedAt).toBe("done");
+    expect(artifact.narrative).toBe("One new advisory.");
+    expect(artifact.notes).toEqual([{ claim: "a claim" }]);
+    expect(artifact.findings).toHaveLength(1); // the stored finding rides along
+    expect(added).toBe(0); // nothing NEW committed — the run-end merge puts the stored finding into the catalog
+    expect((await loadStore(store)).findings).toHaveLength(1);
+  });
+
   it("floors a non-JSON final answer into an incomplete artifact, keeping the notes", async () => {
     const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
     const toolMsg = {

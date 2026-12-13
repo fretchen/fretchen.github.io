@@ -80,10 +80,31 @@ describe("mergeFindings", () => {
     expect(extractIds("CVE-2026-803 (too short), VDE-2025-1x, GHSA-short")).toEqual([]);
   });
 
-  it("normalizes url keys: lowercase host, no query/fragment, trailing slash", () => {
+  it("normalizes url keys: lowercase host, tracking params and fragment dropped, trailing slash — but the identity query kept", () => {
     expect(normalizeUrlKey("HTTPS://WWW.Example.ORG/report?utm_source=x#frag")).toBe("https://www.example.org/report/");
     expect(normalizeUrlKey("https://example.org")).toBe("https://example.org/");
+    // the query can BE the identity (cve.org/CVERecord?id=…, cert-in …?VLCODE=…) — keep it
+    expect(normalizeUrlKey("https://www.cve.org/CVERecord?id=CVE-2021-4459")).toBe(
+      "https://www.cve.org/CVERecord/?id=CVE-2021-4459",
+    );
+    expect(normalizeUrlKey("https://www.cve.org/CVERecord?id=CVE-2021-4459")).not.toBe(
+      normalizeUrlKey("https://www.cve.org/CVERecord?id=CVE-2026-80306"),
+    );
+    expect(
+      normalizeUrlKey(
+        "https://www.cert-in.org.in/s2cMainServlet?VLCODE=CIAD-2026-0058&utm_source=x&pageid=PUBVLNOTES02",
+      ),
+    ).toBe("https://www.cert-in.org.in/s2cMainServlet/?VLCODE=CIAD-2026-0058&pageid=PUBVLNOTES02");
     expect(normalizeUrlKey("not a url")).toBe("not a url");
+  });
+
+  it("keeps distinct query-identity permalinks as distinct entities (cve.org CVERecord)", () => {
+    const a = finding("https://www.cve.org/CVERecord?id=CVE-2021-4459", {
+      title: "VDE-2025-066 — SMA Sunny Boy traversal",
+    });
+    const b = finding("https://www.cve.org/CVERecord?id=CVE-2026-80306", { title: "CVE-2026-80306 — Sungrow logger" });
+    const { next } = mergeFindings(empty, [a, b], "2026-12-13T08:00:00Z");
+    expect(next.findings).toHaveLength(2); // NOT merged — different records
   });
 
   it("dedupes id-less findings by normalized url (utm/trailing-slash variants merge)", () => {

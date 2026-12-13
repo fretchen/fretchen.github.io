@@ -89,6 +89,13 @@ describe("splitCitations", () => {
     expect((segs[1] as { entity: TestEntity }).entity.title).toBe("Bank of Ghana statement");
   });
 
+  it("resolves [CVE-…](cve.org?…)-style links by the id in the label even when the url differs", () => {
+    // the finding's stored url is the NVD permalink; the narrative links cve.org — the label id wins
+    const segs = splitCitations("[CVE-2026-80304](https://www.cve.org/CVERecord?id=CVE-2026-80304)", index);
+    expect(segs[0]).toMatchObject({ type: "cite", id: "CVE-2026-80304" });
+    expect((segs[0] as { entity: TestEntity }).entity.url).toBe("https://nvd.nist.gov/vuln/detail/CVE-2026-80304");
+  });
+
   it("leaves unknown ids and unknown links as text/link, never as broken cites", () => {
     const segs = splitCitations(
       "[CVE-1900-0001] and [not an id] plus [label](https://external.example.org/page)",

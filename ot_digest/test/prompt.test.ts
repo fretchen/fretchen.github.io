@@ -5,10 +5,11 @@
  * markdown, so the two can never drift.
  */
 import { describe, it, expect } from "vitest";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { compilePrompt, parsePromptFile } from "../scripts/compile-prompt.mjs";
+import { compilePrompt, parsePromptFile, resolveIncludes } from "../scripts/compile-prompt.mjs";
 import { fillPrompt } from "../prompt.js";
 import { DIGEST_PROMPT_MD } from "../prompt.generated.js";
 import { FI_DIGEST_PROMPT_MD } from "../fi-prompt.generated.js";
@@ -44,20 +45,79 @@ describe("prompt compilation sync", () => {
     expect(generatedRaw).toBe(compilePrompt(mdRaw, "prompts/digest.md", "DIGEST_PROMPT_MD"));
   });
 
-  it("the generated module exports the parsed body", () => {
-    expect(DIGEST_PROMPT_MD).toBe(parsePromptFile(mdRaw, "prompts/digest.md").body);
+  it("the generated module exports the parsed body with includes resolved", () => {
+    expect(DIGEST_PROMPT_MD).toBe(
+      resolveIncludes(parsePromptFile(mdRaw, "prompts/digest.md").body, "prompts/digest.md"),
+    );
+    expect(DIGEST_PROMPT_MD).not.toContain("{{>");
   });
 
   it("fi-prompt.generated.ts equals a fresh compile of prompts/fi-digest.md", () => {
     expect(fiGeneratedRaw).toBe(compilePrompt(fiMdRaw, "prompts/fi-digest.md", "FI_DIGEST_PROMPT_MD"));
   });
 
-  it("the fi generated module exports the parsed body", () => {
-    expect(FI_DIGEST_PROMPT_MD).toBe(parsePromptFile(fiMdRaw, "prompts/fi-digest.md").body);
+  it("the fi generated module exports the parsed body with includes resolved", () => {
+    expect(FI_DIGEST_PROMPT_MD).toBe(
+      resolveIncludes(parsePromptFile(fiMdRaw, "prompts/fi-digest.md").body, "prompts/fi-digest.md"),
+    );
+    expect(FI_DIGEST_PROMPT_MD).not.toContain("{{>");
   });
 
   it("vendor-deepdive-prompt.generated.ts equals a fresh compile of prompts/vendor-deepdive.md", () => {
     expect(vdGeneratedRaw).toBe(compilePrompt(vdMdRaw, "prompts/vendor-deepdive.md", "VENDOR_DEEPDIVE_PROMPT_MD"));
+  });
+});
+
+describe("resolveIncludes", () => {
+  it("inlines a shared fragment from shared/agent-kit/prompts/fragments", () => {
+    const resolved = resolveIncludes("before\n{{> note-findings}}\nafter", "test.md");
+    expect(resolved).toContain("before\nNote what you learn with the note_findings tool");
+    expect(resolved).toContain("after");
+    expect(resolved).not.toContain("{{>");
+  });
+
+  it("keeps ${KNOWN} and other placeholders inside fragments untouched", () => {
+    const resolved = resolveIncludes("{{> known-catalog}}", "test.md");
+    expect(resolved).toContain("${KNOWN}");
+    expect(resolved).toContain("Already in the catalog");
+  });
+
+  it("resolves nested includes from a local fragment dir first", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "frag-"));
+    writeFileSync(path.join(dir, "outer.md"), "outer\n{{> inner}}");
+    writeFileSync(path.join(dir, "inner.md"), "inner-leaf");
+    const resolved = resolveIncludes("{{> outer}}", "test.md", [dir]);
+    expect(resolved).toBe("outer\ninner-leaf");
+  });
+
+  it("a local fragment shadows the shared one of the same name", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "frag-"));
+    writeFileSync(path.join(dir, "final-json.md"), "LOCAL OVERRIDE");
+    const resolved = resolveIncludes("{{> final-json}}", "test.md", [dir]);
+    expect(resolved).toBe("LOCAL OVERRIDE");
+  });
+
+  it("throws on a missing fragment, naming it and the including source", () => {
+    expect(() => resolveIncludes("{{> does-not-exist}}", "prompts/x.md", [])).toThrow(
+      /\{\{> does-not-exist\}\} not found.*prompts\/x\.md/,
+    );
+  });
+
+  it("throws on an include cycle with the chain", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "frag-"));
+    writeFileSync(path.join(dir, "a.md"), "{{> b}}");
+    writeFileSync(path.join(dir, "b.md"), "{{> a}}");
+    expect(() => resolveIncludes("{{> a}}", "test.md", [dir])).toThrow(/cycle: a -> b -> a/);
+  });
+
+  it("leaves non-include lines with braces untouched", () => {
+    expect(resolveIncludes("costs {{ 5 }} tokens", "test.md", [])).toBe("costs {{ 5 }} tokens");
+  });
+
+  it("all committed generated prompts are fully resolved (no {{> left)", () => {
+    for (const prompt of [DIGEST_PROMPT_MD, FI_DIGEST_PROMPT_MD, VENDOR_DEEPDIVE_PROMPT_MD]) {
+      expect(prompt).not.toContain("{{>");
+    }
   });
 });
 

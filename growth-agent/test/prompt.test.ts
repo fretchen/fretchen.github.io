@@ -9,7 +9,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { compilePrompt, parsePromptFile, resolveIncludes } from "../scripts/compile-prompt.mjs";
+import { compilePrompt, parsePromptFile, resolveIncludes, FRAGMENT_DIRS } from "../scripts/compile-prompt.mjs";
 import { fillPrompt, planBlock, strategyBlock } from "../prompt.js";
 import { GROWTH_PROMPT_MD } from "../prompt.generated.js";
 
@@ -39,7 +39,7 @@ describe("prompt compilation sync", () => {
 
   it("the generated module exports the parsed body with includes resolved", () => {
     expect(GROWTH_PROMPT_MD).toBe(
-      resolveIncludes(parsePromptFile(mdRaw, "prompts/growth.md").body, "prompts/growth.md"),
+      resolveIncludes(parsePromptFile(mdRaw, "prompts/growth.md").body, "prompts/growth.md", FRAGMENT_DIRS),
     );
     expect(GROWTH_PROMPT_MD).not.toContain("{{>");
   });
@@ -47,7 +47,7 @@ describe("prompt compilation sync", () => {
 
 describe("resolveIncludes", () => {
   it("inlines a shared fragment from shared/agent-kit/prompts/fragments", () => {
-    const resolved = resolveIncludes("before\n{{> final-json}}\nafter", "test.md");
+    const resolved = resolveIncludes("before\n{{> final-json}}\nafter", "test.md", FRAGMENT_DIRS);
     expect(resolved).toContain("before\nAnswer EXCLUSIVELY with a JSON object");
     expect(resolved).toContain("after");
     expect(resolved).not.toContain("{{>");

@@ -1,9 +1,10 @@
 # Shared prompt fragments
 
 Compile-time assets, NOT part of the agent-kit runtime bundle (`files: ["dist"]` in
-`package.json` — this directory never ships in dist). They are read by the
-`compile-prompt.mts` scripts of the consuming packages (ot_digest, growth-agent), which resolve
-line-based includes of the form:
+`package.json` — this directory never ships in dist). They are read by the shared prompt compiler
+(`@fretchen/agent-kit/compile-prompt`, see `src/compile-prompt.ts`), which the consuming
+packages' thin `scripts/compile-prompt.mts` runners invoke; the runners resolve line-based
+includes of the form:
 
 ```
 {{> fragment-name}}

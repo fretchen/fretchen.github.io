@@ -9,7 +9,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { compilePrompt, parsePromptFile, resolveIncludes } from "../scripts/compile-prompt.mjs";
+import { compilePrompt, parsePromptFile, resolveIncludes, FRAGMENT_DIRS } from "../scripts/compile-prompt.mjs";
 import { fillPrompt } from "../prompt.js";
 import { DIGEST_PROMPT_MD } from "../prompt.generated.js";
 import { FI_DIGEST_PROMPT_MD } from "../fi-prompt.generated.js";
@@ -47,7 +47,7 @@ describe("prompt compilation sync", () => {
 
   it("the generated module exports the parsed body with includes resolved", () => {
     expect(DIGEST_PROMPT_MD).toBe(
-      resolveIncludes(parsePromptFile(mdRaw, "prompts/digest.md").body, "prompts/digest.md"),
+      resolveIncludes(parsePromptFile(mdRaw, "prompts/digest.md").body, "prompts/digest.md", FRAGMENT_DIRS),
     );
     expect(DIGEST_PROMPT_MD).not.toContain("{{>");
   });
@@ -58,7 +58,7 @@ describe("prompt compilation sync", () => {
 
   it("the fi generated module exports the parsed body with includes resolved", () => {
     expect(FI_DIGEST_PROMPT_MD).toBe(
-      resolveIncludes(parsePromptFile(fiMdRaw, "prompts/fi-digest.md").body, "prompts/fi-digest.md"),
+      resolveIncludes(parsePromptFile(fiMdRaw, "prompts/fi-digest.md").body, "prompts/fi-digest.md", FRAGMENT_DIRS),
     );
     expect(FI_DIGEST_PROMPT_MD).not.toContain("{{>");
   });
@@ -70,14 +70,14 @@ describe("prompt compilation sync", () => {
 
 describe("resolveIncludes", () => {
   it("inlines a shared fragment from shared/agent-kit/prompts/fragments", () => {
-    const resolved = resolveIncludes("before\n{{> note-findings}}\nafter", "test.md");
+    const resolved = resolveIncludes("before\n{{> note-findings}}\nafter", "test.md", FRAGMENT_DIRS);
     expect(resolved).toContain("before\nNote what you learn with the note_findings tool");
     expect(resolved).toContain("after");
     expect(resolved).not.toContain("{{>");
   });
 
   it("keeps ${KNOWN} and other placeholders inside fragments untouched", () => {
-    const resolved = resolveIncludes("{{> known-catalog}}", "test.md");
+    const resolved = resolveIncludes("{{> known-catalog}}", "test.md", FRAGMENT_DIRS);
     expect(resolved).toContain("${KNOWN}");
     expect(resolved).toContain("Already in the catalog");
   });

@@ -9,6 +9,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./compile-prompt": {
+      "types": "./dist/compile-prompt.d.ts",
+      "default": "./dist/compile-prompt.js"
     }
   },
   "files": [

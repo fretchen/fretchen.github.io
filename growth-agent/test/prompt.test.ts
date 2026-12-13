@@ -5,10 +5,11 @@
  * markdown, so the two can never drift.
  */
 import { describe, it, expect } from "vitest";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { compilePrompt, parsePromptFile } from "../scripts/compile-prompt.mjs";
+import { compilePrompt, parsePromptFile, resolveIncludes, FRAGMENT_DIRS } from "../scripts/compile-prompt.mjs";
 import { fillPrompt, planBlock, strategyBlock } from "../prompt.js";
 import { GROWTH_PROMPT_MD } from "../prompt.generated.js";
 
@@ -36,8 +37,33 @@ describe("prompt compilation sync", () => {
     expect(generatedRaw).toBe(compilePrompt(mdRaw, "prompts/growth.md", "GROWTH_PROMPT_MD"));
   });
 
-  it("the generated module exports the parsed body", () => {
-    expect(GROWTH_PROMPT_MD).toBe(parsePromptFile(mdRaw, "prompts/growth.md").body);
+  it("the generated module exports the parsed body with includes resolved", () => {
+    expect(GROWTH_PROMPT_MD).toBe(
+      resolveIncludes(parsePromptFile(mdRaw, "prompts/growth.md").body, "prompts/growth.md", FRAGMENT_DIRS),
+    );
+    expect(GROWTH_PROMPT_MD).not.toContain("{{>");
+  });
+});
+
+describe("resolveIncludes", () => {
+  it("inlines a shared fragment from shared/agent-kit/prompts/fragments", () => {
+    const resolved = resolveIncludes("before\n{{> final-json}}\nafter", "test.md", FRAGMENT_DIRS);
+    expect(resolved).toContain("before\nAnswer EXCLUSIVELY with a JSON object");
+    expect(resolved).toContain("after");
+    expect(resolved).not.toContain("{{>");
+  });
+
+  it("resolves nested includes and throws on cycles and missing fragments", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "frag-"));
+    writeFileSync(path.join(dir, "outer.md"), "outer\n{{> inner}}");
+    writeFileSync(path.join(dir, "inner.md"), "inner-leaf");
+    expect(resolveIncludes("{{> outer}}", "test.md", [dir])).toBe("outer\ninner-leaf");
+
+    writeFileSync(path.join(dir, "a.md"), "{{> b}}");
+    writeFileSync(path.join(dir, "b.md"), "{{> a}}");
+    expect(() => resolveIncludes("{{> a}}", "test.md", [dir])).toThrow(/cycle: a -> b -> a/);
+
+    expect(() => resolveIncludes("{{> does-not-exist}}", "prompts/x.md", [dir])).toThrow(/not found/);
   });
 });
 

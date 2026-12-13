@@ -7,6 +7,10 @@ port. See [`README.md`](./README.md) for the module contract and a usage sketch.
   and it depends on the other local packages. Build in order — `chain-utils` → `s3-utils` →
   `notes` → `agent-kit` — before any dependent's `npm ci` (CI does this in
   `test-agent-kit.yml` / `test-ot-digest.yml`).
+- **`prompts/fragments/` is a compile-time asset, not runtime code:** the `.md` fragments are
+  read by the dependents' `compile-prompt.mts` scripts (via the repo-relative path, never via
+  node_modules) to resolve `{{> name}}` includes in their `prompts/*.md`. `files: ["dist"]` keeps
+  them out of the published package; do not import them from `src/`.
 - **Secrets never in files.** The buyer private key arrives via the caller's env/Scaleway
   secret; the kit takes it as a `createBuyer` option and never reads an env var itself.
 - **The buyer wallet is dedicated** — never the sellers' `payTo` agent wallet, never a

@@ -33,7 +33,9 @@ ${PLAN}
 
 ## Final answer
 
-When all planned drafts are committed and the insights are committed via `commit_insights`, answer with ONE JSON object (no prose around it):
+When all planned drafts are committed and the insights are committed via `commit_insights`:
+
+{{> final-json}}
 
 {"narrative": "2-4 sentences: what you posted this week and why"}
 

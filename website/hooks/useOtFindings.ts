@@ -14,6 +14,22 @@ import {
 } from "../utils/otApi";
 
 /**
+ * Pointer objects (latest.json, the deep-dives index) change on EVERY run — manual
+ * renarrates included — so they are fetched fresh on every mount: no HTTP cache, no
+ * query-cache staleness. The big catalog stores below keep `staleTime` matching their
+ * `cache-control: max-age=300`; the pointers are tiny and must always be current.
+ */
+async function fetchPointer<T>(url: string, what: string): Promise<T> {
+  const res = await fetch(url, { cache: "no-cache" });
+  if (!res.ok) {
+    throw new Error(`${what} request failed (${res.status})`);
+  }
+  return res.json() as Promise<T>;
+}
+
+const POINTER_QUERY_OPTS = { staleTime: 0, refetchOnMount: "always" } as const;
+
+/**
  * The digest catalog, fetched straight from the public S3 store. The site is
  * prerendered statically, so this runs in the browser only — the data updates
  * bi-weekly without a site rebuild.
@@ -38,14 +54,8 @@ export function useOtFindings() {
 export function useOtLatest() {
   return useQuery<OtLatest>({
     queryKey: ["otLatest"],
-    queryFn: async () => {
-      const res = await fetch(OT_LATEST_URL);
-      if (!res.ok) {
-        throw new Error(`Latest digest request failed (${res.status})`);
-      }
-      return res.json() as Promise<OtLatest>;
-    },
-    staleTime: 5 * 60_000,
+    queryFn: () => fetchPointer<OtLatest>(OT_LATEST_URL, "Latest digest"),
+    ...POINTER_QUERY_OPTS,
   });
 }
 
@@ -69,14 +79,8 @@ export function useFiFindings() {
 export function useFiLatest() {
   return useQuery<FiLatest>({
     queryKey: ["fiLatest"],
-    queryFn: async () => {
-      const res = await fetch(FI_LATEST_URL);
-      if (!res.ok) {
-        throw new Error(`Latest FI digest request failed (${res.status})`);
-      }
-      return res.json() as Promise<FiLatest>;
-    },
-    staleTime: 5 * 60_000,
+    queryFn: () => fetchPointer<FiLatest>(FI_LATEST_URL, "Latest FI digest"),
+    ...POINTER_QUERY_OPTS,
   });
 }
 
@@ -84,14 +88,8 @@ export function useFiLatest() {
 export function useDeepdiveIndex() {
   return useQuery<DeepdiveIndexEntry[]>({
     queryKey: ["deepdiveIndex"],
-    queryFn: async () => {
-      const res = await fetch(DEEPDIVES_INDEX_URL);
-      if (!res.ok) {
-        throw new Error(`Deep-dive index request failed (${res.status})`);
-      }
-      return res.json() as Promise<DeepdiveIndexEntry[]>;
-    },
-    staleTime: 5 * 60_000,
+    queryFn: () => fetchPointer<DeepdiveIndexEntry[]>(DEEPDIVES_INDEX_URL, "Deep-dive index"),
+    ...POINTER_QUERY_OPTS,
   });
 }
 
@@ -99,14 +97,8 @@ export function useDeepdiveIndex() {
 export function useVendorLatest(slug: string | null) {
   return useQuery<OtLatest>({
     queryKey: ["vendorLatest", slug],
-    queryFn: async () => {
-      const res = await fetch(vendorLatestUrl(slug!));
-      if (!res.ok) {
-        throw new Error(`Vendor dossier request failed (${res.status})`);
-      }
-      return res.json() as Promise<OtLatest>;
-    },
+    queryFn: () => fetchPointer<OtLatest>(vendorLatestUrl(slug!), "Vendor dossier"),
     enabled: slug !== null,
-    staleTime: 5 * 60_000,
+    ...POINTER_QUERY_OPTS,
   });
 }

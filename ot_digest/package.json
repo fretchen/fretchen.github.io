@@ -27,7 +27,10 @@
     "dev:fi:live": "NODE_ENV=test npx tsx dev.ts fi",
     "deepdive": "NODE_ENV=test OT_STORAGE=file npx tsx dev.ts deepdive",
     "deepdive:live": "NODE_ENV=test npx tsx dev.ts deepdive",
+    "renarrate": "NODE_ENV=test OT_STORAGE=file npx tsx dev.ts renarrate",
+    "renarrate:live": "NODE_ENV=test npx tsx dev.ts renarrate",
     "dedupe:fi": "tsx scripts/dedupe-store.mts fi",
+    "fix-vendor-stamp": "tsx scripts/fix-vendor-stamp.mts",
     "smoke": "NODE_ENV=test OT_STORAGE=file npx tsx scripts/smoke-report.mts"
   },
   "keywords": [

@@ -16,7 +16,7 @@
  */
 import "dotenv/config";
 import { createBuyer, SpendLedger, SPEND_CAP } from "../buyer.js";
-import { defaultStore, extractCveIds, loadStore, mergeFindings, storeKeys, STORE_PUT_OPTS } from "../store.js";
+import { defaultStore, extractIds, loadStore, mergeFindings, storeKeys, STORE_PUT_OPTS } from "../store.js";
 import { fiConfig, otConfig, type DigestConfig, type FiFinding } from "../digest-config.js";
 import { makeFindingValidator } from "../digest.js";
 import type { DigestFinding } from "../store.js";
@@ -130,7 +130,7 @@ console.log(`spend: ${ledger.runSpend().toFixed(4)} ${buyer.token.symbol} (${led
 if (write) {
   // stamp the entity key like a real run, then merge into the catalog — the store grows
   // unboundedly by design, and this run is local-only, so the synthetic card is harmless here
-  const ids = finding.cveIds ?? extractCveIds(`${finding.title} ${finding.url}`);
+  const ids = finding.cveIds ?? extractIds(`${finding.title} ${finding.url}`);
   if (ids.length > 0) {
     finding.cveIds = ids;
   }

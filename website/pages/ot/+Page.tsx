@@ -1,7 +1,8 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { css } from "../../styled-system/css";
 import { titleBar } from "../../layouts/shared";
 import { Link } from "../../components/Link";
+import { CitedText } from "../../components/CitedText";
 import { useIsMounted } from "../../hooks/useIsMounted";
 import {
   useDeepdiveIndex,
@@ -24,6 +25,7 @@ import {
 } from "../../utils/otApi";
 import { vendorOf, vendorStats } from "../../utils/otVendor";
 import { isHttpUrl } from "../../utils/urlUtils";
+import { buildCitationIndex } from "../../utils/citations";
 
 // ===== Styles =====
 
@@ -58,7 +60,21 @@ const latestBox = css({
   backgroundColor: "surface",
 });
 
-const narrative = css({ fontSize: "md", color: "text", lineHeight: "relaxed", whiteSpace: "pre-line" });
+// The narrative is rendered as markdown (CitedText) — block spacing via nested selectors,
+// not whiteSpace (which would double-break around rendered <p>/<ul> blocks).
+const narrativeMd = css({
+  fontSize: "md",
+  color: "text",
+  lineHeight: "relaxed",
+  "& p": { marginY: "sm" },
+  "& ul, & ol": { marginY: "sm", paddingLeft: "lg" },
+  // Panda's preflight resets list-style:none — restore the markers inside narratives
+  "& ul": { listStyle: "disc" },
+  "& ol": { listStyle: "decimal" },
+  "& li": { marginY: "xs" },
+  "& h1, & h2, & h3": { fontWeight: "semibold", marginY: "sm" },
+  "& a": { color: "brand", textDecoration: "underline" },
+});
 
 const artifactLinks = css({ fontSize: "xs", color: "textMuted", marginTop: "sm" });
 
@@ -284,6 +300,11 @@ export default function Page() {
   const vendorLatest = useVendorLatest(activeVendor);
   const latest = activeVendor ? vendorLatest : isOt ? otLatest : fiLatest;
   const { data: store, isPending, error } = isOt ? ot : fi;
+  // Citation lookup over the FULL catalog of the current topic (not the window-filtered
+  // list) — a dossier narrative may cite any stored finding.
+  const citationIndex = useMemo(() => buildCitationIndex<OtFinding | FiFinding>(store?.findings ?? []), [store]);
+  const renderFinding = (f: OtFinding | FiFinding) =>
+    isOt ? <OtFindingCard finding={f as OtFinding} /> : <FiFindingCard finding={f as FiFinding} />;
   const heading = HEADINGS[topic];
   const vendorEntry = deepdiveIndex.data?.find((e) => e.slug === activeVendor);
 
@@ -360,7 +381,9 @@ export default function Page() {
                   ? `Latest dossier — ${latest.data.runAt.slice(0, 10)}`
                   : `Latest digest — ${latest.data.runAt.slice(0, 10)} (${heading.window})`}
               </h2>
-              <p className={narrative}>{latest.data.narrative}</p>
+              <div className={narrativeMd}>
+                <CitedText text={latest.data.narrative} index={citationIndex} renderEntity={renderFinding} />
+              </div>
               <p className={artifactLinks}>
                 <a href={OT_BASE_URL + latest.data.digestJson}>Full run (JSON)</a>
                 {" · "}

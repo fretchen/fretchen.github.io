@@ -14,7 +14,7 @@
  * which the handler turns into a 500 with the error logged.
  */
 import { makeLlmChat, makeWebExec, wrapSellerFetch } from "@fretchen/agent-kit";
-import type { AgentTool } from "@fretchen/notes";
+import type { AgentTool, Finding as NoteFinding } from "@fretchen/notes";
 import { markListingUrls, onWrapUpFailure, runAgent, unparseableFloor } from "./agent.js";
 import { otConfig, type DigestConfig } from "./digest-config.js";
 import { createBuyer, SpendLedger, SPEND_CAP, type Buyer } from "./buyer.js";
@@ -22,7 +22,7 @@ import {
   defaultStore,
   DIGEST_MD_PUT_OPTS,
   DIGEST_PUT_OPTS,
-  extractCveIds,
+  extractIds,
   findingIds,
   loadStore,
   mergeFindings,
@@ -105,6 +105,9 @@ export interface RunDigestOpts {
   candidates?: string;
   /** Restrict the known-catalog prompt context to one vendor (deep-dives). */
   knownVendor?: string;
+  /** Narrative-only rerun (`npm run renarrate`): skip the research phase entirely and
+   *  formulate from a stored run's notes + committed findings (the kit's skipResearch). */
+  narrateOnly?: { notes: NoteFinding[]; findings: DigestFinding[] };
 }
 
 /** The memory wiring a run gets: the free tool plus its commit and its rendered prompt text. */
@@ -169,8 +172,12 @@ export function makeFindingValidator(config: DigestConfig): (args: unknown) => D
       f.fleetScenario = false;
     }
     config.validateFinding(f);
-    // The report scope is stamped by the config, never trusted from the model.
+    // The report scope and the deep-dive vendor are stamped by the config, never trusted
+    // from the model (a model-written vendor name would not match the dossier slug).
     f.scope = config.scope ?? "window";
+    if (config.vendor) {
+      f.vendor = config.vendor;
+    }
     return f;
   };
 }
@@ -228,7 +235,7 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts, config: Dige
   let addedTotal = 0;
   let updatedTotal = 0;
   const onFinding = async (f: DigestFinding): Promise<void> => {
-    const ids = f.cveIds ?? extractCveIds(`${f.title} ${f.url}`);
+    const ids = f.cveIds ?? extractIds(`${f.title} ${f.url}`);
     if (ids.length > 0) {
       f.cveIds = ids;
     }
@@ -254,6 +261,8 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts, config: Dige
     findingTool: config.findingTool,
     validateFindingCall,
     onFinding,
+    // narrative-only rerun: the kit skips the research loop and formulates from this state
+    skipResearch: opts.narrateOnly,
     // the digest's own wrap-up floor narratives (the kit's defaults are generic)
     onWrapUpFailure,
     unparseableFloor,

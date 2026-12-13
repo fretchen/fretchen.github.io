@@ -121,3 +121,40 @@ export function splitCitations<T>(text: string, index: Map<string, T>): Citation
   }
   return segments;
 }
+
+export interface LinkifiedCitations<T> {
+  /** The narrative with every resolvable citation rewritten as a `cite:<n>` markdown link. */
+  md: string;
+  /** cite key -> resolved citation (entity + original label/url). */
+  cites: Map<string, { entity: T; label: string; url: string | null }>;
+}
+
+/**
+ * Rewrite a narrative's citations as `cite:` links so the whole text can go through a
+ * markdown renderer (ReactMarkdown) and still render as citation chips: `[CVE-2025-0731]` ->
+ * `[CVE-2025-0731](cite:0)`, a resolvable `[label](url)` -> `[label](cite:1)`. Unknown
+ * tokens stay untouched (plain text / ordinary markdown link). `supLabels` renders the
+ * link text as the bare citation number for the sup variant.
+ */
+export function linkifyCitations<T>(text: string, index: Map<string, T>, supLabels = false): LinkifiedCitations<T> {
+  const cites = new Map<string, { entity: T; label: string; url: string | null }>();
+  let n = 0;
+  const token = new RegExp(TOKEN.source, "g");
+  const md = text.replace(token, (whole, label?: string, url?: string, bracket?: string) => {
+    const lab = label ?? bracket ?? "";
+    const ids = idsOf(lab);
+    const entity =
+      url !== undefined
+        ? (index.get(normalizeUrlKey(url)) ?? ids.map((id) => index.get(id)).find((e) => e !== undefined))
+        : ids.map((id) => index.get(id)).find((e) => e !== undefined);
+    if (entity && (url !== undefined || ids.length > 0)) {
+      const key = `cite:${n}`;
+      const display = supLabels ? String(n + 1) : lab;
+      n += 1;
+      cites.set(key, { entity, label: lab, url: url ?? null });
+      return `[${display}](${key})`;
+    }
+    return whole;
+  });
+  return { md, cites };
+}

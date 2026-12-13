@@ -52,6 +52,13 @@ if (arg === "renarrate") {
       console.error('usage: npm run renarrate -- deepdive <vendor>   (e.g. "SMA")');
       process.exit(1);
     }
+    if (vendor === "ot" || vendor === "fi") {
+      console.error(
+        `"${vendor}" is a digest id, not a vendor — for the periodic digest use: npm run renarrate -- ${vendor}\n` +
+          `for a vendor dossier: npm run renarrate -- deepdive <vendor>   (e.g. "SMA")`,
+      );
+      process.exit(1);
+    }
     const { runDeepdive } = await import("./deepdive.js");
     const { artifact } = await runDeepdive(vendor, {
       privateKey,

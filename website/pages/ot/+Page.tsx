@@ -60,7 +60,21 @@ const latestBox = css({
   backgroundColor: "surface",
 });
 
-const narrative = css({ fontSize: "md", color: "text", lineHeight: "relaxed", whiteSpace: "pre-line" });
+// The narrative is rendered as markdown (CitedText) — block spacing via nested selectors,
+// not whiteSpace (which would double-break around rendered <p>/<ul> blocks).
+const narrativeMd = css({
+  fontSize: "md",
+  color: "text",
+  lineHeight: "relaxed",
+  "& p": { marginY: "sm" },
+  "& ul, & ol": { marginY: "sm", paddingLeft: "lg" },
+  // Panda's preflight resets list-style:none — restore the markers inside narratives
+  "& ul": { listStyle: "disc" },
+  "& ol": { listStyle: "decimal" },
+  "& li": { marginY: "xs" },
+  "& h1, & h2, & h3": { fontWeight: "semibold", marginY: "sm" },
+  "& a": { color: "brand", textDecoration: "underline" },
+});
 
 const artifactLinks = css({ fontSize: "xs", color: "textMuted", marginTop: "sm" });
 
@@ -367,9 +381,9 @@ export default function Page() {
                   ? `Latest dossier — ${latest.data.runAt.slice(0, 10)}`
                   : `Latest digest — ${latest.data.runAt.slice(0, 10)} (${heading.window})`}
               </h2>
-              <p className={narrative}>
+              <div className={narrativeMd}>
                 <CitedText text={latest.data.narrative} index={citationIndex} renderEntity={renderFinding} />
-              </p>
+              </div>
               <p className={artifactLinks}>
                 <a href={OT_BASE_URL + latest.data.digestJson}>Full run (JSON)</a>
                 {" · "}

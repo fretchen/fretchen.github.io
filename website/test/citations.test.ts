@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildCitationIndex, splitCitations, type CitableEntity } from "../utils/citations";
+import { buildCitationIndex, linkifyCitations, splitCitations, type CitableEntity } from "../utils/citations";
 
 interface TestEntity extends CitableEntity {
   title: string;
@@ -111,5 +111,28 @@ describe("splitCitations", () => {
     expect(segs.map((s) => s.type)).toEqual(["text", "cite", "text"]);
     expect((segs[0] as { text: string }).text).toBe("line one\nline two ");
     expect((segs[2] as { text: string }).text).toBe("\nline three");
+  });
+});
+
+describe("linkifyCitations", () => {
+  it("rewrites resolvable citations as cite: links and keeps unknown tokens untouched", () => {
+    const index = buildCitationIndex([finding(), press()]);
+    const { md, cites } = linkifyCitations(
+      "bypass [CVE-2026-80304] and [Bank of Ghana statement](https://www.bog.gov.gh/press-release.pdf) plus [CVE-1900-0001] and [x](https://external.example.org)",
+      index,
+    );
+    expect(md).toBe(
+      "bypass [CVE-2026-80304](cite:0) and [Bank of Ghana statement](cite:1) plus [CVE-1900-0001] and [x](https://external.example.org)",
+    );
+    expect(cites.get("cite:0")?.entity.title).toContain("Sungrow");
+    expect(cites.get("cite:1")?.entity.title).toBe("Bank of Ghana statement");
+    expect(cites.size).toBe(2);
+  });
+
+  it("supLabels renders bare numbers as the link text", () => {
+    const index = buildCitationIndex([finding()]);
+    const { md, cites } = linkifyCitations("a [CVE-2026-80304] b [CVE-2026-80304]", index, true);
+    expect(md).toBe("a [1](cite:0) b [2](cite:1)");
+    expect(cites.size).toBe(2);
   });
 });

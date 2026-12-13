@@ -3,7 +3,8 @@ import {
   dedupeCatalog,
   digestJsonKey,
   digestMdKey,
-  extractCveIds,
+  extractIds,
+  normalizeUrlKey,
   loadStore,
   mergeFindings,
   STORE_KEY,
@@ -62,13 +63,64 @@ describe("mergeFindings", () => {
     expect(second.next.findings[0].firstSeen).toBe("2026-11-01T08:00:00Z");
   });
 
-  it("extracts CVE ids as identity keys: uppercase, deduped, in order", () => {
-    expect(extractCveIds("CVE-2026-80304 and cve-2026-80305, again CVE-2026-80304 (CVE-2026-80310)")).toEqual([
+  it("extracts advisory ids as identity keys: uppercase, deduped, in order", () => {
+    expect(extractIds("CVE-2026-80304 and cve-2026-80305, again CVE-2026-80304 (CVE-2026-80310)")).toEqual([
       "CVE-2026-80304",
       "CVE-2026-80305",
       "CVE-2026-80310",
     ]);
-    expect(extractCveIds("no ids here https://example.org/report")).toEqual([]);
+    expect(extractIds("no ids here https://example.org/report")).toEqual([]);
+  });
+
+  it("extracts the non-CVE advisory families (VDE, ICSA, DIVD, GHSA, CIAD) too", () => {
+    expect(extractIds("VDE-2025-010, ICSA-25-072-12, DIVD-2026-00009, GHSA-abcd-1234-wxyz and ciad-2026-0062")).toEqual(
+      ["VDE-2025-010", "ICSA-25-072-12", "DIVD-2026-00009", "GHSA-ABCD-1234-WXYZ", "CIAD-2026-0062"],
+    );
+    // near-misses must not match (no false identity keys)
+    expect(extractIds("CVE-2026-803 (too short), VDE-2025-1x, GHSA-short")).toEqual([]);
+  });
+
+  it("normalizes url keys: lowercase host, no query/fragment, trailing slash", () => {
+    expect(normalizeUrlKey("HTTPS://WWW.Example.ORG/report?utm_source=x#frag")).toBe("https://www.example.org/report/");
+    expect(normalizeUrlKey("https://example.org")).toBe("https://example.org/");
+    expect(normalizeUrlKey("not a url")).toBe("not a url");
+  });
+
+  it("dedupes id-less findings by normalized url (utm/trailing-slash variants merge)", () => {
+    const first = mergeFindings(
+      empty,
+      [finding("https://www.forescout.com/blog/report?utm_source=newsletter")],
+      "2026-11-28T08:00:00Z",
+    );
+    const second = mergeFindings(
+      first.next,
+      [finding("https://www.forescout.com/blog/report/", { summary: "Updated wording." })],
+      "2026-12-06T08:00:00Z",
+    );
+    expect(second.added).toHaveLength(0);
+    expect(second.updated).toHaveLength(1);
+    expect(second.next.findings).toHaveLength(1);
+    expect(second.next.findings[0].summary).toBe("Updated wording.");
+  });
+
+  it("treats the same advisory id under different canonical urls as one entity (VDE)", () => {
+    const first = mergeFindings(
+      empty,
+      [
+        finding("https://certvde.com/en/advisories/VDE-2025-010", {
+          title: "VDE-2025-010 — SMA portal demo escalation",
+        }),
+      ],
+      "2026-11-28T08:00:00Z",
+    );
+    const second = mergeFindings(
+      first.next,
+      [finding("https://example.org/mirror/advisory", { title: "VDE-2025-010 — mirrored advisory" })],
+      "2026-12-06T08:00:00Z",
+    );
+    expect(second.added).toHaveLength(0);
+    expect(second.next.findings).toHaveLength(1);
+    expect(second.next.findings[0].cveIds).toEqual(["VDE-2025-010"]);
   });
 
   it("treats the same CVE under a different canonical url as the same entity, not a new card", () => {
@@ -184,7 +236,7 @@ describe("dedupeCatalog", () => {
     expect(merged.url).toBe("https://csirt.divd.nl/cves/CVE-2026-80304/");
     // id-less entries with distinct urls stay untouched
     const icsa = findings.find((f) => f.url.includes("icsa-26-323-03"))!;
-    expect(icsa.cveIds).toEqual(["CVE-2026-12517"]); // id from the title
+    expect(icsa.cveIds).toEqual(["ICSA-26-323-03", "CVE-2026-12517"]); // advisory + CVE id from the title
   });
 
   it("is idempotent — a second pass finds nothing", () => {

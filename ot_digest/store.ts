@@ -40,10 +40,11 @@ export interface DigestFinding {
   vendor?: string;
   /** The affected product/model, e.g. "EYE-SV600 data logger". */
   product?: string;
-  /** The CVE ids this finding covers — the entity key that dedupes across canonical urls
-   *  (NVD, CVE.org and a CSIRT's own page all permalink the same record). Stamped at ingest
-   *  from title+url; a batch finding carries several. Absent for research reports without
-   *  CVE ids (those dedupe by url). */
+  /** The advisory ids this finding covers — the entity key that dedupes across canonical
+   *  urls (NVD, CVE.org and a CSIRT's own page all permalink the same record). Any known
+   *  advisory family (see ADVISORY_ID), not only CVEs. Stamped at ingest from title+url;
+   *  a batch finding carries several. Absent for reports without advisory ids (those
+   *  dedupe by normalized url). The field name is legacy — it holds any advisory id. */
   cveIds?: string[];
   /** Plain-language severity — the model's judgement as a word, never a CVSS number.
    *  Optional: findings from before the field existed don't have it. */
@@ -185,32 +186,55 @@ export async function loadStore(store: KeyValueStore, storeKey: string = STORE_K
   return JSON.parse(raw) as OtStore;
 }
 
-/** CVE ids as identity keys: uppercase, deduped, in order of appearance. */
-export function extractCveIds(text: string): string[] {
+/**
+ * Advisory ids as identity keys: the known advisory families, uppercase, deduped, in order
+ * of appearance. Mirrored in the website's citation parser (website/utils/citations.ts) —
+ * keep the two in sync. New advisory family = one more alternative in this regex.
+ */
+export const ADVISORY_ID =
+  /\b(CVE-\d{4}-\d{4,}|VDE-\d{4}-\d+|ICSA-\d{2}-\d{3}-\d{2}|DIVD-\d{4}-\d+|GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}|CIAD-\d{4}-\d+)\b/gi;
+
+export function extractIds(text: string): string[] {
   const ids = new Set<string>();
-  for (const match of text.matchAll(/CVE-\d{4}-\d{4,}/gi)) {
-    ids.add(match[0].toUpperCase());
+  for (const match of text.matchAll(ADVISORY_ID)) {
+    ids.add(match[1].toUpperCase());
   }
   return [...ids];
+}
+
+/**
+ * URL identity key for id-less entities: lowercase host, no query/fragment, trailing slash
+ * ensured — utm-tagged or mirrored permalinks of one entry then dedupe by url. Mirrored as
+ * `normalizePageUrl` in website/utils/urlUtils.ts (same semantics) — keep in sync.
+ */
+export function normalizeUrlKey(url: string): string {
+  try {
+    const u = new URL(url);
+    const path = u.pathname === "/" || u.pathname.endsWith("/") ? u.pathname : u.pathname + "/";
+    return u.origin + path;
+  } catch {
+    return url;
+  }
 }
 
 /** A finding's identity: the stamped cveIds, else extracted from title+url (older stored
  *  findings were never stamped — extraction keeps them dedupable too). */
 export function findingIds(f: DigestFinding): string[] {
-  return f.cveIds ?? extractCveIds(`${f.title} ${f.url}`);
+  return f.cveIds ?? extractIds(`${f.title} ${f.url}`);
 }
 
 /** Stamps the identity key onto a copy of the finding (no empty arrays — id-less findings
  *  stay id-less and dedupe by url). */
 function stampIds(f: DigestFinding): DigestFinding {
-  const ids = f.cveIds ?? extractCveIds(`${f.title} ${f.url}`);
+  const ids = f.cveIds ?? extractIds(`${f.title} ${f.url}`);
   return ids.length > 0 ? { ...f, cveIds: ids } : { ...f };
 }
 
-/** Same entity: shares a CVE id, or (id-less) carries the same url. NVD/CVE.org/CSIRT
- *  permalinks of one record share ids; a research report without ids is its url. */
+/** Same entity: shares an advisory id, or (id-less) carries the same normalized url.
+ *  NVD/CVE.org/CSIRT permalinks of one record share ids; a research report or press
+ *  permalink without ids is its normalized url. */
 function isSameEntity(a: DigestFinding, b: DigestFinding): boolean {
-  if (a.url === b.url) {
+  if (normalizeUrlKey(a.url) === normalizeUrlKey(b.url)) {
     return true;
   }
   const bIds = findingIds(b);

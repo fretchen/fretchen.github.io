@@ -1,6 +1,6 @@
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, cleanup, fireEvent } from "@testing-library/react";
+import { render, screen, cleanup, fireEvent, within } from "@testing-library/react";
 import type { FiFinding, FiStore, OtFinding, OtLatest, OtStore } from "../utils/otApi";
 
 const mockUseOtFindings = vi.fn();
@@ -119,6 +119,26 @@ describe("OT digest page", () => {
     expect(screen.getByRole("link", { name: "Markdown" })).toHaveAttribute(
       "href",
       "https://my-imagestore.s3.nl-ams.scw.cloud/ot/digests/2026-12-03T10-27-09.002Z.md",
+    );
+  });
+
+  it("renders narrative citations as chips opening the finding overlay", () => {
+    mockUseOtLatest.mockReturnValue({
+      data: { ...latest, narrative: "The logger auth bypass [CVE-2026-80304] dominated the window." },
+      isPending: false,
+      error: null,
+    });
+    mockUseOtFindings.mockReturnValue(findingsResult(store([finding({ cveIds: ["CVE-2026-80304"] })])));
+    render(<Page />);
+    const chip = screen.getByRole("button", { name: "CVE-2026-80304" });
+    fireEvent.click(chip);
+    const dialog = screen.getByRole("dialog");
+    // the overlay shows the finding card (CVSS parenthetical stripped by displayTitle)
+    expect(within(dialog).getByText(/Sungrow EYE-SV600 logger auth bypass/)).toBeInTheDocument();
+    // and a gated link to the primary source
+    expect(within(dialog).getByRole("link", { name: /primary source/ })).toHaveAttribute(
+      "href",
+      "https://nvd.nist.gov/vuln/detail/CVE-2026-80304",
     );
   });
 

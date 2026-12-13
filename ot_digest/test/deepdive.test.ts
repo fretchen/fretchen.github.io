@@ -124,6 +124,26 @@ describe("runDeepdive (fake buyer, MemoryStore)", () => {
     expect(store.puts.find((p) => p.key === DEEPDIVES_INDEX_KEY)?.opts.acl).toBe("public-read");
   });
 
+  it("stamps the vendor from the config, never from the model (slug mismatch fix)", async () => {
+    const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
+    // the model writes the full legal name — the stored finding must still carry the CLI vendor
+    const longName = {
+      ...sungrowFinding,
+      vendor: "Sungrow Power Supply Co., Ltd.",
+    };
+    const report = {
+      role: "assistant" as const,
+      content: null,
+      tool_calls: [{ id: "r1", function: { name: "report_finding", arguments: JSON.stringify(longName) } }],
+    };
+    const buyer = makeBuyer(store, [report, finalMsg]);
+    await runDeepdive("Sungrow", { buyer, store, now, seedCves: seed });
+    const catalog = await loadStore(store, STORE_KEY);
+    expect(catalog.findings).toHaveLength(1);
+    expect(catalog.findings[0].vendor).toBe("Sungrow"); // stamped, not "Sungrow Power Supply…"
+    expect(catalog.findings[0].scope).toBe("deepdive");
+  });
+
   it("index upserts by slug: a second vendor appends, a re-run updates", async () => {
     const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
     await runDeepdive("Sungrow", {

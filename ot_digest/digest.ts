@@ -22,7 +22,7 @@ import {
   defaultStore,
   DIGEST_MD_PUT_OPTS,
   DIGEST_PUT_OPTS,
-  extractCveIds,
+  extractIds,
   findingIds,
   loadStore,
   mergeFindings,
@@ -169,8 +169,12 @@ export function makeFindingValidator(config: DigestConfig): (args: unknown) => D
       f.fleetScenario = false;
     }
     config.validateFinding(f);
-    // The report scope is stamped by the config, never trusted from the model.
+    // The report scope and the deep-dive vendor are stamped by the config, never trusted
+    // from the model (a model-written vendor name would not match the dossier slug).
     f.scope = config.scope ?? "window";
+    if (config.vendor) {
+      f.vendor = config.vendor;
+    }
     return f;
   };
 }
@@ -228,7 +232,7 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts, config: Dige
   let addedTotal = 0;
   let updatedTotal = 0;
   const onFinding = async (f: DigestFinding): Promise<void> => {
-    const ids = f.cveIds ?? extractCveIds(`${f.title} ${f.url}`);
+    const ids = f.cveIds ?? extractIds(`${f.title} ${f.url}`);
     if (ids.length > 0) {
       f.cveIds = ids;
     }

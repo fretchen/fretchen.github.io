@@ -41,8 +41,10 @@ export interface OtFinding {
   vendor?: string;
   /** The affected product/model, e.g. "EYE-SV600 data logger". */
   product?: string;
-  /** The CVE ids this finding covers — the entity key the digest dedupes on (a batch finding
-   *  carries several). Absent on research reports without ids and on very old entries. */
+  /** The advisory ids this finding covers — the entity key the digest dedupes on (any
+   *  advisory family: CVE, VDE, ICSA, DIVD, GHSA, CIAD — not only CVEs; the field name is
+   *  legacy). A batch finding carries several. Absent on reports without advisory ids
+   *  (those dedupe by url). Mirrors ot_digest/store.ts DigestFinding.cveIds. */
   cveIds?: string[];
   /** Plain-language severity as a word, never a CVSS number. Optional: older stored findings
    *  lack it. */
@@ -106,6 +108,10 @@ export interface FiFinding {
   /** The affected institution/rail, e.g. "Bank of Ghana / GhIPSS" — free text on FI findings,
    *  often too long for a chip; the layer/region chips order the list instead. */
   vendor?: string;
+  /** Advisory ids this finding covers (CVE or other advisory family, e.g. CIAD) — stamped
+   *  by the digest at ingest. Mirror of OtFinding.cveIds; absent for press-only incidents
+   *  (those are cited by their permalink url). */
+  cveIds?: string[];
   /** The affected system, e.g. "GhIPSS payment switch and bank digital channels". */
   product?: string;
   severity?: "serious" | "moderate" | "minor";

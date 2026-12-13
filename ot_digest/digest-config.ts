@@ -35,6 +35,10 @@ export interface DigestConfig {
   /** Which report this config produces — stamped onto every finding at ingest ("window" for
    *  the periodic digests; "deepdive" for manual vendor deep-dives). Default "window". */
   scope?: "window" | "deepdive";
+  /** The vendor of a deep-dive — stamped onto every finding at ingest, never trusted from the
+   *  model: the dossier's S3 slug and the website's vendor view derive from it (a model-written
+   *  "SMA Solar Technology AG" would not match the slug "sma"). Absent for the window digests. */
+  vendor?: string;
   /** The research instruction (the loop's first user message). Default: the window digest's
    *  "last N days" wording; a deep-dive overrides it with its all-time dossier task. */
   taskMessage?: (asOf: string, ctx: { candidates?: string }) => string;

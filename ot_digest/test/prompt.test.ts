@@ -109,6 +109,12 @@ describe("fillPrompt", () => {
     expect(filled).toContain("search narrowly");
     expect(filled).toContain("Do not plan a verification phase at the end");
     expect(filled).toContain("1-3 claims per note_findings call");
+    // the citation contract: every factual claim cites its finding inline (IDs or permalink link)
+    expect(filled).toContain("Cite every factual claim with the finding it rests on, inline");
+    expect(filled).toContain("[CVE-2026-80304]");
+    expect(filled).toContain("[CVE-2024-50690, CVE-2024-50692]");
+    expect(filled).toContain("markdown link to its permalink");
+    expect(filled).toContain("No CVSS scores in the narrative");
   });
 
   it("fills the vendor placeholder in the deep-dive prompt and carries no unfilled placeholders", () => {
@@ -122,6 +128,9 @@ describe("fillPrompt", () => {
     expect(filled).not.toContain("${TODAY}");
     expect(filled).not.toContain("${KNOWN}");
     expect(filled).not.toContain("${MEMORY}");
+    // the dossier narrative cites its findings inline as well
+    expect(filled).toContain("[CVE-2025-0731]");
+    expect(filled).toContain("[VDE-2025-010, CVE-2024-1889]");
   });
 
   it("leaves ${VENDOR} alone for prompts filled without a vendor", () => {
@@ -148,5 +157,11 @@ describe("fi prompt contract", () => {
     // known-catalog context rides along like in the OT prompt
     expect(filled).toContain("Already in the catalog");
     expect(filled).not.toContain("${KNOWN}");
+    // the FI citation contract: advisory ids in brackets, permalink links for id-less findings,
+    // and the official-advisory-over-press rule for the url key
+    expect(filled).toContain("[CIAD-2026-0062]");
+    expect(filled).toContain("[Bank of Ghana statement](https://www.bog.gov.gh/");
+    expect(filled).toContain("verified-advisory");
+    expect(filled).toContain("not a press article's");
   });
 });

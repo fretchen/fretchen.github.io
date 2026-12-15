@@ -1,30 +1,39 @@
 /**
- * Display-only vendor extraction from a finding title — the finding schema has no vendor
- * field (deliberately, for now), but the model puts the vendor in the title
- * ("CVE-2026-80304: Sungrow EYE-SV600 …"). The list mirrors the vendor PSIRT list in the
- * digest agent's prompt (ot_digest/agent.ts) — if that list grows, grow this one too.
- * No match → null → the page renders no chip (harmless).
+ * Display-only vendor data. VENDOR_SITES is MIRRORED from ot_digest/vendors.ts (VENDORS) —
+ * the single source lives there (prompt vendor list + deep-dive slugs); keep the two in sync,
+ * no cross-package import by design. The finding schema has no vendor field (deliberately,
+ * for now), but the model puts the vendor in the title ("CVE-2026-80304: Sungrow EYE-SV600 …"),
+ * so titles are matched against the vendor keywords. No match → null → the page renders no
+ * chip (harmless).
  */
-const KNOWN_VENDORS = [
-  "Sungrow",
-  "Huawei",
-  "Fronius",
-  "SMA",
-  "Growatt",
-  "Deye",
-  "APsystems",
-  "Hoymiles",
-  "GoodWe",
-  "Ginlong",
-  "Solis",
-  "Solarman",
-] as const;
+export const VENDOR_SITES: Record<string, string> = {
+  Sungrow: "https://www.sungrowpower.com/",
+  SMA: "https://www.sma.de/",
+  Huawei: "https://solar.huawei.com/",
+  Growatt: "https://www.growatt.com/",
+  Deye: "https://www.deyeinverter.com/",
+  APsystems: "https://www.apsystems.com/",
+  Hoymiles: "https://www.hoymiles.com/",
+  Fronius: "https://www.fronius.com/",
+  GoodWe: "https://www.goodwe.com/",
+  "Ginlong Solis": "https://www.ginlong.com/",
+  Solarman: "https://www.solarmanpv.com/",
+};
+
+/** Title keyword (lowercase, one word) -> canonical vendor name. Multi-word vendors match on
+ *  any of their words, so "Ginlong Solis" still matches a title saying only "Solis". */
+const VENDOR_BY_KEYWORD = new Map<string, string>();
+for (const name of Object.keys(VENDOR_SITES)) {
+  for (const word of name.split(" ")) {
+    VENDOR_BY_KEYWORD.set(word.toLowerCase(), name);
+  }
+}
 
 export function vendorFromTitle(title: string): string | null {
   const lower = title.toLowerCase();
-  for (const vendor of KNOWN_VENDORS) {
-    if (lower.includes(vendor.toLowerCase())) {
-      return vendor;
+  for (const [keyword, name] of VENDOR_BY_KEYWORD) {
+    if (lower.includes(keyword)) {
+      return name;
     }
   }
   return null;
@@ -33,6 +42,11 @@ export function vendorFromTitle(title: string): string | null {
 /** The finding's vendor: schema-v2 field first, title heuristic as fallback for older entries. */
 export function vendorOf(f: { vendor?: string; title: string }): string | null {
   return f.vendor ?? vendorFromTitle(f.title);
+}
+
+/** The vendor's official website (corporate domain), or null when the vendor is unknown. */
+export function vendorSite(vendor: string | null): string | null {
+  return vendor ? (VENDOR_SITES[vendor] ?? null) : null;
 }
 
 export interface VendorStat {

@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
 import { css } from "../../styled-system/css";
+import { button } from "../../styled-system/recipes";
 import { titleBar } from "../../layouts/shared";
 import { Link } from "../../components/Link";
 import { CitedText } from "../../components/CitedText";
@@ -23,7 +24,7 @@ import {
   type FiSystemicScenario,
   type OtFinding,
 } from "../../utils/otApi";
-import { vendorOf, vendorStats } from "../../utils/otVendor";
+import { vendorOf, vendorSite, vendorStats } from "../../utils/otVendor";
 import { isHttpUrl } from "../../utils/urlUtils";
 import { buildCitationIndex } from "../../utils/citations";
 
@@ -94,6 +95,18 @@ const itemTitle = css({
   color: "text",
   textDecoration: "underline",
   textDecorationColor: "gray.400",
+});
+
+/** Same weight/size as itemTitle but with NO underline — the fake-link affordance bug: the
+ *  unlinked title must not look clickable. Underline marks a real link only. */
+const itemTitlePlain = css({ fontSize: "md", fontWeight: "semibold", color: "text" });
+
+/** The vendor lead — one prose sentence with the verdict, links styled like narrative links. */
+const vendorLead = css({
+  fontSize: "md",
+  color: "text",
+  marginBottom: "lg",
+  "& a": { color: "brand", textDecoration: "underline" },
 });
 
 const meta = css({ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "sm", marginY: "xs" });
@@ -182,12 +195,12 @@ function OtFindingCard({ finding }: { finding: OtFinding }) {
   return (
     <article className={item}>
       {linkable ? (
-        <a className={itemTitle} href={finding.url}>
-          {displayTitle(finding.title)}
+        <a className={itemTitle} href={finding.url} target="_blank" rel="noopener noreferrer">
+          {displayTitle(finding.title)} ↗
         </a>
       ) : (
         <>
-          <div className={itemTitle}>{displayTitle(finding.title)}</div>
+          <div className={itemTitlePlain}>{displayTitle(finding.title)}</div>
           <div className={caveat}>
             {finding.urlIsListing
               ? // The digest's listing-URL gate: the citation is an index page, so there
@@ -222,12 +235,12 @@ function FiFindingCard({ finding }: { finding: FiFinding }) {
   return (
     <article className={item}>
       {linkable ? (
-        <a className={itemTitle} href={finding.url}>
-          {finding.title}
+        <a className={itemTitle} href={finding.url} target="_blank" rel="noopener noreferrer">
+          {finding.title} ↗
         </a>
       ) : (
         <>
-          <div className={itemTitle}>{finding.title}</div>
+          <div className={itemTitlePlain}>{finding.title}</div>
           <div className={caveat}>
             {finding.urlIsListing
               ? "Citation is an index page, not the exact entry."
@@ -320,12 +333,23 @@ export default function Page() {
     .map((f) => f.firstSeen ?? "")
     .filter(Boolean)
     .sort()[0];
+  // The vendor header card's data: canonical name (index entry, else derived from a finding),
+  // official site and the skim-level counts over ALL of the vendor's findings.
+  const vendorName = vendorEntry?.vendor ?? (vendorFindings[0] ? vendorOf(vendorFindings[0]) : null);
+  const vendorSiteUrl = vendorSite(vendorName);
+  const vendorSerious = vendorFindings.filter((f) => f.severity === "serious").length;
+  const vendorExploited = vendorFindings.filter((f) => f.exploited === "yes").length;
+  // Deep-dive findings in the current topic's catalog — the digest view's count excludes them,
+  // so the status line says both numbers instead of one unlabeled one.
+  const deepdiveCount = (store?.findings ?? []).filter((f) => f.scope === "deepdive").length;
 
   const topicButton = (t: { id: Topic; label: string }) => (
     <button
       key={t.id}
       type="button"
-      className={topic === t.id ? vendorChip : chip}
+      className={
+        topic === t.id ? button({ visual: "primary", size: "sm" }) : button({ visual: "secondary", size: "sm" })
+      }
       onClick={() => {
         setTopic(t.id);
         setVendor(null);
@@ -343,7 +367,11 @@ export default function Page() {
           <h1 className={titleBar.title}>Vendor Deep-Dive: {vendorEntry?.vendor ?? activeVendor}</h1>
           <p className={subline}>
             All-time history (since 2019) from a manual deep-dive — not the periodic {heading.window} digest.{" "}
-            <button type="button" className={vendorChip} onClick={() => setVendor(null)}>
+            <button
+              type="button"
+              className={button({ visual: "secondary", size: "sm" })}
+              onClick={() => setVendor(null)}
+            >
               ← Back to digest
             </button>
           </p>
@@ -374,6 +402,37 @@ export default function Page() {
             </div>
           )}
 
+          {activeVendor && (
+            <p className={vendorLead}>
+              {vendorEntry?.vendor ?? activeVendor}
+              {vendorSiteUrl && isHttpUrl(vendorSiteUrl) && (
+                <>
+                  {" · "}
+                  <a href={vendorSiteUrl} target="_blank" rel="noopener noreferrer">
+                    official website ↗
+                  </a>
+                </>
+              )}{" "}
+              —{" "}
+              <strong>
+                {vendorFindings.length} {vendorFindings.length === 1 ? "finding" : "findings"} since 2019
+              </strong>
+              {vendorSerious > 0 && (
+                <>
+                  {", "}
+                  <strong>{vendorSerious} serious</strong>
+                </>
+              )}
+              {vendorExploited > 0 && (
+                <>
+                  {", "}
+                  <span className={fleetNote}>{vendorExploited} known actively exploited</span>
+                </>
+              )}
+              .
+            </p>
+          )}
+
           {latest.data && (
             <section className={latestBox}>
               <h2 className={sectionTitle}>
@@ -385,9 +444,13 @@ export default function Page() {
                 <CitedText text={latest.data.narrative} index={citationIndex} renderEntity={renderFinding} />
               </div>
               <p className={artifactLinks}>
-                <a href={OT_BASE_URL + latest.data.digestJson}>Full run (JSON)</a>
+                <a href={OT_BASE_URL + latest.data.digestJson} target="_blank" rel="noopener noreferrer">
+                  Full run (JSON)
+                </a>
                 {" · "}
-                <a href={OT_BASE_URL + latest.data.digestMd}>Markdown</a>
+                <a href={OT_BASE_URL + latest.data.digestMd} target="_blank" rel="noopener noreferrer">
+                  Markdown
+                </a>
               </p>
             </section>
           )}
@@ -395,21 +458,36 @@ export default function Page() {
           {!activeVendor && isOt && (deepdiveIndex.data?.length ?? 0) > 0 && (
             <section className={latestBox}>
               <h2 className={subSectionTitle}>Vendor deep-dives — long-term history</h2>
-              {deepdiveIndex.data!.map((e) => (
-                <div key={e.slug} className={vendorRow}>
-                  <span className={vendorChip}>{e.vendor}</span>
-                  <span className={chip}>last run {e.lastRun.slice(0, 10)}</span>
-                  <button type="button" className={chip} onClick={() => setVendor(e.slug)}>
-                    Open dossier →
-                  </button>
-                </div>
-              ))}
+              {deepdiveIndex.data!.map((e) => {
+                // All-time count for this vendor: window + deep-dive findings — this is what the
+                // dossier view lists, and it is necessarily larger than the window counts above.
+                const allTime = (ot.data?.findings ?? []).filter((f) => slugify(vendorOf(f) ?? "") === e.slug).length;
+                return (
+                  <div key={e.slug} className={vendorRow}>
+                    <span className={vendorChip}>{e.vendor}</span>
+                    <span className={chip}>
+                      {allTime} {allTime === 1 ? "finding" : "findings"} (all-time)
+                    </span>
+                    <span className={chip}>last run {e.lastRun.slice(0, 10)}</span>
+                    <button
+                      type="button"
+                      className={button({ visual: "secondary", size: "sm" })}
+                      onClick={() => setVendor(e.slug)}
+                    >
+                      Open dossier →
+                    </button>
+                  </div>
+                );
+              })}
             </section>
           )}
 
           {!activeVendor && isOt && stats.length > 0 && (
             <section className={latestBox}>
               <h2 className={subSectionTitle}>By vendor</h2>
+              {/* The scope note — without it the counts here (window) silently contradict the
+                  vendor view's counts (all-time). */}
+              <p className={statusLine}>Counts cover {heading.window} — the deep-dives hold the all-time history.</p>
               {stats.map((s) => (
                 <div key={s.vendor} className={vendorRow}>
                   <span className={vendorChip}>{s.vendor}</span>
@@ -423,7 +501,11 @@ export default function Page() {
                     </span>
                   ))}
                   {deepdiveIndex.data?.some((e) => e.slug === slugify(s.vendor)) && (
-                    <button type="button" className={chip} onClick={() => setVendor(slugify(s.vendor))}>
+                    <button
+                      type="button"
+                      className={button({ visual: "secondary", size: "sm" })}
+                      onClick={() => setVendor(slugify(s.vendor))}
+                    >
                       Deep-Dive →
                     </button>
                   )}
@@ -444,8 +526,8 @@ export default function Page() {
             <>
               <div className={statusLine}>
                 {activeVendor
-                  ? `${vendorFindings.length} ${vendorFindings.length === 1 ? "finding" : "findings"} for this vendor · first seen ${vendorFirstSeen?.slice(0, 10) ?? "—"}`
-                  : `${findings.length} ${findings.length === 1 ? "finding" : "findings"} in the catalog · store updated ${store?.updatedAt.slice(0, 10) ?? "—"}`}
+                  ? `${vendorFindings.length} ${vendorFindings.length === 1 ? "finding" : "findings"} for this vendor — all-time (deep-dive plus this window) · first seen ${vendorFirstSeen?.slice(0, 10) ?? "—"}`
+                  : `${findings.length} ${findings.length === 1 ? "finding" : "findings"} in ${heading.window} · the catalog holds ${store?.findings.length ?? 0}${deepdiveCount > 0 ? `, ${deepdiveCount} of them deep-dive` : ""} · updated ${store?.updatedAt.slice(0, 10) ?? "—"}`}
               </div>
 
               {(activeVendor ? vendorFindings.length : findings.length) === 0 ? (

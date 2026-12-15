@@ -28,6 +28,7 @@ import {
 import { VENDOR_DEEPDIVE_PROMPT_MD } from "./vendor-deepdive-prompt.generated.js";
 import { fetchVendorCves, renderCandidates, type VendorCve } from "./vendor-cves.js";
 import { fillPrompt } from "./prompt.js";
+import { vendorSlug } from "./vendors.js";
 
 /** The deep-dive's memory payload — ot_digest-local shape (the kit stays agent-agnostic). */
 export interface VendorMemory {
@@ -66,9 +67,9 @@ export function mergeVendorMemory(prev: VendorMemory, update: unknown): VendorMe
   };
 }
 
-/** The vendor's slug — the dossier's S3 folder name (`ot/deepdives/<slug>/`). The website
- *  mirrors this rule (website/utils/otApi.ts slugify) to map catalog vendors to dossiers. */
-export const slug = (vendor: string): string => vendor.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+/** The vendor's slug — the dossier's S3 folder name (`ot/deepdives/<slug>/`). Single source:
+ *  `vendorSlug` in vendors.ts; the website mirrors the rule (website/utils/otApi.ts slugify). */
+export const slug = vendorSlug;
 
 /** One entry of the public deep-dive index (`ot/deepdives/index.json`) — anonymous bucket
  *  listing is disabled, so this pointer is how a reader finds the dossiers. */

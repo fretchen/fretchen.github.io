@@ -119,6 +119,13 @@ describe("resolveIncludes", () => {
       expect(prompt).not.toContain("{{>");
     }
   });
+
+  it("all three prompts carry the shared term-links fragment", () => {
+    for (const prompt of [DIGEST_PROMPT_MD, FI_DIGEST_PROMPT_MD, VENDOR_DEEPDIVE_PROMPT_MD]) {
+      expect(prompt).toContain("Term links: on first use of a technical term");
+      expect(prompt).toContain("Never invent a URL");
+    }
+  });
 });
 
 describe("fillPrompt", () => {

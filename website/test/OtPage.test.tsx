@@ -163,7 +163,11 @@ describe("OT digest page", () => {
     expect(screen.getByText("2 findings")).toBeInTheDocument(); // vendor row count
     expect(screen.getByText("latest 2026-11-30")).toBeInTheDocument(); // newest of the vendor
     expect(screen.getAllByText("EYE-SV600 data logger").length).toBeGreaterThan(0); // vendor row + card
-    expect(screen.getByText(/2 findings in the catalog/)).toBeInTheDocument();
+    // the status line scopes its count to the window and names the catalog total
+    expect(screen.getByText(/2 findings in the last 14 days/)).toBeInTheDocument();
+    expect(screen.getByText(/the catalog holds 2/)).toBeInTheDocument();
+    // the By-vendor section labels its counts as window counts
+    expect(screen.getByText(/Counts cover the last 14 days/)).toBeInTheDocument();
   });
 
   it("prefers the schema-v2 vendor field over the title heuristic and shows the product", () => {
@@ -214,8 +218,11 @@ describe("OT digest page", () => {
 
   it("strips the CVSS parenthetical from the displayed title but keeps the CVE id", () => {
     render(<Page />);
-    const link = screen.getByRole("link", { name: "CVE-2026-80304: Sungrow EYE-SV600 logger auth bypass" });
+    // the title links to the primary source in a NEW tab (external-link convention) and is
+    // marked with the ↗ — the underline is the link affordance, the ↗ says "leaves the page"
+    const link = screen.getByRole("link", { name: "CVE-2026-80304: Sungrow EYE-SV600 logger auth bypass ↗" });
     expect(link).toHaveAttribute("href", "https://nvd.nist.gov/vuln/detail/CVE-2026-80304");
+    expect(link).toHaveAttribute("target", "_blank");
     expect(screen.queryByText(/CVSS 9\.3/)).not.toBeInTheDocument();
   });
 
@@ -268,7 +275,7 @@ describe("OT digest page", () => {
     render(<Page />);
 
     expect(screen.getByText(/No findings yet — the digest runs on the 1st and 15th/)).toBeInTheDocument();
-    expect(screen.getByText(/0 findings in the catalog/)).toBeInTheDocument();
+    expect(screen.getByText(/0 findings in the last 14 days/)).toBeInTheDocument();
   });
 
   it("shows the error banner on a failed store request", () => {
@@ -305,7 +312,9 @@ describe("OT digest page", () => {
     render(<Page />);
     expect(screen.getByText(/CVE-2026-80304/)).toBeInTheDocument();
     expect(screen.queryByText(/CVE-2020-1111/)).not.toBeInTheDocument();
-    expect(screen.getByText(/1 finding in the catalog/)).toBeInTheDocument(); // only the window one
+    // only the window one — and the status line explains where the other count lives
+    expect(screen.getByText(/1 finding in the last 14 days/)).toBeInTheDocument();
+    expect(screen.getByText(/the catalog holds 2, 1 of them deep-dive/)).toBeInTheDocument();
   });
 
   it("defaults to the solar topic: vendor section and how-this-is-made link, no FI content", () => {
@@ -412,6 +421,8 @@ describe("vendor deep-dive view", () => {
     render(<Page />);
     expect(screen.getByText(/Vendor deep-dives — long-term history/)).toBeInTheDocument();
     expect(screen.getAllByText("Sungrow").length).toBeGreaterThanOrEqual(2); // section row + By-vendor row
+    // the row carries the all-time count — the number the dossier view will list
+    expect(screen.getByText("2 findings (all-time)")).toBeInTheDocument();
     expect(screen.getByText("last run 2026-12-12")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Open dossier →" })).toBeInTheDocument();
     // the row-level button stays too
@@ -441,9 +452,67 @@ describe("vendor deep-dive view", () => {
     expect(screen.getByText(/CVE-2026-80304/)).toBeInTheDocument();
     expect(screen.getByText(/CVE-2020-1111/)).toBeInTheDocument();
     expect(screen.queryByText(/CVE-2026-99999/)).not.toBeInTheDocument();
-    expect(screen.getByText(/2 findings for this vendor · first seen 2026-12-12/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/2 findings for this vendor — all-time \(deep-dive plus this window\) · first seen 2026-12-12/),
+    ).toBeInTheDocument();
     // the digest-only labels are gone in the vendor view
     expect(screen.queryByText(/All findings — the last 14 days/)).not.toBeInTheDocument();
+  });
+
+  it("vendor lead: official website link and the all-time count", () => {
+    render(<Page />);
+    fireEvent.click(screen.getByRole("button", { name: "Deep-Dive →" }));
+
+    const site = screen.getByRole("link", { name: /official website/ });
+    expect(site).toHaveAttribute("href", "https://www.sungrowpower.com/");
+    expect(site).toHaveAttribute("target", "_blank");
+    expect(site).toHaveAttribute("rel", expect.stringContaining("noopener"));
+    // the lead sentence carries the verdict: all-time count, no zero noise
+    expect(screen.getByText("2 findings since 2019")).toBeInTheDocument();
+    expect(screen.queryByText(/serious/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/actively exploited/)).not.toBeInTheDocument();
+  });
+
+  it("vendor lead counts serious and exploited findings", () => {
+    mockUseOtFindings.mockReturnValue(
+      findingsResult(
+        store([
+          finding({ vendor: "Sungrow", severity: "serious", exploited: "yes" }),
+          finding({
+            title: "CVE-2020-1111: Sungrow SH5k-20 dongle open Wi-Fi (history)",
+            url: "https://nvd.nist.gov/vuln/detail/CVE-2020-1111",
+            date: "2020-01-15",
+            vendor: "Sungrow",
+            severity: "moderate",
+            scope: "deepdive",
+            firstSeen: "2026-12-12T21:55:11.699Z",
+          }),
+        ]),
+      ),
+    );
+    render(<Page />);
+    fireEvent.click(screen.getByRole("button", { name: "Deep-Dive →" }));
+
+    expect(screen.getByText("2 findings since 2019")).toBeInTheDocument();
+    expect(screen.getByText("1 serious")).toBeInTheDocument();
+    expect(screen.getByText("1 known actively exploited")).toBeInTheDocument();
+  });
+
+  it("vendor lead omits the site link for a vendor without a site entry", () => {
+    mockUseDeepdiveIndex.mockReturnValue({
+      data: [{ slug: "acme", vendor: "Acme", lastRun: "2026-12-12T21:55:11.699Z" }],
+      isPending: false,
+      error: null,
+    });
+    mockUseOtFindings.mockReturnValue(
+      findingsResult(store([finding({ vendor: "Acme", title: "CVE-2026-1: Acme inverter issue" })])),
+    );
+    render(<Page />);
+    fireEvent.click(screen.getByRole("button", { name: "Open dossier →" }));
+
+    expect(screen.getByText("Vendor Deep-Dive: Acme")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /official website/ })).not.toBeInTheDocument();
+    expect(screen.getByText("1 finding since 2019")).toBeInTheDocument();
   });
 
   it("back button returns to the digest view with the window label", () => {

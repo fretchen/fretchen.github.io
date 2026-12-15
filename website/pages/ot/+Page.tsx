@@ -26,7 +26,7 @@ import {
 } from "../../utils/otApi";
 import { vendorOf, vendorSite, vendorStats } from "../../utils/otVendor";
 import { isHttpUrl } from "../../utils/urlUtils";
-import { buildCitationIndex } from "../../utils/citations";
+import { ADVISORY_ID, buildCitationIndex } from "../../utils/citations";
 
 // ===== Styles =====
 
@@ -80,6 +80,10 @@ const narrativeMd = css({
 const artifactLinks = css({ fontSize: "xs", color: "textMuted", marginTop: "sm" });
 
 const statusLine = css({ fontSize: "sm", color: "textMuted", marginBottom: "md" });
+
+/** One muted line for a finding's reference material — ids, product/build, source, date.
+ *  Reference data is not news; it never earns a chip. */
+const referenceLine = css({ fontSize: "xs", color: "textMuted", marginY: "xs" });
 
 const list = css({ display: "flex", flexDirection: "column", gap: "md" });
 
@@ -146,6 +150,17 @@ const impact = css({ fontSize: "sm", color: "text", marginTop: "xs" });
  *  title; the full title with the score stays on the linked source page. */
 const displayTitle = (title: string): string => title.replace(/\s*\(CVSS[^)]*\)/i, "").trim();
 
+/** A leading advisory-id run ("CVE-…, CVE-… — headline") is reference, not news: split it off
+ *  the headline. A title without the id prefix (press findings) stays whole. */
+const ID_PREFIX = new RegExp(`^${ADVISORY_ID.source}`);
+const splitTitle = (title: string): { refIds: string; headline: string } => {
+  if (!ID_PREFIX.test(title)) return { refIds: "", headline: title };
+  const at = title.search(/[—:]/);
+  // a real id run is long; no separator means no split (the ids stay in the headline)
+  if (at < 8) return { refIds: "", headline: title };
+  return { refIds: title.slice(0, at).trim(), headline: title.slice(at + 1).trim() };
+};
+
 /** The store contract says boolean, but early runs stored the string "true" — tolerate both. */
 const isFleetRisk = (f: OtFinding): boolean => f.fleetScenario === true || (f.fleetScenario as unknown) === "true";
 
@@ -192,15 +207,21 @@ function OtFindingCard({ finding }: { finding: OtFinding }) {
   const linkable = !finding.urlIsListing && isHttpUrl(finding.url);
   // schema v2 carries the vendor; older stored findings fall back to deriving it from the title
   const vendor = vendorOf(finding);
+  // the card's priority: who is affected, how bad, what happens — the ids/build strings are
+  // reference and go to one muted line, chips carry only the decision-relevant status
+  const { refIds, headline } = splitTitle(finding.title);
+  const reference = [refIds || finding.cveIds?.join(", "), finding.product, finding.source, finding.date]
+    .filter(Boolean)
+    .join(" · ");
   return (
     <article className={item}>
       {linkable ? (
         <a className={itemTitle} href={finding.url} target="_blank" rel="noopener noreferrer">
-          {displayTitle(finding.title)} ↗
+          {displayTitle(headline)} ↗
         </a>
       ) : (
         <>
-          <div className={itemTitlePlain}>{displayTitle(finding.title)}</div>
+          <div className={itemTitlePlain}>{displayTitle(headline)}</div>
           <div className={caveat}>
             {finding.urlIsListing
               ? // The digest's listing-URL gate: the citation is an index page, so there
@@ -212,15 +233,13 @@ function OtFindingCard({ finding }: { finding: OtFinding }) {
       )}
       <div className={meta}>
         {vendor && <span className={vendorChip}>{vendor}</span>}
-        {finding.product && <span className={chip}>{finding.product}</span>}
-        <span className={chip}>{finding.date}</span>
-        <span className={chip}>{finding.source}</span>
         {finding.severity && (
           <span className={finding.severity === "serious" ? fleetNote : chip}>{finding.severity}</span>
         )}
         {finding.exploited === "yes" && <span className={fleetNote}>actively exploited</span>}
         {isFleetRisk(finding) && <span className={fleetNote}>fleet-scale risk possible</span>}
       </div>
+      {reference && <p className={referenceLine}>{reference}</p>}
       <p className={summary}>{finding.summary}</p>
       {finding.impact && <p className={impact}>{finding.impact}</p>}
     </article>
@@ -229,18 +248,28 @@ function OtFindingCard({ finding }: { finding: OtFinding }) {
 
 function FiFindingCard({ finding }: { finding: FiFinding }) {
   const linkable = !finding.urlIsListing && isHttpUrl(finding.url);
-  // The FI digest orders by layer/region — vendor is free text ("Bank of Ghana / GhIPSS
-  // and affected client banks …"), too long for a chip, so it stays out of the meta row.
+  // The FI digest orders by layer/region — those stay chips (the taxonomy). Everything
+  // referential (institution, product, source, date) shares one muted line, like the OT card.
   const scenario = FI_SCENARIO_LABELS[finding.systemicScenario];
+  const { refIds, headline } = splitTitle(finding.title);
+  const reference = [
+    refIds || finding.cveIds?.join(", "),
+    FI_INSTITUTION_LABELS[finding.institutionType],
+    finding.product,
+    finding.source,
+    finding.date,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   return (
     <article className={item}>
       {linkable ? (
         <a className={itemTitle} href={finding.url} target="_blank" rel="noopener noreferrer">
-          {finding.title} ↗
+          {displayTitle(headline)} ↗
         </a>
       ) : (
         <>
-          <div className={itemTitlePlain}>{finding.title}</div>
+          <div className={itemTitlePlain}>{displayTitle(headline)}</div>
           <div className={caveat}>
             {finding.urlIsListing
               ? "Citation is an index page, not the exact entry."
@@ -251,9 +280,6 @@ function FiFindingCard({ finding }: { finding: FiFinding }) {
       <div className={meta}>
         <span className={chip}>{FI_LAYER_LABELS[finding.layer]}</span>
         <span className={chip}>{FI_REGION_LABELS[finding.region]}</span>
-        <span className={chip}>{FI_INSTITUTION_LABELS[finding.institutionType]}</span>
-        <span className={chip}>{finding.date}</span>
-        <span className={chip}>{finding.source}</span>
         {finding.severity && (
           <span className={finding.severity === "serious" ? fleetNote : chip}>{finding.severity}</span>
         )}
@@ -261,6 +287,7 @@ function FiFindingCard({ finding }: { finding: FiFinding }) {
         {finding.exploited === "yes" && <span className={fleetNote}>actively exploited</span>}
         {scenario && <span className={fleetNote}>{scenario}</span>}
       </div>
+      {reference && <p className={referenceLine}>{reference}</p>}
       <p className={summary}>{finding.summary}</p>
       {finding.impact && <p className={impact}>{finding.impact}</p>}
       {finding.portfolioRelevance && <p className={impact}>{finding.portfolioRelevance}</p>}
@@ -325,6 +352,26 @@ export default function Page() {
   const windowFindings = (store?.findings ?? []).filter((f) => f.scope !== "deepdive");
   const findings = [...windowFindings].sort(byRelevance);
   const stats = isOt ? vendorStats(windowFindings) : [];
+  // The merged vendor index — one row per vendor with window findings OR a deep-dive dossier.
+  // Window counts and dossier navigation belong to the same row: two stacked vendor lists with
+  // two different counts and two buttons for the same action read as noise, not as two ideas.
+  const vendorRows = useMemo(() => {
+    const rows = new Map<string, { vendor: string; count: number; dossier: boolean }>();
+    for (const s of stats) {
+      rows.set(s.vendor, { vendor: s.vendor, count: s.count, dossier: false });
+    }
+    for (const e of deepdiveIndex.data ?? []) {
+      const row = rows.get(e.vendor);
+      if (row) {
+        row.dossier = true;
+      } else {
+        rows.set(e.vendor, { vendor: e.vendor, count: 0, dossier: true });
+      }
+    }
+    return [...rows.values()].sort(
+      (a, b) => b.count - a.count || Number(b.dossier) - Number(a.dossier) || a.vendor.localeCompare(b.vendor),
+    );
+  }, [stats, deepdiveIndex.data]);
   // The vendor view shows ALL of the vendor's catalog findings (window + deep-dive).
   const vendorFindings = activeVendor
     ? [...(ot.data?.findings ?? [])].filter((f) => slugify(vendorOf(f) ?? "") === activeVendor).sort(byRelevance)

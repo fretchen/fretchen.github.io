@@ -184,6 +184,22 @@ describe("fillPrompt", () => {
     expect(filled).toContain("No CVSS scores in the narrative");
   });
 
+  it("contracts otTop10 (OWASP OT Top 10) and bracket-always citations in the OT prompt", () => {
+    const filled = fillPrompt(DIGEST_PROMPT_MD, "2026-12-15", 14);
+    expect(filled).toContain("otTop10 = the OWASP OT Top 10 2025 category");
+    expect(filled).toContain("never a bare CVE-2026-80304");
+    expect(filled).toContain("(OT-2)");
+  });
+
+  it("keeps the deep-dive short: bottom line first, year-grouped chronology, ~600-word cap", () => {
+    const filled = fillPrompt(VENDOR_DEEPDIVE_PROMPT_MD, "2026-12-15", 0, "nothing yet", "", "Sungrow");
+    expect(filled).toContain("3-sentence bottom line");
+    expect(filled).toContain("group events BY YEAR");
+    expect(filled).toContain("under 600 words");
+    expect(filled).toContain("never a bare CVE-2025-0731");
+    expect(filled).toContain("otTop10 = the OWASP OT Top 10 2025 category");
+  });
+
   it("fills the vendor placeholder in the deep-dive prompt and carries no unfilled placeholders", () => {
     const filled = fillPrompt(VENDOR_DEEPDIVE_PROMPT_MD, "2026-12-15", 0, "nothing yet", "", "Sungrow");
     expect(filled).toContain("dossier of ONE PV vendor: Sungrow");
@@ -227,6 +243,7 @@ describe("fi prompt contract", () => {
     // the FI citation contract: advisory ids in brackets, permalink links for id-less findings,
     // and the official-advisory-over-press rule for the url key
     expect(filled).toContain("[CIAD-2026-0062]");
+    expect(filled).toContain("never a bare CIAD-2026-0062");
     expect(filled).toContain("[Bank of Ghana statement](https://www.bog.gov.gh/");
     expect(filled).toContain("verified-advisory");
     expect(filled).toContain("not a press article's");

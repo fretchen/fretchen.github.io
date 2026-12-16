@@ -191,6 +191,17 @@ describe("OT digest page", () => {
     expect(screen.queryByText("serious")).not.toBeInTheDocument();
   });
 
+  it("shows the OWASP OT Top 10 chip on a finding that carries otTop10", () => {
+    mockUseOtFindings.mockReturnValue(findingsResult(store([finding({ otTop10: "OT-2" })])));
+    render(<Page />);
+    expect(screen.getByText(/OT-2 · devices with known vulnerabilities/)).toBeInTheDocument();
+    // no chip when the stored finding predates the field
+    mockUseOtFindings.mockReturnValue(findingsResult(store([finding()])));
+    cleanup();
+    render(<Page />);
+    expect(screen.queryByText(/OT-\d/)).not.toBeInTheDocument();
+  });
+
   it("badges actively exploited findings and sorts them first even when older", () => {
     const disclosed = finding({
       title: "CVE-2026-99999: Huawei SUN2000 issue",

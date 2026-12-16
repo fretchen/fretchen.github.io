@@ -15,6 +15,7 @@ import {
 } from "../../hooks/useOtFindings";
 import {
   OT_BASE_URL,
+  OT_TOP10_LABELS,
   slugify,
   type FiFinding,
   type FiEvidenceQuality,
@@ -235,6 +236,11 @@ function OtFindingCard({ finding }: { finding: OtFinding }) {
         {vendor && <span className={vendorChip}>{vendor}</span>}
         {finding.severity && (
           <span className={finding.severity === "serious" ? fleetNote : chip}>{finding.severity}</span>
+        )}
+        {finding.otTop10 && (
+          <span className={chip} title={`OWASP OT Top 10 2025: ${OT_TOP10_LABELS[finding.otTop10]}`}>
+            {finding.otTop10} · {OT_TOP10_LABELS[finding.otTop10]}
+          </span>
         )}
         {finding.exploited === "yes" && <span className={fleetNote}>actively exploited</span>}
         {isFleetRisk(finding) && <span className={fleetNote}>fleet-scale risk possible</span>}

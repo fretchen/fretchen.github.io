@@ -56,6 +56,9 @@ export interface DigestFinding {
    *  the values, e.g. identity/ota/cloud/local/exposure for the OT digest); the core keeps it
    *  a string so sector finding types can narrow it. */
   weakness: string;
+  /** OWASP OT Top 10 2025 category (OT-1 … OT-10) — optional; findings stored before the field
+   *  existed don't have it. Mirrors website/utils/otApi.ts OtFinding.otTop10. */
+  otTop10?: string;
   fleetScenario: boolean | "unclear";
   /** Known active exploitation (CISA KEV / in-the-wild reports), not just a disclosure. */
   exploited?: "yes" | "no" | "unknown";

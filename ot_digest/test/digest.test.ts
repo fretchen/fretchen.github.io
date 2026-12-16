@@ -5,7 +5,7 @@
  */
 import { describe, it, expect, vi } from "vitest";
 import { makeFindingValidator, renderMarkdown, runDigest } from "../digest.js";
-import { fiConfig, otConfig, type FiFinding } from "../digest-config.js";
+import { fiConfig, otConfig, OT_TOP10, type FiFinding } from "../digest-config.js";
 import { StoreChannelStorage, type Buyer } from "../buyer.js";
 import { PAID_TOOLS } from "../agent.js";
 import { noteFindingsTool } from "@fretchen/notes";
@@ -649,6 +649,21 @@ describe("renderMarkdown", () => {
     expect(md).toContain("actively exploited");
     expect(md).not.toContain("fleet-scale risk");
     expect(md).not.toContain("severity:");
+  });
+});
+
+describe("OT finding tool schema", () => {
+  it("contracts the OWASP OT Top 10 2025 enum as an optional otTop10 field (FI stays OT-free)", () => {
+    const findingProps = (config: typeof otConfig) =>
+      (config.findingTool.function.parameters as any).properties.findings.items.properties as Record<
+        string,
+        { enum?: string[] }
+      >;
+    const required = (config: typeof otConfig) =>
+      (config.findingTool.function.parameters as any).properties.findings.items.required as string[];
+    expect(findingProps(otConfig).otTop10.enum).toEqual([...OT_TOP10]);
+    expect(required(otConfig)).not.toContain("otTop10");
+    expect(findingProps(fiConfig).otTop10).toBeUndefined();
   });
 });
 

@@ -16,6 +16,7 @@ import { WebStorageClientChannelStorage } from "../utils/x402PaidFetch";
 import { buildStablecoinAllowedAssets } from "../hooks/x402SpendControls";
 import { resetAcceptsCache } from "../hooks/x402Discovery";
 import type { X402ChatMessage } from "../types/x402";
+import type { BatchSettlementDepositStrategyContext } from "@x402/evm/batch-settlement/client";
 import { buildAccountData, buildWalletClientData } from "./setup";
 
 const mockRegister = vi.fn();
@@ -170,10 +171,27 @@ describe("useX402Chat", () => {
       expect(mockSetSpendControls.mock.invocationCallOrder[0]).toBeLessThan(mockRegister.mock.invocationCallOrder[0]);
     });
 
+    // A channel id and SDK deposit context shared by the two strategy tests below: the
+    // strategy reads channelId and the record the SDK just read (clientContext) — the full
+    // field matrix is exercised in x402PaidFetch.test.ts.
+    const CHANNEL_ID = ("0x" + "ab".repeat(32)) as `0x${string}`;
+    const depositContext = (minimumDepositAmount: string) =>
+      ({
+        channelId: CHANNEL_ID,
+        maxClaimableAmount: "6000",
+        minimumDepositAmount,
+        currentBalance: "0",
+        requestAmount: "1000",
+        depositAmount: "500000",
+        clientContext: { balance: "0", totalClaimed: "0", chargedCumulativeAmount: "5000" },
+      }) as unknown as BatchSettlementDepositStrategyContext;
+
     // The floor is 0.50 in the channel token's own atomic units. EURe (the hook's default
     // currency) has 18 decimals, so its floor is 5×10^17 — the regression this guards against
     // hardcoded the 6-decimal USDC figure, which made every EURe deposit one-search-sized and
-    // prompted the wallet on every paid call.
+    // prompted the wallet on every paid call. The strategy is chain-aware (the 2026-12
+    // re-deposit fix), so every floor case runs against an unfunded chain read — the branch
+    // where the floor itself is the answer. The funded-channel veto has its own test below.
     it("deposit strategy floors deposits/top-ups at 0.50 of the channel token, ignoring the SDK's smaller default", async () => {
       // A fresh Response per call: this test runs two hooks, and a Response body is single-use.
       vi.stubGlobal(
@@ -188,18 +206,24 @@ describe("useX402Chat", () => {
       await act(async () => {
         await eure.result.current.sendMessage([{ role: "user", content: "Hi" }]);
       });
-      const eureStrategy = mockBatchSettlementEvmScheme.mock.calls[0][1].depositStrategy as (ctx: {
-        minimumDepositAmount: string;
-      }) => string;
+      const eureStrategy = mockBatchSettlementEvmScheme.mock.calls[0][1].depositStrategy as (
+        context: BatchSettlementDepositStrategyContext,
+      ) => Promise<string | false>;
+      // The strategy reads the chain before answering; an unfunded channel is the case
+      // where the floor is the answer.
+      const unfunded = () => mockReadChannelBalanceAndTotalClaimed.mockResolvedValueOnce([0n, 0n] as const);
 
       // Below the floor (the SDK's own ~1-3 cent default, or a single search's minimum):
       // clamp up to 0.50 EURe = 5×10^17 atomic.
-      expect(eureStrategy({ minimumDepositAmount: "10000000000000000" })).toBe("500000000000000000");
+      unfunded();
+      expect(await eureStrategy(depositContext("10000000000000000"))).toBe("500000000000000000");
       // Above the floor (an unusually expensive top-up): the SDK requires >= this amount,
       // so it must be respected, not clamped down.
-      expect(eureStrategy({ minimumDepositAmount: "600000000000000000" })).toBe("600000000000000000");
+      unfunded();
+      expect(await eureStrategy(depositContext("600000000000000000"))).toBe("600000000000000000");
       // Exactly at the floor: either value is correct; assert it's still >= minimum.
-      expect(BigInt(eureStrategy({ minimumDepositAmount: "500000000000000000" }))).toBeGreaterThanOrEqual(
+      unfunded();
+      expect(BigInt(await eureStrategy(depositContext("500000000000000000")))).toBeGreaterThanOrEqual(
         500_000_000_000_000_000n,
       );
 
@@ -208,10 +232,45 @@ describe("useX402Chat", () => {
       await act(async () => {
         await usdc.result.current.sendMessage([{ role: "user", content: "Hi" }]);
       });
-      const usdcStrategy = mockBatchSettlementEvmScheme.mock.calls[1][1].depositStrategy as (ctx: {
-        minimumDepositAmount: string;
-      }) => string;
-      expect(usdcStrategy({ minimumDepositAmount: "15000" })).toBe("500000");
+      const usdcStrategy = mockBatchSettlementEvmScheme.mock.calls[1][1].depositStrategy as (
+        context: BatchSettlementDepositStrategyContext,
+      ) => Promise<string | false>;
+      unfunded();
+      expect(await usdcStrategy(depositContext("15000"))).toBe("500000");
+    });
+
+    // The wiring half of the 2026-12 re-deposit fix: the strategy the hook registers must
+    // consult the chain before a deposit is signed — a funded channel vetoes the deposit and
+    // repairs the cached record (the incident: 13 × 0.5 EURe onto a channel holding 5.28).
+    it("vetoes a deposit onto an already-funded channel and repairs the cached record", async () => {
+      vi.stubGlobal(
+        "fetch",
+        vi
+          .fn()
+          .mockImplementation(() => Promise.resolve(new Response(JSON.stringify({ content: "hi" }), { status: 200 }))),
+      );
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+      const { result } = renderHook(() => useX402Chat(NETWORK));
+      await act(async () => {
+        await result.current.sendMessage([{ role: "user", content: "Hi" }]);
+      });
+      const strategy = mockBatchSettlementEvmScheme.mock.calls[0][1].depositStrategy as (
+        context: BatchSettlementDepositStrategyContext,
+      ) => Promise<string | false>;
+
+      // The default chain mock answers with a funded channel: [1_000_000, 0].
+      const answer = await strategy(depositContext("10000000000000000"));
+
+      expect(answer).toBe(false);
+      const record = JSON.parse(window.localStorage.getItem(`x402-channel:${CHANNEL_ID}`)!) as Record<string, string>;
+      expect(record.balance).toBe("1000000");
+      expect(record.totalClaimed).toBe("0");
+      // The local cumulative (5000) leads the chain's totalClaimed (0) and is kept — the
+      // facilitator claims in batches, so totalClaimed legitimately lags.
+      expect(record.chargedCumulativeAmount).toBe("5000");
+      expect(warn).toHaveBeenCalledTimes(1);
+      warn.mockRestore();
     });
 
     it("reuses the same delegated voucher signer across multiple messages", async () => {

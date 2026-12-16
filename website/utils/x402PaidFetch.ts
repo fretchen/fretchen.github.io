@@ -264,17 +264,71 @@ export async function readFundableTokens(
 }
 
 /**
- * Custom deposit sizing: always deposit/top-up to at least `minimumDepositAtomic(currency)`,
- * regardless of the SDK's default multiplier-of-ceiling formula — see that function's
- * comment for why a fixed floor is the right lever here, not `depositPolicy.depositMultiplier`
- * (which would still scale with the ceiling rather than decoupling from it).
- * `minimumDepositAmount` is the true minimum the SDK needs for the top-up in progress; the
- * SDK requires the returned amount be >= it, so it's respected as a floor of its own.
+ * Custom deposit sizing, made chain-aware: always deposit/top-up to at least
+ * `minimumDepositAtomic(currency)`, regardless of the SDK's default multiplier-of-ceiling
+ * formula — see that function's comment for why a fixed floor is the right lever here, not
+ * `depositPolicy.depositMultiplier` (which would still scale with the ceiling rather than
+ * decoupling from it). `minimumDepositAmount` is the true minimum the SDK needs for the
+ * top-up in progress; the SDK requires the returned amount be >= it, so it's respected as a
+ * floor of its own.
+ *
+ * **The chain check is the 2026-12 re-deposit fix.** The SDK invokes this hook exactly when
+ * it has decided the cached record needs a deposit — and that decision reads the cache
+ * alone, never the chain (an existing-but-stale record never triggers its `recoverChannel`),
+ * while the cache's only writer drops the whole settle update on a cumulative mismatch. A
+ * record that missed one settle response is therefore wedged forever and re-deposits the
+ * floor onto a funded channel once per session: 13 × 0.5 EURe onto a channel already holding
+ * 5.28, in the incident that named this fix. So before answering, read the channel's real
+ * state; when the on-chain escrow already covers the pending cumulative (the same check the
+ * seller verifies the voucher against), repair the record — `resyncFromChain`'s semantics:
+ * adopt the chain's balance/totalClaimed, keep a leading local cumulative because the cron
+ * claims in batches and `totalClaimed` legitimately lags — and return `false`, the SDK's
+ * documented skip, which builds a voucher-only payload: no deposit, no wallet prompt.
+ *
+ * - Fail-open: an RPC error answers the SDK's deposit question as asked — a flaky RPC must
+ *   never block a paid call.
+ * - A zero on-chain balance deposits as asked: either genuinely unfunded, or a record that
+ *   belongs to another network (see `resyncFromChain` on why that is not "fiction").
+ * - Wrinkle, accepted: the vetoed call's voucher is built with the pre-repair cumulative.
+ *   If the record's cumulative was also stale-low, that call collects one corrective 402
+ *   and self-heals (the signer below carries `readContract`); the balance-only staleness —
+ *   the observed incident — succeeds outright.
  */
-function depositStrategyFor(floor: bigint): (context: BatchSettlementDepositStrategyContext) => string {
-  return (context) => {
+function depositStrategyFor(
+  floor: bigint,
+  chainRead: (channelId: `0x${string}`) => Promise<readonly [bigint, bigint]>,
+  storage: WebStorageClientChannelStorage,
+): (context: BatchSettlementDepositStrategyContext) => Promise<string | false> {
+  return async (context) => {
     const required = BigInt(context.minimumDepositAmount);
-    return (required > floor ? required : floor).toString();
+    const deposit = (required > floor ? required : floor).toString();
+
+    let chainBalance: bigint;
+    let chainTotalClaimed: bigint;
+    try {
+      [chainBalance, chainTotalClaimed] = await chainRead(context.channelId);
+    } catch {
+      return deposit;
+    }
+    if (chainBalance === 0n) {
+      return deposit;
+    }
+    if (chainBalance >= BigInt(context.maxClaimableAmount)) {
+      const localCumulative = BigInt(context.clientContext.chargedCumulativeAmount ?? "0");
+      const cumulative = localCumulative > chainTotalClaimed ? localCumulative : chainTotalClaimed;
+      await storage.set(context.channelId.toLowerCase(), {
+        ...context.clientContext,
+        balance: chainBalance.toString(),
+        totalClaimed: chainTotalClaimed.toString(),
+        chargedCumulativeAmount: cumulative.toString(),
+      });
+      console.warn(
+        `x402: skipped a ${deposit}-unit deposit onto a channel the chain already funds ` +
+          `(on-chain balance ${chainBalance}) — the cached record said it was needed, and is now repaired.`,
+      );
+      return false;
+    }
+    return deposit;
   };
 }
 
@@ -464,6 +518,9 @@ export async function createPaidFetch({
   // Tagged with the network so a zero on-chain balance can be read as "this channel is fiction"
   // rather than "this channel is on another chain" — see resyncFromChain.
   const storage = new WebStorageClientChannelStorage(window.localStorage, network);
+  // One chain-read closure, shared by the deposit veto below and the drained-channel resync:
+  // both are the same question — "what does the chain actually hold for this channel?"
+  const chainRead = (channelId: `0x${string}`) => readChannelBalanceAndTotalClaimed(signer, channelId);
   // Delegate voucher signing to a persisted local key so only the deposit/top-up prompts the
   // real wallet — see getOrCreateVoucherSigner's doc comment. The deposit floor follows the
   // channel's currency: a USDC channel escrows $0.50, an EURe one 0.50 EURe.
@@ -471,7 +528,7 @@ export async function createPaidFetch({
   const scheme = new BatchSettlementEvmScheme(signer, {
     storage,
     voucherSigner,
-    depositStrategy: depositStrategyFor(minimumDepositAtomic(currency)),
+    depositStrategy: depositStrategyFor(minimumDepositAtomic(currency), chainRead, storage),
   });
 
   // The selector picks the entry in `currency` among what the spend controls let through (see
@@ -525,7 +582,7 @@ export async function createPaidFetch({
       //
       // Once only: looping here would re-read on every pass if the true problem were something
       // else.
-      await storage.resyncFromChain((id) => readChannelBalanceAndTotalClaimed(signer, id));
+      await storage.resyncFromChain(chainRead);
       onTopUp?.();
       response = await fetchWithPayment(input, init);
       // Same rule as above: the retry can land on the resource's own refusal just as easily.

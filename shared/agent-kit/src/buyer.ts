@@ -31,6 +31,7 @@ import { x402Client, wrapFetchWithPayment } from "@x402/fetch";
 import { toClientEvmSigner } from "@x402/evm";
 import {
   BatchSettlementEvmScheme,
+  readChannelBalanceAndTotalClaimed,
   type BatchSettlementClientContext,
   type BatchSettlementDepositStrategyContext,
   type ClientChannelStorage,
@@ -99,14 +100,63 @@ export function selectBuyerToken(
   );
 }
 
-function depositStrategyFor(
+/**
+ * Custom deposit sizing, made chain-aware — the twin of `depositStrategyFor` in
+ * `website/utils/x402PaidFetch.ts` (keep the two in sync; that file carries the long
+ * reasoning). The SDK calls this hook exactly when it has decided the cached record needs
+ * a deposit, and that decision reads the cache alone, never the chain — while the cache's
+ * only writer drops the whole settle update on a cumulative mismatch, so a record that
+ * missed one settle response is wedged forever and re-deposits the floor onto a funded
+ * channel once per session (13 × 0.5 EURe onto a channel already holding 5.28, Base
+ * mainnet, 2026-12). Before answering, read the channel's real state: when the on-chain
+ * escrow already covers the pending cumulative, repair the record — the chain's
+ * balance/totalClaimed adopted, the local cumulative kept when it leads (the cron claims
+ * in batches, so on-chain `totalClaimed` legitimately lags), floored at `totalClaimed`
+ * otherwise — and return `false`, the SDK's documented skip: a voucher-only payload, no
+ * deposit, no wasted escrow. Fail-open on RPC errors (a flaky RPC must not block a paid
+ * call); a zero on-chain balance deposits as asked (genuinely unfunded — the backend keys
+ * one channel per token, so the wrong-network ambiguity the website wrapper guards
+ * against cannot arise here).
+ *
+ * Exported because the dependents' tests exercise it directly, like SpendLedger.
+ */
+export function depositStrategyFor(
   token: SettlementTokenInfo,
   depositFloor: number,
-): (context: BatchSettlementDepositStrategyContext) => string {
+  chainRead: (channelId: `0x${string}`) => Promise<readonly [bigint, bigint]>,
+  storage: StoreChannelStorage,
+): (context: BatchSettlementDepositStrategyContext) => Promise<string | false> {
   const floor = unitsToAtomic(depositFloor, token.decimals);
-  return (context) => {
+  return async (context) => {
     const required = BigInt(context.minimumDepositAmount);
-    return (required > floor ? required : floor).toString();
+    const deposit = (required > floor ? required : floor).toString();
+
+    let chainBalance: bigint;
+    let chainTotalClaimed: bigint;
+    try {
+      [chainBalance, chainTotalClaimed] = await chainRead(context.channelId);
+    } catch {
+      return deposit;
+    }
+    if (chainBalance === 0n) {
+      return deposit;
+    }
+    if (chainBalance >= BigInt(context.maxClaimableAmount)) {
+      const localCumulative = BigInt(context.clientContext.chargedCumulativeAmount ?? "0");
+      const cumulative = localCumulative > chainTotalClaimed ? localCumulative : chainTotalClaimed;
+      await storage.set(context.channelId.toLowerCase(), {
+        ...context.clientContext,
+        balance: chainBalance.toString(),
+        totalClaimed: chainTotalClaimed.toString(),
+        chargedCumulativeAmount: cumulative.toString(),
+      });
+      console.warn(
+        `x402: skipped a ${deposit}-unit deposit onto a channel the chain already funds ` +
+          `(on-chain balance ${chainBalance}) — the cached record said it was needed, and is now repaired.`,
+      );
+      return false;
+    }
+    return deposit;
   };
 }
 
@@ -252,9 +302,12 @@ export async function createBuyer(opts: BuyerOpts): Promise<Buyer> {
   const storage = new StoreChannelStorage(opts.store, token.address, channelPrefix);
   await storage.hydrate();
 
+  // One chain-read closure for the deposit veto — same question the website twin asks:
+  // "what does the chain actually hold for this channel?"
+  const chainRead = (channelId: `0x${string}`) => readChannelBalanceAndTotalClaimed(signer, channelId);
   const scheme = new BatchSettlementEvmScheme(signer, {
     storage,
-    depositStrategy: depositStrategyFor(token, depositFloor),
+    depositStrategy: depositStrategyFor(token, depositFloor, chainRead, storage),
   });
   const client = new x402Client(preferAsset(token));
   // Allowlist every settlement token on Base, one whole token per payment in its own decimals

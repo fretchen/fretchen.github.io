@@ -34,6 +34,24 @@ export const slugify = (vendor: string): string => vendor.toLowerCase().replace(
 /** Weakness class of a finding — the bounded enum ot_digest's prompt contracts on. */
 export type OtWeakness = "identity" | "ota" | "cloud" | "local" | "exposure" | "unknown";
 
+/** OWASP OT Top 10 2025 category (ot.owasp.org/v/2025) — MIRRORED from
+ *  ot_digest/digest-config.ts (OT_TOP10 / OT_TOP10_LABELS) — keep in sync. */
+export type OtTop10 = "OT-1" | "OT-2" | "OT-3" | "OT-4" | "OT-5" | "OT-6" | "OT-7" | "OT-8" | "OT-9" | "OT-10";
+
+/** Plain-language labels for the OT Top 10 codes — MIRRORED from ot_digest/digest-config.ts. */
+export const OT_TOP10_LABELS: Record<OtTop10, string> = {
+  "OT-1": "unknown assets / unmanaged external access",
+  "OT-2": "devices with known vulnerabilities",
+  "OT-3": "supply-chain management",
+  "OT-4": "loss of availability",
+  "OT-5": "insufficient access control",
+  "OT-6": "missing incident detection/reaction",
+  "OT-7": "broken zones and conduits",
+  "OT-8": "missing awareness",
+  "OT-9": "insecure components/protocols",
+  "OT-10": "missing hardening",
+};
+
 export interface OtFinding {
   title: string;
   /** The manufacturer, e.g. "Sungrow" — required by the digest prompt since schema v2; older
@@ -55,6 +73,9 @@ export interface OtFinding {
   /** YYYY-MM-DD of the publication. */
   date: string;
   weakness: OtWeakness;
+  /** OWASP OT Top 10 2025 category this finding exemplifies. Optional: findings stored before
+   *  the field existed don't have it. Mirrors ot_digest/store.ts DigestFinding.otTop10. */
+  otTop10?: OtTop10;
   /** Whether a coordinated fleet/blackout scenario is conceivable. */
   fleetScenario: boolean | "unclear";
   /** Known active exploitation (CISA KEV / in-the-wild reports), not just a disclosure. */

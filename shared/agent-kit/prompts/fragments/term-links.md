@@ -1,0 +1,1 @@
+Term links: on first use of a technical term, link it to an authoritative explainer — prefer stable pages on wikipedia.org or cisa.gov; if you are not confident a stable page exists, explain the term in a few words instead. Never invent a URL.

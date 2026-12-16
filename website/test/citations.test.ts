@@ -135,4 +135,30 @@ describe("linkifyCitations", () => {
     expect(md).toBe("a [1](cite:0) b [2](cite:1)");
     expect(cites.size).toBe(2);
   });
+
+  it("linkifies bare advisory ids in prose when the id is in the index", () => {
+    const index = buildCitationIndex([
+      finding(),
+      finding({ title: "CVE-2018-7900 gateway leak", cveIds: ["CVE-2018-7900"] }),
+    ]);
+    const { md, cites } = linkifyCitations(
+      "The record CVE-2018-7900 marks the start; later CVE-2026-80304. Unknown CVE-1900-0001 stays plain.",
+      index,
+    );
+    expect(md).toBe(
+      "The record [CVE-2018-7900](cite:0) marks the start; later [CVE-2026-80304](cite:1). Unknown CVE-1900-0001 stays plain.",
+    );
+    expect(cites.get("cite:0")?.entity.title).toContain("CVE-2018-7900");
+  });
+
+  it("does not linkify ids inside urls or inside already-cited bracket tokens", () => {
+    const index = buildCitationIndex([finding()]);
+    const { md } = linkifyCitations(
+      "see https://nvd.nist.gov/vuln/detail/CVE-2026-80304 and ?id=CVE-2026-80304 plus [CVE-2026-80304]",
+      index,
+    );
+    expect(md).toBe(
+      "see https://nvd.nist.gov/vuln/detail/CVE-2026-80304 and ?id=CVE-2026-80304 plus [CVE-2026-80304](cite:0)",
+    );
+  });
 });

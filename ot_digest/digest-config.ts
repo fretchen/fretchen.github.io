@@ -71,6 +71,24 @@ const OT_LISTING_URLS = new Set([
 
 const OT_WEAKNESSES = ["identity", "ota", "cloud", "local", "exposure", "unknown"] as const;
 
+/** OWASP OT Top 10 2025 codes (ot.owasp.org/v/2025) — the enum the OT prompt contracts on.
+ *  Labels are MIRRORED in website/utils/otApi.ts (OT_TOP10_LABELS) — keep in sync. */
+export const OT_TOP10 = ["OT-1", "OT-2", "OT-3", "OT-4", "OT-5", "OT-6", "OT-7", "OT-8", "OT-9", "OT-10"] as const;
+
+/** Plain-language labels for the OT Top 10 codes — the raw codes are jargon for the audience. */
+export const OT_TOP10_LABELS: Record<(typeof OT_TOP10)[number], string> = {
+  "OT-1": "unknown assets / unmanaged external access",
+  "OT-2": "devices with known vulnerabilities",
+  "OT-3": "supply-chain management",
+  "OT-4": "loss of availability",
+  "OT-5": "insufficient access control",
+  "OT-6": "missing incident detection/reaction",
+  "OT-7": "broken zones and conduits",
+  "OT-8": "missing awareness",
+  "OT-9": "insecure components/protocols",
+  "OT-10": "missing hardening",
+};
+
 /** The OT report_finding tool — one verified finding per call, committed during research.
  *  Descriptions stay terse: the serialized tool menu must fit the llm seller's byte cap; the
  *  field semantics (plain-language rules, citation discipline) live in prompts/digest.md. */
@@ -113,6 +131,12 @@ const otFindingTool: AgentTool = {
                 type: "string",
                 enum: [...OT_WEAKNESSES],
                 description: "The weakness class (see the prompt for their meanings).",
+              },
+              otTop10: {
+                type: "string",
+                enum: [...OT_TOP10],
+                description:
+                  "The OWASP OT Top 10 2025 category (ot.owasp.org/v/2025) this finding exemplifies — the single best fit. Optional.",
               },
               fleetScenario: {
                 enum: [true, false, "unclear"],

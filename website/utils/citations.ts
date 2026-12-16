@@ -129,32 +129,49 @@ export interface LinkifiedCitations<T> {
   cites: Map<string, { entity: T; label: string; url: string | null }>;
 }
 
+/** A bare advisory id in running text — not preceded by a word char, `/` or `=` so ids inside
+ *  URLs (`…/detail/CVE-…`, `?id=CVE-…`) are not touched. */
+const BARE_ID = new RegExp(`(?<![\\w/=])${ADVISORY_ID.source}`, "gi");
+
 /**
  * Rewrite a narrative's citations as `cite:` links so the whole text can go through a
  * markdown renderer (ReactMarkdown) and still render as citation chips: `[CVE-2025-0731]` ->
- * `[CVE-2025-0731](cite:0)`, a resolvable `[label](url)` -> `[label](cite:1)`. Unknown
- * tokens stay untouched (plain text / ordinary markdown link). `supLabels` renders the
- * link text as the bare citation number for the sup variant.
+ * `[CVE-2025-0731](cite:0)`, a resolvable `[label](url)` -> `[label](cite:1)`, AND bare ids in
+ * prose (`…the record CVE-2018-7900 shows…` -> `…the record [CVE-2018-7900](cite:2) shows…`) when
+ * the id is known to the index — models often name an id without brackets. Unknown tokens stay
+ * untouched (plain text / ordinary markdown link). `supLabels` renders the link text as the
+ * bare citation number for the sup variant.
  */
 export function linkifyCitations<T>(text: string, index: Map<string, T>, supLabels = false): LinkifiedCitations<T> {
   const cites = new Map<string, { entity: T; label: string; url: string | null }>();
   let n = 0;
+  const emitCite = (label: string, entity: T, url: string | null): string => {
+    const key = `cite:${n}`;
+    cites.set(key, { entity, label, url });
+    n += 1;
+    return `[${supLabels ? String(n) : label}](${key})`;
+  };
+  // bare ids only in the gaps BETWEEN [..](..)/[..] tokens, so nothing is linkified twice
+  const linkifyBareIds = (gap: string): string =>
+    gap.replace(BARE_ID, (id) => {
+      const entity = index.get(id.toUpperCase());
+      return entity ? emitCite(id.toUpperCase(), entity, null) : id;
+    });
   const token = new RegExp(TOKEN.source, "g");
-  const md = text.replace(token, (whole, label?: string, url?: string, bracket?: string) => {
+  let md = "";
+  let last = 0;
+  for (const match of text.matchAll(token)) {
+    md += linkifyBareIds(text.slice(last, match.index));
+    const [whole, label, url, bracket] = match;
     const lab = label ?? bracket ?? "";
     const ids = idsOf(lab);
     const entity =
       url !== undefined
         ? (index.get(normalizeUrlKey(url)) ?? ids.map((id) => index.get(id)).find((e) => e !== undefined))
         : ids.map((id) => index.get(id)).find((e) => e !== undefined);
-    if (entity && (url !== undefined || ids.length > 0)) {
-      const key = `cite:${n}`;
-      const display = supLabels ? String(n + 1) : lab;
-      n += 1;
-      cites.set(key, { entity, label: lab, url: url ?? null });
-      return `[${display}](${key})`;
-    }
-    return whole;
-  });
+    md += entity && (url !== undefined || ids.length > 0) ? emitCite(lab, entity, url ?? null) : whole;
+    last = match.index + whole.length;
+  }
+  md += linkifyBareIds(text.slice(last));
   return { md, cites };
 }

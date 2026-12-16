@@ -5,7 +5,7 @@
  */
 import { describe, it, expect, vi } from "vitest";
 import { makeFindingValidator, renderMarkdown, runDigest } from "../digest.js";
-import { fiConfig, otConfig, type FiFinding } from "../digest-config.js";
+import { fiConfig, otConfig, OT_TOP10, type FiFinding } from "../digest-config.js";
 import { StoreChannelStorage, type Buyer } from "../buyer.js";
 import { PAID_TOOLS } from "../agent.js";
 import { noteFindingsTool } from "@fretchen/notes";
@@ -652,6 +652,21 @@ describe("renderMarkdown", () => {
   });
 });
 
+describe("OT finding tool schema", () => {
+  it("contracts the OWASP OT Top 10 2025 enum as an optional otTop10 field (FI stays OT-free)", () => {
+    const findingProps = (config: typeof otConfig) =>
+      (config.findingTool.function.parameters as any).properties.findings.items.properties as Record<
+        string,
+        { enum?: string[] }
+      >;
+    const required = (config: typeof otConfig) =>
+      (config.findingTool.function.parameters as any).properties.findings.items.required as string[];
+    expect(findingProps(otConfig).otTop10.enum).toEqual([...OT_TOP10]);
+    expect(required(otConfig)).not.toContain("otTop10");
+    expect(findingProps(fiConfig).otTop10).toBeUndefined();
+  });
+});
+
 describe("tool-menu byte budget", () => {
   // The llm seller caps the serialized tools array (bunny_js/src/llm_schemas.ts
   // MAX_TOOLS_BYTES); the menu the loop actually sends is measured here, never guessed.
@@ -663,5 +678,33 @@ describe("tool-menu byte budget", () => {
       const bytes = JSON.stringify(menu).length;
       expect(bytes, `${config.id} menu is ${bytes} bytes`).toBeLessThanOrEqual(MAX_TOOLS_BYTES);
     }
+  });
+});
+
+describe("makeFindingValidator: free-text length caps", () => {
+  // The caps bound the stored prompt-injection surface: these fields ride the public
+  // artifacts AND the next run's ${KNOWN} prompt context (security review 2026-12-15, F2).
+  const base = {
+    title: "CVE-2026-1: Vendor product issue",
+    url: "https://example.com/advisory",
+    date: "2026-01-01",
+    weakness: "identity",
+    summary: "A factual summary.",
+  } as unknown as import("../store.js").DigestFinding;
+  const validate = () => makeFindingValidator(otConfig);
+
+  it("rejects over-length title, summary, product and vendor, naming the field and cap", () => {
+    const v = validate();
+    expect(() => v({ ...base, title: "x".repeat(301) })).toThrow(/finding title is 301 characters — cap is 300/);
+    expect(() => v({ ...base, summary: "s".repeat(301) })).toThrow(/finding summary is 301 characters — cap is 300/);
+    expect(() => v({ ...base, product: "p".repeat(121) })).toThrow(/finding product is 121 characters — cap is 120/);
+    expect(() => v({ ...base, vendor: "v".repeat(121) })).toThrow(/finding vendor is 121 characters — cap is 120/);
+  });
+
+  it("accepts at-cap fields and leaves uncapped optional fields alone", () => {
+    const v = validate();
+    expect(() => v({ ...base, title: "x".repeat(300), summary: "s".repeat(300) })).not.toThrow();
+    expect(() => v({ ...base, product: "p".repeat(120), vendor: "V".repeat(120) })).not.toThrow();
+    expect(() => v({ ...base, impact: "i".repeat(400) })).not.toThrow();
   });
 });

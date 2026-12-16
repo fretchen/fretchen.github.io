@@ -171,6 +171,23 @@ export function makeFindingValidator(config: DigestConfig): (args: unknown) => D
     } else if (f.fleetScenario === ("false" as unknown)) {
       f.fleetScenario = false;
     }
+    // Length caps on the free-text fields: they ride the public artifacts AND the next run's
+    // ${KNOWN} prompt context, so an unbounded field is prompt bloat and a stored
+    // prompt-injection surface at once (fetched web content shapes what the model writes).
+    const caps: { field: keyof DigestFinding; cap: number }[] = [
+      { field: "title", cap: 300 },
+      { field: "summary", cap: 300 },
+      { field: "product", cap: 120 },
+      { field: "vendor", cap: 120 },
+    ];
+    for (const { field, cap } of caps) {
+      const value = f[field];
+      if (typeof value === "string" && value.length > cap) {
+        throw new Error(
+          `finding ${String(field)} is ${value.length} characters — cap is ${cap}; report the essentials, not the padding`,
+        );
+      }
+    }
     config.validateFinding(f);
     // The report scope and the deep-dive vendor are stamped by the config, never trusted
     // from the model (a model-written vendor name would not match the dossier slug).

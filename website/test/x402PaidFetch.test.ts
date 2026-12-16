@@ -10,6 +10,8 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
+// Type-only: erased at runtime, so the vi.mock below never runs it.
+import type { BatchSettlementDepositStrategyContext } from "@x402/evm/batch-settlement/client";
 
 const mockRegister = vi.fn();
 const mockSetSpendControls = vi.fn();
@@ -271,6 +273,123 @@ describe("createPaidFetch", () => {
     await paidFetch("https://web-agent.fretchen.eu/search?q=x");
 
     expect(onTopUp).toHaveBeenCalledTimes(1);
+  });
+});
+
+/**
+ * The chain-aware deposit veto. The SDK decides top-ups from the cache alone, and its
+ * record updater (`updateChannelFromSettle`) drops the whole settle update on a cumulative
+ * mismatch — so a record that missed one settle response is wedged and asks the user to
+ * sign a deposit the channel's cap already covers, once per session. These tests pin OUR
+ * half of the remedy: before the strategy answers the SDK's "how big a deposit?", it reads
+ * the chain, repairs the record, and vetoes.
+ */
+describe("depositStrategyFor — chain truth before signing a deposit", () => {
+  /** The strategy exactly as createPaidFetch wires it, captured from the mocked scheme. */
+  async function buildStrategy() {
+    await makeClient();
+    const options = mockBatchSettlementEvmScheme.mock.calls.at(-1)![1] as {
+      depositStrategy: (context: BatchSettlementDepositStrategyContext) => Promise<string | false>;
+    };
+    if (!options.depositStrategy) {
+      throw new Error("createPaidFetch did not pass a depositStrategy");
+    }
+    return options.depositStrategy;
+  }
+
+  /** The context the SDK passes when it has decided the cached record needs a deposit. */
+  function depositContext(overrides: Record<string, unknown> = {}) {
+    return {
+      channelId: CHANNEL_ID,
+      // Local cumulative 5000 + a 1000-atomic request → the pending cumulative the seller checks.
+      maxClaimableAmount: "6000",
+      minimumDepositAmount: "1000",
+      currentBalance: "0",
+      requestAmount: "1000",
+      depositAmount: "500000",
+      clientContext: { balance: "0", totalClaimed: "0", chargedCumulativeAmount: "5000" },
+      ...overrides,
+    } as unknown as BatchSettlementDepositStrategyContext;
+  }
+
+  const stored = () => JSON.parse(window.localStorage.getItem(`x402-channel:${CHANNEL_ID}`)!) as Record<string, string>;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    window.localStorage.clear();
+  });
+
+  it("vetoes the deposit when the chain already covers the pending cumulative, and repairs the record", async () => {
+    // The wedge's shape: the cache says balance 0, the chain's cap holds 5.28 (atomic, USDC
+    // decimals) — a stale record must not cost the user a deposit.
+    seedChannel(NETWORK, { balance: "0", chargedCumulativeAmount: "5000" });
+    mockReadChannelBalanceAndTotalClaimed.mockResolvedValueOnce([5_280_000n, 3_000n] as const);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const strategy = await buildStrategy();
+
+    const answer = await strategy(depositContext());
+
+    // `false` is the SDK's documented skip: the payload becomes voucher-only, no deposit.
+    expect(answer).toBe(false);
+    const record = stored();
+    expect(record.balance).toBe("5280000");
+    expect(record.totalClaimed).toBe("3000");
+    // The local cumulative (5000) leads the chain's totalClaimed (3000) — kept, per
+    // resyncFromChain's lag rationale (the cron claims in batches, so totalClaimed lags).
+    expect(record.chargedCumulativeAmount).toBe("5000");
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+  });
+
+  it("floors a below-chain cumulative when repairing — a cumulative under totalClaimed is never valid", async () => {
+    // The SDK passes the record it just read as clientContext — here the seeded one says 1000.
+    seedChannel(NETWORK, { balance: "0", chargedCumulativeAmount: "1000" });
+    mockReadChannelBalanceAndTotalClaimed.mockResolvedValueOnce([5_280_000n, 3_000n] as const);
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const strategy = await buildStrategy();
+
+    await strategy(
+      depositContext({
+        clientContext: { balance: "0", totalClaimed: "0", chargedCumulativeAmount: "1000" },
+      }),
+    );
+
+    expect(stored().chargedCumulativeAmount).toBe("3000");
+    vi.restoreAllMocks();
+  });
+
+  it("answers the floor when the chain is genuinely short of the pending cumulative", async () => {
+    seedChannel(NETWORK, { balance: "0" });
+    // 4000 on-chain < the 6000 the call needs → a real top-up: answer the 0.50 floor.
+    mockReadChannelBalanceAndTotalClaimed.mockResolvedValueOnce([4_000n, 1_000n] as const);
+    const strategy = await buildStrategy();
+
+    const answer = await strategy(depositContext());
+
+    expect(answer).toBe("500000");
+    expect(stored().balance).toBe("0");
+  });
+
+  it("fails open on an RPC error — the deposit proceeds as the SDK asked", async () => {
+    seedChannel(NETWORK, { balance: "0" });
+    mockReadChannelBalanceAndTotalClaimed.mockRejectedValueOnce(new Error("RPC down"));
+    const strategy = await buildStrategy();
+
+    const answer = await strategy(depositContext());
+
+    expect(answer).toBe("500000");
+    expect(stored().balance).toBe("0");
+  });
+
+  it("deposits when the chain balance is zero — genuinely unfunded, or another network's record", async () => {
+    seedChannel(NETWORK, { balance: "0" });
+    mockReadChannelBalanceAndTotalClaimed.mockResolvedValueOnce([0n, 0n] as const);
+    const strategy = await buildStrategy();
+
+    const answer = await strategy(depositContext());
+
+    expect(answer).toBe("500000");
+    expect(stored().balance).toBe("0");
   });
 });
 

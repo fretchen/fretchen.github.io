@@ -680,3 +680,31 @@ describe("tool-menu byte budget", () => {
     }
   });
 });
+
+describe("makeFindingValidator: free-text length caps", () => {
+  // The caps bound the stored prompt-injection surface: these fields ride the public
+  // artifacts AND the next run's ${KNOWN} prompt context (security review 2026-12-15, F2).
+  const base = {
+    title: "CVE-2026-1: Vendor product issue",
+    url: "https://example.com/advisory",
+    date: "2026-01-01",
+    weakness: "identity",
+    summary: "A factual summary.",
+  } as unknown as import("../store.js").DigestFinding;
+  const validate = () => makeFindingValidator(otConfig);
+
+  it("rejects over-length title, summary, product and vendor, naming the field and cap", () => {
+    const v = validate();
+    expect(() => v({ ...base, title: "x".repeat(301) })).toThrow(/finding title is 301 characters — cap is 300/);
+    expect(() => v({ ...base, summary: "s".repeat(301) })).toThrow(/finding summary is 301 characters — cap is 300/);
+    expect(() => v({ ...base, product: "p".repeat(121) })).toThrow(/finding product is 121 characters — cap is 120/);
+    expect(() => v({ ...base, vendor: "v".repeat(121) })).toThrow(/finding vendor is 121 characters — cap is 120/);
+  });
+
+  it("accepts at-cap fields and leaves uncapped optional fields alone", () => {
+    const v = validate();
+    expect(() => v({ ...base, title: "x".repeat(300), summary: "s".repeat(300) })).not.toThrow();
+    expect(() => v({ ...base, product: "p".repeat(120), vendor: "V".repeat(120) })).not.toThrow();
+    expect(() => v({ ...base, impact: "i".repeat(400) })).not.toThrow();
+  });
+});

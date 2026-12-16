@@ -189,9 +189,10 @@ describe("useX402Chat", () => {
     // The floor is 0.50 in the channel token's own atomic units. EURe (the hook's default
     // currency) has 18 decimals, so its floor is 5×10^17 — the regression this guards against
     // hardcoded the 6-decimal USDC figure, which made every EURe deposit one-search-sized and
-    // prompted the wallet on every paid call. The strategy is chain-aware (the 2026-12
-    // re-deposit fix), so every floor case runs against an unfunded chain read — the branch
-    // where the floor itself is the answer. The funded-channel veto has its own test below.
+    // prompted the wallet on every paid call. The strategy is chain-aware (see
+    // depositStrategyFor in x402PaidFetch.ts), so every floor case runs against an unfunded
+    // chain read — the branch where the floor itself is the answer. The covered-cap veto has
+    // its own test below.
     it("deposit strategy floors deposits/top-ups at 0.50 of the channel token, ignoring the SDK's smaller default", async () => {
       // A fresh Response per call: this test runs two hooks, and a Response body is single-use.
       vi.stubGlobal(
@@ -239,10 +240,10 @@ describe("useX402Chat", () => {
       expect(await usdcStrategy(depositContext("15000"))).toBe("500000");
     });
 
-    // The wiring half of the 2026-12 re-deposit fix: the strategy the hook registers must
-    // consult the chain before a deposit is signed — a funded channel vetoes the deposit and
-    // repairs the cached record (the incident: 13 × 0.5 EURe onto a channel holding 5.28).
-    it("vetoes a deposit onto an already-funded channel and repairs the cached record", async () => {
+    // The wiring half of the deposit veto: the strategy the hook registers must consult
+    // the chain before a deposit is signed — when the channel's on-chain cap already covers
+    // the pending cumulative, the deposit is vetoed and the cached record repaired.
+    it("vetoes a deposit the chain's cap already covers, and repairs the cached record", async () => {
       vi.stubGlobal(
         "fetch",
         vi
@@ -259,7 +260,8 @@ describe("useX402Chat", () => {
         context: BatchSettlementDepositStrategyContext,
       ) => Promise<string | false>;
 
-      // The default chain mock answers with a funded channel: [1_000_000, 0].
+      // The default chain mock answers with [1_000_000, 0] — a cap far above the pending
+      // cumulative (6000).
       const answer = await strategy(depositContext("10000000000000000"));
 
       expect(answer).toBe(false);

@@ -272,18 +272,25 @@ export async function readFundableTokens(
  * top-up in progress; the SDK requires the returned amount be >= it, so it's respected as a
  * floor of its own.
  *
- * **The chain check is the 2026-12 re-deposit fix.** The SDK invokes this hook exactly when
- * it has decided the cached record needs a deposit — and that decision reads the cache
- * alone, never the chain (an existing-but-stale record never triggers its `recoverChannel`),
- * while the cache's only writer drops the whole settle update on a cumulative mismatch. A
- * record that missed one settle response is therefore wedged forever and re-deposits the
- * floor onto a funded channel once per session: 13 × 0.5 EURe onto a channel already holding
- * 5.28, in the incident that named this fix. So before answering, read the channel's real
- * state; when the on-chain escrow already covers the pending cumulative (the same check the
- * seller verifies the voucher against), repair the record — `resyncFromChain`'s semantics:
- * adopt the chain's balance/totalClaimed, keep a leading local cumulative because the cron
- * claims in batches and `totalClaimed` legitimately lags — and return `false`, the SDK's
- * documented skip, which builds a voucher-only payload: no deposit, no wallet prompt.
+ * **The chain check vetoes deposits the cap already covers.** The SDK invokes this hook
+ * exactly when it has decided the cached record needs a deposit — and that decision reads
+ * the cache alone, never the chain (an existing-but-stale record never triggers its
+ * `recoverChannel`), while the cache's only writer, `updateChannelFromSettle`, drops the
+ * whole settle update on a cumulative mismatch. A record that missed one settle response
+ * is therefore wedged, and every session after that asks the user to sign a deposit the
+ * channel did not need — prompt friction and parked capital, not a loss (the channel cron
+ * refunds idle remainders, and real usage consumes the rest).
+ *
+ * Coordinates matter here, because the contract's fields are easy to misread:
+ * `channels()` returns `[balance, totalClaimed]`, where `balance` is the channel's
+ * **claimable cap** (deposits − refunds), not the escrow held — the escrow is
+ * `cap − totalClaimed`. The seller's own voucher check is
+ * `totalClaimed < maxClaimableAmount <= balance`, so a pending cumulative that fits under
+ * the on-chain cap needs no deposit. When it fits, repair the record —
+ * `resyncFromChain`'s semantics: adopt the chain's balance/totalClaimed, keep a leading
+ * local cumulative because the facilitator claims in batches and `totalClaimed`
+ * legitimately lags — and return `false`, the SDK's voucher-only skip, which builds a
+ * payload with no deposit and no wallet prompt.
  *
  * - Fail-open: an RPC error answers the SDK's deposit question as asked — a flaky RPC must
  *   never block a paid call.
@@ -291,8 +298,8 @@ export async function readFundableTokens(
  *   belongs to another network (see `resyncFromChain` on why that is not "fiction").
  * - Wrinkle, accepted: the vetoed call's voucher is built with the pre-repair cumulative.
  *   If the record's cumulative was also stale-low, that call collects one corrective 402
- *   and self-heals (the signer below carries `readContract`); the balance-only staleness —
- *   the observed incident — succeeds outright.
+ *   and self-heals (the signer below carries `readContract`); balance-only staleness
+ *   succeeds outright.
  */
 function depositStrategyFor(
   floor: bigint,
@@ -323,8 +330,8 @@ function depositStrategyFor(
         chargedCumulativeAmount: cumulative.toString(),
       });
       console.warn(
-        `x402: skipped a ${deposit}-unit deposit onto a channel the chain already funds ` +
-          `(on-chain balance ${chainBalance}) — the cached record said it was needed, and is now repaired.`,
+        `x402: skipped a ${deposit}-unit deposit the channel's on-chain cap already covers ` +
+          `(cap ${chainBalance}) — the cached record said it was needed, and is now repaired.`,
       );
       return false;
     }

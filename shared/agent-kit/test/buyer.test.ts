@@ -4,13 +4,10 @@
  * applied to an 18-decimal token (a wrong-by-10^12 cap), which is exactly the trap the
  * chain-utils registry warns about.
  */
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect } from "vitest";
 import { getSettlementTokens, type SettlementTokenInfo } from "@fretchen/chain-utils";
-// Type-only: erased at runtime.
-import type { BatchSettlementDepositStrategyContext } from "@x402/evm/batch-settlement/client";
 import {
   channelKey,
-  depositStrategyFor,
   selectBuyerToken,
   SpendLedger,
   StoreChannelStorage,
@@ -333,135 +330,5 @@ describe("SpendLedger in an 18-decimal token", () => {
       channelKey(CHANNEL_PREFIX, token.address, "0xaaa"),
       channelKey(CHANNEL_PREFIX, token.address, "0xbbb"),
     ]);
-  });
-});
-
-/**
- * The chain-aware deposit veto — the twin of the website buyer's tests
- * (website/test/x402PaidFetch.test.ts, same describe there): the SDK decides top-ups from
- * the cached record alone, and its record updater drops the whole settle update on a
- * cumulative mismatch, so a wedged record re-deposits the floor onto a funded channel once
- * per session (13 × 0.5 EURe onto 5.28, Base mainnet, 2026-12). The strategy reads the chain
- * before answering the SDK's "how big a deposit?", repairs the record, and vetoes.
- */
-describe("depositStrategyFor — chain truth before signing a deposit", () => {
-  const CHANNEL_ID = ("0x" + "ab".repeat(32)) as `0x${string}`;
-  /** 0.5 EURe, the deposit floor in this token's own 18 decimals. */
-  const EURE_FLOOR = 5n * 10n ** 17n;
-
-  /** The context the SDK passes once it has decided the cached record needs a deposit. */
-  function depositContext(overrides: Record<string, unknown> = {}) {
-    return {
-      channelId: CHANNEL_ID,
-      // Local cumulative 0.005 + a 0.001 request → the pending cumulative the seller checks.
-      maxClaimableAmount: "6000000000000000",
-      minimumDepositAmount: "1000000000000000",
-      currentBalance: "0",
-      requestAmount: "1000000000000000",
-      depositAmount: EURE_FLOOR.toString(),
-      clientContext: { balance: "0", totalClaimed: "0", chargedCumulativeAmount: "5000000000000000" },
-      ...overrides,
-    } as unknown as BatchSettlementDepositStrategyContext;
-  }
-
-  /** A storage seeded with the stale record the SDK read the context from. */
-  async function seededStorage(clientContext: Record<string, string>) {
-    const store = new MemoryStore();
-    const storage = new StoreChannelStorage(store, eure().address, CHANNEL_PREFIX);
-    await storage.set(CHANNEL_ID.toLowerCase(), clientContext as never);
-    return storage;
-  }
-
-  it("vetoes the deposit when the chain already covers the pending cumulative, and repairs the record", async () => {
-    // The incident's shape: cache says balance 0, chain holds 1 EURe against a 6000-atomic pending charge.
-    const storage = await seededStorage({
-      balance: "0",
-      totalClaimed: "0",
-      chargedCumulativeAmount: "5000000000000000",
-    });
-    const chainRead = vi.fn(() => Promise.resolve([10n ** 18n, 3n * 10n ** 15n] as const));
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const strategy = depositStrategyFor(eure(), DEPOSIT_FLOOR, chainRead, storage);
-
-    const answer = await strategy(depositContext());
-
-    expect(answer).toBe(false); // the SDK's documented skip → voucher-only payload
-    expect(chainRead).toHaveBeenCalledWith(CHANNEL_ID);
-    const record = (await storage.get(CHANNEL_ID.toLowerCase())) as Record<string, string>;
-    expect(record.balance).toBe((10n ** 18n).toString());
-    expect(record.totalClaimed).toBe((3n * 10n ** 15n).toString());
-    // The local cumulative (0.005 EURe) leads the chain's totalClaimed (0.003) — kept:
-    // claims are batched by the cron, so on-chain totalClaimed legitimately lags.
-    expect(record.chargedCumulativeAmount).toBe("5000000000000000");
-    expect(warn).toHaveBeenCalledTimes(1);
-    warn.mockRestore();
-  });
-
-  it("floors a below-chain cumulative when repairing — a cumulative under totalClaimed is never valid", async () => {
-    const storage = await seededStorage({
-      balance: "0",
-      totalClaimed: "0",
-      chargedCumulativeAmount: "1000000000000000",
-    });
-    const chainRead = vi.fn(() => Promise.resolve([10n ** 18n, 3n * 10n ** 15n] as const));
-    vi.spyOn(console, "warn").mockImplementation(() => {});
-    const strategy = depositStrategyFor(eure(), DEPOSIT_FLOOR, chainRead, storage);
-
-    await strategy(
-      depositContext({
-        clientContext: { balance: "0", totalClaimed: "0", chargedCumulativeAmount: "1000000000000000" },
-      }),
-    );
-
-    const record = (await storage.get(CHANNEL_ID.toLowerCase())) as Record<string, string>;
-    expect(record.chargedCumulativeAmount).toBe((3n * 10n ** 15n).toString());
-    vi.restoreAllMocks();
-  });
-
-  it("answers the floor when the chain is genuinely short of the pending cumulative", async () => {
-    const storage = await seededStorage({
-      balance: "0",
-      totalClaimed: "0",
-      chargedCumulativeAmount: "5000000000000000",
-    });
-    // 0.004 EURe on-chain < the 0.006 the call needs → a real top-up.
-    const chainRead = vi.fn(() => Promise.resolve([4n * 10n ** 15n, 1n * 10n ** 15n] as const));
-    const strategy = depositStrategyFor(eure(), DEPOSIT_FLOOR, chainRead, storage);
-
-    const answer = await strategy(depositContext());
-
-    expect(answer).toBe(EURE_FLOOR.toString());
-    const record = (await storage.get(CHANNEL_ID.toLowerCase())) as Record<string, string>;
-    expect(record.balance).toBe("0"); // no repair write — the deposit proceeds
-  });
-
-  it("fails open on an RPC error — the deposit proceeds as the SDK asked", async () => {
-    const storage = await seededStorage({
-      balance: "0",
-      totalClaimed: "0",
-      chargedCumulativeAmount: "5000000000000000",
-    });
-    const chainRead = vi.fn(() => Promise.reject(new Error("RPC down")));
-    const strategy = depositStrategyFor(eure(), DEPOSIT_FLOOR, chainRead, storage);
-
-    const answer = await strategy(depositContext());
-
-    expect(answer).toBe(EURE_FLOOR.toString());
-  });
-
-  it("deposits when the chain balance is zero — the channel is genuinely unfunded", async () => {
-    const storage = await seededStorage({
-      balance: "0",
-      totalClaimed: "0",
-      chargedCumulativeAmount: "5000000000000000",
-    });
-    const chainRead = vi.fn(() => Promise.resolve([0n, 0n] as const));
-    const strategy = depositStrategyFor(eure(), DEPOSIT_FLOOR, chainRead, storage);
-
-    const answer = await strategy(depositContext());
-
-    expect(answer).toBe(EURE_FLOOR.toString());
-    const record = (await storage.get(CHANNEL_ID.toLowerCase())) as Record<string, string>;
-    expect(record.balance).toBe("0");
   });
 });

@@ -277,12 +277,12 @@ describe("createPaidFetch", () => {
 });
 
 /**
- * The chain-aware deposit veto: the 2026-12-08 → 12-15 incident, where a stale-low cached
- * `balance` made the SDK sign 13 × 0.5 deposits onto a channel that already held 5.28
- * (Base mainnet, EURe). The SDK decides top-ups from the cache alone, and its record updater
- * drops the whole settle update on a cumulative mismatch — so a wedged record re-deposits
- * once per session forever. These tests pin OUR half of the remedy: before the strategy
- * answers the SDK's "how big a deposit?", it reads the chain, repairs the record, and vetoes.
+ * The chain-aware deposit veto. The SDK decides top-ups from the cache alone, and its
+ * record updater (`updateChannelFromSettle`) drops the whole settle update on a cumulative
+ * mismatch — so a record that missed one settle response is wedged and asks the user to
+ * sign a deposit the channel's cap already covers, once per session. These tests pin OUR
+ * half of the remedy: before the strategy answers the SDK's "how big a deposit?", it reads
+ * the chain, repairs the record, and vetoes.
  */
 describe("depositStrategyFor — chain truth before signing a deposit", () => {
   /** The strategy exactly as createPaidFetch wires it, captured from the mocked scheme. */
@@ -320,7 +320,8 @@ describe("depositStrategyFor — chain truth before signing a deposit", () => {
   });
 
   it("vetoes the deposit when the chain already covers the pending cumulative, and repairs the record", async () => {
-    // The incident's shape: cache says balance 0, chain holds 5.28 (atomic, USDC decimals).
+    // The wedge's shape: the cache says balance 0, the chain's cap holds 5.28 (atomic, USDC
+    // decimals) — a stale record must not cost the user a deposit.
     seedChannel(NETWORK, { balance: "0", chargedCumulativeAmount: "5000" });
     mockReadChannelBalanceAndTotalClaimed.mockResolvedValueOnce([5_280_000n, 3_000n] as const);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});

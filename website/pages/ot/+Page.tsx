@@ -361,23 +361,17 @@ export default function Page() {
   // The merged vendor index — one row per vendor with window findings OR a deep-dive dossier.
   // Window counts and dossier navigation belong to the same row: two stacked vendor lists with
   // two different counts and two buttons for the same action read as noise, not as two ideas.
-  const vendorRows = useMemo(() => {
-    const rows = new Map<string, { vendor: string; count: number; dossier: boolean }>();
-    for (const s of stats) {
-      rows.set(s.vendor, { vendor: s.vendor, count: s.count, dossier: false });
-    }
-    for (const e of deepdiveIndex.data ?? []) {
-      const row = rows.get(e.vendor);
-      if (row) {
-        row.dossier = true;
-      } else {
-        rows.set(e.vendor, { vendor: e.vendor, count: 0, dossier: true });
-      }
-    }
-    return [...rows.values()].sort(
-      (a, b) => b.count - a.count || Number(b.dossier) - Number(a.dossier) || a.vendor.localeCompare(b.vendor),
-    );
-  }, [stats, deepdiveIndex.data]);
+  // Pure computation, no useMemo: the catalog is tiny and mutation-free code lets the React
+  // Compiler memoize what it can prove.
+  const statByVendor = new Map(stats.map((s) => [s.vendor, s]));
+  const dossierByVendor = new Set((deepdiveIndex.data ?? []).map((e) => e.vendor));
+  const vendorRows = [...new Set([...statByVendor.keys(), ...dossierByVendor])]
+    .map((vendor) => ({
+      vendor,
+      count: statByVendor.get(vendor)?.count ?? 0,
+      dossier: dossierByVendor.has(vendor),
+    }))
+    .sort((a, b) => b.count - a.count || Number(b.dossier) - Number(a.dossier) || a.vendor.localeCompare(b.vendor));
   // The vendor view shows ALL of the vendor's catalog findings (window + deep-dive).
   const vendorFindings = activeVendor
     ? [...(ot.data?.findings ?? [])].filter((f) => slugify(vendorOf(f) ?? "") === activeVendor).sort(byRelevance)
@@ -508,56 +502,26 @@ export default function Page() {
             </section>
           )}
 
-          {!activeVendor && isOt && (deepdiveIndex.data?.length ?? 0) > 0 && (
+          {/* The merged vendor index: one row per vendor with window findings OR a deep-dive
+              dossier. Window counts and dossier navigation belong to the same row — two stacked
+              vendor lists with two different counts and two buttons for the same action read as
+              noise, not as two ideas. */}
+          {!activeVendor && isOt && vendorRows.length > 0 && (
             <section className={latestBox}>
-              <h2 className={subSectionTitle}>Vendor deep-dives — long-term history</h2>
-              {deepdiveIndex.data!.map((e) => {
-                // All-time count for this vendor: window + deep-dive findings — this is what the
-                // dossier view lists, and it is necessarily larger than the window counts above.
-                const allTime = (ot.data?.findings ?? []).filter((f) => slugify(vendorOf(f) ?? "") === e.slug).length;
-                return (
-                  <div key={e.slug} className={vendorRow}>
-                    <span className={vendorChip}>{e.vendor}</span>
+              <h2 className={subSectionTitle}>Vendors</h2>
+              {vendorRows.map((r) => (
+                <div key={r.vendor} className={vendorRow}>
+                  <span className={vendorChip}>{r.vendor}</span>
+                  {r.count > 0 && (
                     <span className={chip}>
-                      {allTime} {allTime === 1 ? "finding" : "findings"} (all-time)
+                      {r.count} {r.count === 1 ? "finding" : "findings"} in this window
                     </span>
-                    <span className={chip}>last run {e.lastRun.slice(0, 10)}</span>
+                  )}
+                  {r.dossier && (
                     <button
                       type="button"
                       className={button({ visual: "secondary", size: "sm" })}
-                      onClick={() => setVendor(e.slug)}
-                    >
-                      Open dossier →
-                    </button>
-                  </div>
-                );
-              })}
-            </section>
-          )}
-
-          {!activeVendor && isOt && stats.length > 0 && (
-            <section className={latestBox}>
-              <h2 className={subSectionTitle}>By vendor</h2>
-              {/* The scope note — without it the counts here (window) silently contradict the
-                  vendor view's counts (all-time). */}
-              <p className={statusLine}>Counts cover {heading.window} — the deep-dives hold the all-time history.</p>
-              {stats.map((s) => (
-                <div key={s.vendor} className={vendorRow}>
-                  <span className={vendorChip}>{s.vendor}</span>
-                  <span className={chip}>
-                    {s.count} {s.count === 1 ? "finding" : "findings"}
-                  </span>
-                  <span className={chip}>latest {s.latest}</span>
-                  {s.products.map((p) => (
-                    <span key={p} className={chip}>
-                      {p}
-                    </span>
-                  ))}
-                  {deepdiveIndex.data?.some((e) => e.slug === slugify(s.vendor)) && (
-                    <button
-                      type="button"
-                      className={button({ visual: "secondary", size: "sm" })}
-                      onClick={() => setVendor(slugify(s.vendor))}
+                      onClick={() => setVendor(slugify(r.vendor))}
                     >
                       Deep-Dive →
                     </button>

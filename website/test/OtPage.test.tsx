@@ -158,16 +158,16 @@ describe("OT digest page", () => {
       ),
     );
     render(<Page />);
-    expect(screen.getByText("By vendor")).toBeInTheDocument();
+    expect(screen.getByText("Vendors")).toBeInTheDocument();
     expect(screen.getAllByText("Sungrow").length).toBeGreaterThan(0); // vendor row + finding chip
-    expect(screen.getByText("2 findings")).toBeInTheDocument(); // vendor row count
-    expect(screen.getByText("latest 2026-11-30")).toBeInTheDocument(); // newest of the vendor
-    expect(screen.getAllByText("EYE-SV600 data logger").length).toBeGreaterThan(0); // vendor row + card
+    // the merged row carries the window count; no dossier in this fixture → no button
+    expect(screen.getByText("2 findings in this window")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Deep-Dive →" })).not.toBeInTheDocument();
+    // products live in the card's muted reference line now, not in row chips
+    expect(screen.getByText(/EYE-SV600 data logger ·/)).toBeInTheDocument();
     // the status line scopes its count to the window and names the catalog total
     expect(screen.getByText(/2 findings in the last 14 days/)).toBeInTheDocument();
     expect(screen.getByText(/the catalog holds 2/)).toBeInTheDocument();
-    // the By-vendor section labels its counts as window counts
-    expect(screen.getByText(/Counts cover the last 14 days/)).toBeInTheDocument();
   });
 
   it("prefers the schema-v2 vendor field over the title heuristic and shows the product", () => {
@@ -176,8 +176,8 @@ describe("OT digest page", () => {
     );
     render(<Page />);
     expect(screen.getAllByText("Sungrow").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("EYE-SV600 data logger").length).toBeGreaterThan(0);
-    expect(screen.getByText("1 finding")).toBeInTheDocument(); // vendor row count
+    expect(screen.getByText(/EYE-SV600 data logger ·/)).toBeInTheDocument(); // the muted reference line
+    expect(screen.getByText("1 finding in this window")).toBeInTheDocument();
   });
 
   it("shows the plain-word severity chip on a finding", () => {
@@ -227,13 +227,14 @@ describe("OT digest page", () => {
     expect(articles[1].textContent).toContain("CVE-2026-99999");
   });
 
-  it("strips the CVSS parenthetical from the displayed title but keeps the CVE id", () => {
+  it("strips the CVSS parenthetical from the displayed title and demotes the ids to the reference line", () => {
     render(<Page />);
-    // the title links to the primary source in a NEW tab (external-link convention) and is
-    // marked with the ↗ — the underline is the link affordance, the ↗ says "leaves the page"
-    const link = screen.getByRole("link", { name: "CVE-2026-80304: Sungrow EYE-SV600 logger auth bypass ↗" });
+    // the card redesign: headline = plain-language part, ids/source/date = one muted line,
+    // the title links to the primary source in a NEW tab (external-link convention, ↗)
+    const link = screen.getByRole("link", { name: "Sungrow EYE-SV600 logger auth bypass ↗" });
     expect(link).toHaveAttribute("href", "https://nvd.nist.gov/vuln/detail/CVE-2026-80304");
     expect(link).toHaveAttribute("target", "_blank");
+    expect(screen.getByText(/CVE-2026-80304 · NVD/)).toBeInTheDocument(); // the reference line
     expect(screen.queryByText(/CVSS 9\.3/)).not.toBeInTheDocument();
   });
 
@@ -332,7 +333,7 @@ describe("OT digest page", () => {
     render(<Page />);
     expect(screen.getByText("OT Security Digest")).toBeInTheDocument();
     expect(screen.getByText(/snapshot of the last 14 days/)).toBeInTheDocument();
-    expect(screen.getByText("By vendor")).toBeInTheDocument();
+    expect(screen.getByText("Vendors")).toBeInTheDocument();
     expect(screen.getByText(/How this is made/)).toBeInTheDocument();
     expect(screen.queryByText("DFI Client FI Security Digest")).not.toBeInTheDocument();
   });
@@ -346,7 +347,7 @@ describe("OT digest page", () => {
     // FI chips from the label maps, not raw enums
     expect(screen.getByText("institution incident")).toBeInTheDocument();
     expect(screen.getByText("Africa")).toBeInTheDocument();
-    expect(screen.getByText("multiple institution types")).toBeInTheDocument();
+    expect(screen.getByText(/multiple institution types/)).toBeInTheDocument(); // muted reference line
     expect(screen.getByText("verified advisory")).toBeInTheDocument();
     expect(screen.getByText(/portfolio-wide outage scenario/)).toBeInTheDocument();
     // portfolio relevance line below the summary
@@ -357,7 +358,7 @@ describe("OT digest page", () => {
       "https://my-imagestore.s3.nl-ams.scw.cloud/fi/digests/2026-12-11T16-39-59.131Z.json",
     );
     // solar-only content is gone
-    expect(screen.queryByText("By vendor")).not.toBeInTheDocument();
+    expect(screen.queryByText("Vendors")).not.toBeInTheDocument();
     expect(screen.queryByText(/How this is made/)).not.toBeInTheDocument();
     expect(screen.queryByText(/fleet-scale risk/)).not.toBeInTheDocument();
   });
@@ -380,7 +381,7 @@ describe("OT digest page", () => {
     fireEvent.click(screen.getByRole("button", { name: "Solar" }));
 
     expect(screen.getByText("OT Security Digest")).toBeInTheDocument();
-    expect(screen.getByText("By vendor")).toBeInTheDocument();
+    expect(screen.getByText("Vendors")).toBeInTheDocument();
     expect(screen.queryByText("DFI Client FI Security Digest")).not.toBeInTheDocument();
   });
 });
@@ -428,21 +429,21 @@ describe("vendor deep-dive view", () => {
     mockUseVendorLatest.mockReturnValue({ data: vendorLatest, isPending: false, error: null });
   });
 
-  it("shows the vendor deep-dives section with an entry per dossier", () => {
+  it("shows the merged Vendors section: window counts and dossier buttons in one row", () => {
     render(<Page />);
-    expect(screen.getByText(/Vendor deep-dives — long-term history/)).toBeInTheDocument();
-    expect(screen.getAllByText("Sungrow").length).toBeGreaterThanOrEqual(2); // section row + By-vendor row
-    // the row carries the all-time count — the number the dossier view will list
-    expect(screen.getByText("2 findings (all-time)")).toBeInTheDocument();
-    expect(screen.getByText("last run 2026-12-12")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Open dossier →" })).toBeInTheDocument();
-    // the row-level button stays too
-    expect(screen.getByRole("button", { name: "Deep-Dive →" })).toBeInTheDocument();
+    expect(screen.getByText("Vendors")).toBeInTheDocument();
+    // Sungrow (window finding + dossier) and Huawei (window finding only) each carry their
+    // window count; only Sungrow carries the dossier button
+    expect(screen.getAllByText("1 finding in this window").length).toBe(2);
+    expect(screen.getAllByRole("button", { name: "Deep-Dive →" }).length).toBe(1);
+    // minimal rows: no last-run and no all-time chips — the dossier view tells that story
+    expect(screen.queryByText(/last run/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/all-time/)).not.toBeInTheDocument();
   });
 
   it("section entry opens the vendor view", () => {
     render(<Page />);
-    fireEvent.click(screen.getByRole("button", { name: "Open dossier →" }));
+    fireEvent.click(screen.getByRole("button", { name: "Deep-Dive →" }));
     expect(screen.getByText("Vendor Deep-Dive: Sungrow")).toBeInTheDocument();
   });
 
@@ -519,7 +520,7 @@ describe("vendor deep-dive view", () => {
       findingsResult(store([finding({ vendor: "Acme", title: "CVE-2026-1: Acme inverter issue" })])),
     );
     render(<Page />);
-    fireEvent.click(screen.getByRole("button", { name: "Open dossier →" }));
+    fireEvent.click(screen.getByRole("button", { name: "Deep-Dive →" }));
 
     expect(screen.getByText("Vendor Deep-Dive: Acme")).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /official website/ })).not.toBeInTheDocument();

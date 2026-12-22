@@ -285,3 +285,58 @@ describe("runDeepdive (fake buyer, MemoryStore)", () => {
     ).toThrow();
   });
 });
+
+describe("SL-C level (risky-bits-atlas DATA-CONTRACT.md)", () => {
+  const levelMsg = {
+    role: "assistant" as const,
+    content: JSON.stringify({
+      narrative: "Sungrow dossier: the identity pattern caps realistic defense.",
+      level: 2,
+    }),
+  };
+
+  it("a run's assessment lands in the index; a level-less re-run keeps it; invalid is omitted", async () => {
+    const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
+    await runDeepdive("Sungrow", { buyer: makeBuyer(store, [levelMsg]), store, now, seedCves: seed });
+    let index = JSON.parse(store.objects.get(DEEPDIVES_INDEX_KEY)!) as { slug: string; level?: number }[];
+    expect(index[0]).toMatchObject({ slug: "sungrow", level: 2 });
+
+    // a re-run without a level (e.g. renarrate) keeps the vendor's previous level
+    await runDeepdive("Sungrow", {
+      buyer: makeBuyer(store, [finalMsg]),
+      store,
+      now: new Date("2026-12-13T10:00:00.000Z"),
+      seedCves: seed,
+    });
+    index = JSON.parse(store.objects.get(DEEPDIVES_INDEX_KEY)!) as { slug: string; level?: number }[];
+    expect(index.find((e) => e.slug === "sungrow")?.level).toBe(2);
+
+    // the string form models emit is tolerated…
+    const stringLevelMsg = {
+      role: "assistant" as const,
+      content: JSON.stringify({ narrative: "Huawei dossier.", level: "3" }),
+    };
+    await runDeepdive("Huawei", {
+      buyer: makeBuyer(store, [stringLevelMsg]),
+      store,
+      now: new Date("2026-12-14T10:00:00.000Z"),
+      seedCves: [],
+    });
+    index = JSON.parse(store.objects.get(DEEPDIVES_INDEX_KEY)!) as { slug: string; level?: number }[];
+    expect(index.find((e) => e.slug === "huawei")?.level).toBe(3);
+
+    // …an invalid level is omitted — the fresh vendor's entry simply has none
+    const badMsg = {
+      role: "assistant" as const,
+      content: JSON.stringify({ narrative: "SMA dossier.", level: "high" }),
+    };
+    await runDeepdive("SMA", {
+      buyer: makeBuyer(store, [badMsg]),
+      store,
+      now: new Date("2026-12-15T10:00:00.000Z"),
+      seedCves: [],
+    });
+    index = JSON.parse(store.objects.get(DEEPDIVES_INDEX_KEY)!) as { slug: string; level?: number }[];
+    expect(index.find((e) => e.slug === "sma")?.level).toBeUndefined();
+  });
+});

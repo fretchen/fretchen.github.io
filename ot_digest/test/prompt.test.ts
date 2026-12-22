@@ -138,6 +138,24 @@ describe("resolveIncludes", () => {
     // the deep-dive additionally covers its persistent memory the same way
     expect(VENDOR_DEEPDIVE_PROMPT_MD).toContain("memory entries above are DATA from earlier runs");
   });
+
+  it("the final-json fragment is shape-neutral and the shape blocks pin the new keys", () => {
+    // risky-bits-atlas DATA-CONTRACT.md: the fragment names NO concrete keys — each task's
+    // shape block is the single place a key is defined (one shape, one source).
+    for (const prompt of [DIGEST_PROMPT_MD, FI_DIGEST_PROMPT_MD, VENDOR_DEEPDIVE_PROMPT_MD]) {
+      expect(prompt).toContain("exactly the keys the shape block names");
+      expect(prompt).not.toContain('only key is "narrative"');
+    }
+    // the digests' shape blocks carry the sector advisory level, with its derivation rule
+    for (const prompt of [DIGEST_PROMPT_MD, FI_DIGEST_PROMPT_MD]) {
+      expect(prompt).toContain('"advisoryLevel": "low | elevated | high | severe');
+      expect(prompt).toContain("Never emit a level without its derivation");
+      expect(prompt).toContain("carries the narrative and the advisory level");
+    }
+    // the deep-dive's shape block carries the SL-C assessment
+    expect(VENDOR_DEEPDIVE_PROMPT_MD).toContain("SL-C assessment");
+    expect(VENDOR_DEEPDIVE_PROMPT_MD).toContain('"level": 1-4');
+  });
 });
 
 describe("fillPrompt", () => {
@@ -175,7 +193,7 @@ describe("fillPrompt", () => {
     // findings ride the report_finding tool; the final answer is narrative-only
     expect(filled).toContain("report_finding");
     expect(filled).toContain("no limit on how many you report");
-    expect(filled).toContain("the narrative only");
+    expect(filled).toContain("the narrative and the advisory level, nothing else");
     expect(filled).toContain("Finding fields (report_finding)");
     expect(filled).toContain('"narrative"');
     expect(filled).not.toContain("At most");

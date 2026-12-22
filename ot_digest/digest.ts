@@ -29,11 +29,13 @@ import {
   storeKeys,
   STORE_PUT_OPTS,
   type StoreKeys,
+  type AdvisoryLevel,
   type DigestArtifact,
   type DigestFinding,
   type KeyValueStore,
   type OtLatest,
   type OtStore,
+  ADVISORY_LEVELS,
 } from "./store.js";
 
 const LLM_SELLER = "https://llm-agent.fretchen.eu"; // POST / — Mistral chat completions, metered per request
@@ -122,6 +124,10 @@ export interface RunDigestResult {
   store: OtStore;
   added: number;
   updated: number;
+  /** The parsed final answer — the kit guarantees { narrative }; any optional keys the
+   *  prompt's shape block asked for (the deep-dive's SL-C `level`, the digest's own
+   *  `advisoryLevel`) ride along and are read via local casts. */
+  answer: { narrative: string };
 }
 
 /** Renders the catalog's recent entities as the prompt's "already in the catalog" context:
@@ -289,6 +295,16 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts, config: Dige
   if (typeof answer.narrative !== "string") {
     throw new Error("final JSON has wrong shape: " + JSON.stringify(answer).slice(0, 300));
   }
+  // Sector advisory level (risky-bits-atlas DATA-CONTRACT.md): the model's editorial judgement
+  // for the region header, validated against the bounded enum — absent or invalid is omitted,
+  // never a run failure; the UI hides the chip when the field is missing.
+  const advisoryRaw = (answer as { advisoryLevel?: unknown }).advisoryLevel;
+  const advisoryLevel = ADVISORY_LEVELS.includes(advisoryRaw as AdvisoryLevel)
+    ? (advisoryRaw as AdvisoryLevel)
+    : undefined;
+  if (advisoryRaw !== undefined && advisoryLevel === undefined) {
+    console.warn(`advisoryLevel ${JSON.stringify(advisoryRaw).slice(0, 40)} is not low|elevated|high|severe — omitted`);
+  }
   // Every committed finding was validated and entity-stamped at commit time (the WAL persists
   // exactly that), so the run-end pass is a plain artifact build — no second validation round.
   const findings = run.findings;
@@ -327,12 +343,13 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts, config: Dige
     status: artifact.status,
     stoppedAt: artifact.stoppedAt,
     narrative: artifact.narrative,
+    ...(advisoryLevel ? { advisoryLevel } : {}),
     digestJson: keys.digestJsonKey(runAt),
     digestMd: keys.digestMdKey(runAt),
   };
   await store.put(keys.latestKey, JSON.stringify(latest, null, 2) + "\n", STORE_PUT_OPTS);
 
-  return { artifact, store: next, added: addedTotal, updated: updatedTotal };
+  return { artifact, store: next, added: addedTotal, updated: updatedTotal, answer };
 }
 
 /**

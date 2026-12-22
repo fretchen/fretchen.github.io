@@ -77,11 +77,18 @@ export interface DeepdiveIndexEntry {
   slug: string;
   vendor: string;
   lastRun: string;
+  /** IEC 62443 SL-C level (1-4) — the realistic defense capability with this vendor,
+   *  editorially assessed in the deep-dive run (risky-bits-atlas DATA-CONTRACT.md). Optional:
+   *  a run without an assessment keeps the vendor's previous level (a renarrate never wipes
+   *  the meter); the UI hides the meter when absent. */
+  level?: 1 | 2 | 3 | 4;
 }
 
 export const DEEPDIVES_INDEX_KEY = "ot/deepdives/index.json";
 
-/** Upsert one vendor's entry into the public index — fresh read-modify-write (WAL-style). */
+/** Upsert one vendor's entry into the public index — fresh read-modify-write (WAL-style). A
+ *  run WITHOUT a level assessment (e.g. renarrate) keeps the vendor's previous level; a run
+ *  WITH one overwrites — the meter never silently disappears. */
 export async function upsertDeepdiveIndex(
   store: KeyValueStore,
   entry: DeepdiveIndexEntry,
@@ -96,7 +103,9 @@ export async function upsertDeepdiveIndex(
   } catch {
     index = [];
   }
-  const next = [entry, ...index.filter((e) => e.slug !== entry.slug)].sort((a, b) =>
+  const prior = index.find((e) => e.slug === entry.slug);
+  const effective = entry.level === undefined && prior?.level !== undefined ? { ...entry, level: prior.level } : entry;
+  const next = [effective, ...index.filter((e) => e.slug !== entry.slug)].sort((a, b) =>
     b.lastRun.localeCompare(a.lastRun),
   );
   await store.put(DEEPDIVES_INDEX_KEY, JSON.stringify(next, null, 2) + "\n", STORE_PUT_OPTS);
@@ -213,7 +222,15 @@ export async function runDeepdive(vendor: string, opts: DeepdiveOpts = {}): Prom
     },
     deepdiveConfig(vendor),
   );
-  await upsertDeepdiveIndex(store, { slug: vendorSlug, vendor, lastRun: result.artifact.runAt });
+  // The SL-C level from the final answer (risky-bits-atlas DATA-CONTRACT.md): tolerate the
+  // string form models emit, reject everything else — absent or invalid is undefined, and the
+  // upsert then keeps the vendor's previous level (a renarrate never wipes the meter).
+  const levelRaw = (result.answer as { level?: unknown }).level;
+  const level = ([1, 2, 3, 4] as const).find((n) => levelRaw === n || levelRaw === String(n));
+  if (levelRaw !== undefined && level === undefined) {
+    console.warn(`deep-dive level ${JSON.stringify(levelRaw).slice(0, 20)} is not 1-4 — omitted`);
+  }
+  await upsertDeepdiveIndex(store, { slug: vendorSlug, vendor, lastRun: result.artifact.runAt, level });
   if (narrateFlag) {
     return result; // no research happened — the seed page must not advance
   }

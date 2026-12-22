@@ -708,3 +708,43 @@ describe("makeFindingValidator: free-text length caps", () => {
     expect(() => v({ ...base, impact: "i".repeat(400) })).not.toThrow();
   });
 });
+
+describe("advisoryLevel on latest.json (risky-bits-atlas DATA-CONTRACT.md)", () => {
+  const advisoryMsg = (advisory?: string) => ({
+    role: "assistant" as const,
+    content: JSON.stringify({ narrative: "One new advisory.", ...(advisory ? { advisoryLevel: advisory } : {}) }),
+  });
+
+  it("stamps a valid enum value; absent or invalid stays omitted, never a run failure", async () => {
+    const mk = () => new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
+
+    const ok = mk();
+    await runDigest(
+      { updatedAt: "", findings: [] },
+      { buyer: makeBuyer(ok, [advisoryMsg("elevated")]), store: ok, now },
+      otConfig,
+    );
+    let latest = JSON.parse(ok.objects.get(LATEST_KEY)!) as { advisoryLevel?: string };
+    expect(latest.advisoryLevel).toBe("elevated");
+
+    // absent → no field at all (the UI hides the chip)
+    const none = mk();
+    await runDigest(
+      { updatedAt: "", findings: [] },
+      { buyer: makeBuyer(none, [advisoryMsg()]), store: none, now },
+      otConfig,
+    );
+    latest = JSON.parse(none.objects.get(LATEST_KEY)!) as { advisoryLevel?: string };
+    expect("advisoryLevel" in latest).toBe(false);
+
+    // invalid → omitted with a warning
+    const bad = mk();
+    await runDigest(
+      { updatedAt: "", findings: [] },
+      { buyer: makeBuyer(bad, [advisoryMsg("orange")]), store: bad, now },
+      otConfig,
+    );
+    latest = JSON.parse(bad.objects.get(LATEST_KEY)!) as { advisoryLevel?: string };
+    expect("advisoryLevel" in latest).toBe(false);
+  });
+});

@@ -46,7 +46,7 @@
     "remark-math": "^6.0.0",
     "remark-mdx-frontmatter": "^6.0.0",
     "tsx": "^4.23.16",
-    "viem": "^2.58.13",
+    "viem": "^2.58.14",
     "vike-react": "^0.6.35",
     "vike-react-query": "^0.1.15",
     "wagmi": "^3.7.12"

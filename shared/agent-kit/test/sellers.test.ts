@@ -148,6 +148,28 @@ describe("makeLlmChat", () => {
     expect(calls).toBe(2);
   });
 
+  it("retries a network-level throw (no HTTP status) once, then succeeds", async () => {
+    let calls = 0;
+    const fetchWithPayment = vi.fn(async () => {
+      calls++;
+      if (calls === 1) {
+        throw new Error("fetch failed");
+      }
+      return json({ choices: [{ message: assistantMsg }] });
+    }) as never;
+    const chat = makeLlmChat({ sellerUrl: "https://s", model: "m", fetchWithPayment, ledger });
+    expect((await chat(chatMessage, undefined)).content).toBe("hello");
+    expect(calls).toBe(2);
+  });
+
+  it("surfaces a network-level throw that persists past the one retry", async () => {
+    const fetchWithPayment = vi.fn(async () => {
+      throw new Error("fetch failed");
+    }) as never;
+    const chat = makeLlmChat({ sellerUrl: "https://s", model: "m", fetchWithPayment, ledger });
+    await expect(chat(chatMessage, undefined)).rejects.toThrow("fetch failed");
+  });
+
   it("maps a cumulative_exceeds_balance 402 to the fund-the-wallet message", async () => {
     const fetchWithPayment = vi.fn(
       (async () =>

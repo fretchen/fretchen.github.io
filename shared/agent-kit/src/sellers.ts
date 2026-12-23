@@ -73,11 +73,27 @@ export function makeLlmChat(
   return async (messages, tools): Promise<AssistantMsg> => {
     for (let attempt = 1; ; attempt++) {
       const body = tools ? { model: opts.model, messages, tools } : { model: opts.model, messages };
-      const res = await opts.fetchWithPayment(opts.sellerUrl, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
+      let res: Response;
+      try {
+        res = await opts.fetchWithPayment(opts.sellerUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+      } catch (err) {
+        // A network-level throw (DNS, TLS, connection reset) never surfaces an HTTP status,
+        // so the 5xx retry below cannot catch it — yet it is the same free-failure class:
+        // the buyer saw no answer, and the llm seller settles only after a completed answer
+        // (a seller that settled anyway shows up as the stale-record 402, reset separately).
+        // One retry, like the 5xx path; a throw past it propagates to the run's floor.
+        if (attempt < 2) {
+          console.log(
+            `llm hop failed before any HTTP response (${String((err as Error).message).slice(0, 120)}) — retrying once`,
+          );
+          continue;
+        }
+        throw err;
+      }
       opts.ledger.record("llm hop", res);
       if (!res.ok) {
         const text = (await res.text()).slice(0, 400);

@@ -152,9 +152,10 @@ describe("resolveIncludes", () => {
       expect(prompt).toContain("Never emit a level without its derivation");
       expect(prompt).toContain("carries the narrative and the advisory level");
     }
-    // the deep-dive's shape block carries the SL-C assessment
+    // the deep-dive's shape block carries the SL-C assessment — the pair moves together
     expect(VENDOR_DEEPDIVE_PROMPT_MD).toContain("SL-C assessment");
-    expect(VENDOR_DEEPDIVE_PROMPT_MD).toContain('"level": 1-4');
+    expect(VENDOR_DEEPDIVE_PROMPT_MD).toContain('"level": 1-4, "levelReason"');
+    expect(VENDOR_DEEPDIVE_PROMPT_MD).toContain('Never emit "level" without "levelReason"');
   });
 });
 

@@ -57,14 +57,14 @@ All digest keys are **public-read by design**; the buyer channel context stays p
 product-level contract for readers is [risky-bits-atlas' DATA-CONTRACT.md](https://codeberg.org/fred-jen/risky-bits-atlas/src/branch/main/DATA-CONTRACT.md) — the store shapes'
 source of truth is this package (`store.ts`, `digest-config.ts`, `deepdive.ts`).
 
-| Key                                                  | Written         | Contents                                                                                                   |
-| ---------------------------------------------------- | --------------- | ---------------------------------------------------------------------------------------------------------- |
-| `ot/findings.json` · `fi/findings.json`              | every run       | cumulative store `{ updatedAt, findings[] }` — the catalog, nothing is deleted                             |
-| `ot/latest.json` · `fi/latest.json`                  | every run       | pointer to the newest run: `narrative`, optional `advisoryLevel` (low/elevated/high/severe), artifact keys |
-| `ot/digests/<runAt>.json` · `.md` (same under `fi/`) | every run       | append-only run artifact (status, spend, findings, notes) and the rendered digest                          |
-| `ot/deepdives/index.json`                            | every deep-dive | public index: `slug`, `vendor`, `lastRun`, optional `level` (IEC 62443 SL-C 1-4)                           |
-| `ot/deepdives/<slug>/latest.json` + run artifacts    | every deep-dive | the vendor dossier's pointer and append-only runs                                                          |
-| `ot-internal/channels/*.json`                        | on change       | buyer channel context (private — an open channel survives deploys)                                         |
+| Key                                                  | Written         | Contents                                                                                                                                |
+| ---------------------------------------------------- | --------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `ot/findings.json` · `fi/findings.json`              | every run       | cumulative store `{ updatedAt, findings[] }` — the catalog, nothing is deleted                                                          |
+| `ot/latest.json` · `fi/latest.json`                  | every run       | pointer to the newest run: `narrative`, optional `advisoryLevel` (low/elevated/high/severe), artifact keys                              |
+| `ot/digests/<runAt>.json` · `.md` (same under `fi/`) | every run       | append-only run artifact (status, spend, findings, notes) and the rendered digest                                                       |
+| `ot/deepdives/index.json`                            | every deep-dive | public index: `slug`, `vendor`, `lastRun`, optional `level` (IEC 62443 SL-C 1-4) + `levelReason` (the one cited sentence justifying it) |
+| `ot/deepdives/<slug>/latest.json` + run artifacts    | every deep-dive | the vendor dossier's pointer and append-only runs                                                                                       |
+| `ot-internal/channels/*.json`                        | on change       | buyer channel context (private — an open channel survives deploys)                                                                      |
 
 Findings are entities keyed by CVE id (`cveIds`; url fallback for id-less reports). The
 run's merge adds new entities and merge-updates re-reported ones — newest facts win,
@@ -75,7 +75,9 @@ run's merge adds new entities and merge-updates re-reported ones — newest fact
 Research on the paid web tools; every verified finding commits immediately through the free
 `report_finding` tool (write-ahead — a hard kill never loses a committed finding). Two
 guards bound a run — the spend cap and the 8-minute research deadline — and a stopped run
-floors into an `incomplete` artifact instead of crashing. The final answer is the narrative
+floors into an `incomplete` artifact instead of crashing. A floored run (the seller died
+during the wrap-up) never publishes: `latest.json` and the deep-dive index keep the last
+published state, and a re-run overwrites them again. The final answer is the narrative
 plus the run's `advisoryLevel`; the deep-dive's carries the SL-C `level`. The full rules
 (guards, wrap-up phase, WAL, merge semantics, dedupe policy) live in
 [AGENTS.md](./AGENTS.md).

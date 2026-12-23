@@ -4,7 +4,7 @@
  * unit tests cannot see: the chat retry, the spend ledger, the merge, and the three artifacts.
  */
 import { describe, it, expect, vi } from "vitest";
-import { makeFindingValidator, renderMarkdown, runDigest } from "../digest.js";
+import { isFlooredRun, makeFindingValidator, renderMarkdown, runDigest } from "../digest.js";
 import { fiConfig, otConfig, OT_TOP10, type FiFinding } from "../digest-config.js";
 import { StoreChannelStorage, type Buyer } from "../buyer.js";
 import { PAID_TOOLS } from "../agent.js";
@@ -412,10 +412,11 @@ describe("runDigest (fake buyer)", () => {
   it("a hard seller error after a commit floors into an incomplete artifact and keeps the finding (WAL)", async () => {
     const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
     // hop 1 commits a finding (persisted immediately); hop 2 dies with a hard seller error —
-    // the run floors into an incomplete artifact instead of crashing, and the committed
-    // finding is both in the artifact and already in the catalog
+    // thrown twice, because one network-level throw is retried for free (sellers.ts) — the
+    // run floors into an incomplete artifact instead of crashing, and the committed finding
+    // is both in the artifact and already in the catalog
     const boom = new Error("boom: unrecoverable");
-    const buyer = makeBuyer(store, [reportCall(), boom]);
+    const buyer = makeBuyer(store, [reportCall(), boom, boom]);
     const { artifact, added } = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now }, otConfig);
     expect(artifact.status).toBe("incomplete");
     expect(artifact.stoppedAt).toBe("wrap-up-failed");
@@ -746,5 +747,47 @@ describe("advisoryLevel on latest.json (risky-bits-atlas DATA-CONTRACT.md)", () 
     );
     latest = JSON.parse(bad.objects.get(LATEST_KEY)!) as { advisoryLevel?: string };
     expect("advisoryLevel" in latest).toBe(false);
+  });
+});
+
+describe("publication rule: a floored run never overwrites latest.json", () => {
+  it("wrap-up-failed keeps the previous latest pointer; the floored run's dated artifact is still written", async () => {
+    const mk = () => new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
+
+    // run 1: a good run publishes
+    const store = mk();
+    const good = {
+      role: "assistant" as const,
+      content: JSON.stringify({ narrative: "Good narrative.", advisoryLevel: "elevated" }),
+    };
+    await runDigest({ updatedAt: "", findings: [] }, { buyer: makeBuyer(store, [good]), store, now }, otConfig);
+    const latest1 = JSON.parse(store.objects.get(LATEST_KEY)!);
+    expect(latest1.narrative).toBe("Good narrative.");
+    expect(latest1.advisoryLevel).toBe("elevated");
+
+    // run 2 on the same store: the seller 5xx-past-retry → floored → latest keeps run 1
+    const err = () => new Response("upstream 520", { status: 502 });
+    const now2 = new Date("2026-11-29T10:00:00.000Z");
+    await runDigest(
+      { updatedAt: "", findings: [] },
+      { buyer: makeBuyer(store, [err(), err()]), store, now: now2 },
+      otConfig,
+    );
+    expect(JSON.parse(store.objects.get(LATEST_KEY)!)).toEqual(latest1);
+    // the floored run's truth still lives in its dated artifacts (forensics, never "latest")
+    expect(store.objects.has(digestJsonKey(now2.toISOString()))).toBe(true);
+    expect(store.objects.has(digestMdKey(now2.toISOString()))).toBe(true);
+  });
+
+  it("isFlooredRun: only the three floor reasons block publication", () => {
+    expect(isFlooredRun("wrap-up-failed")).toBe(true);
+    expect(isFlooredRun("wrap-up-timeout")).toBe(true);
+    expect(isFlooredRun("unparseable-answer")).toBe(true);
+    expect(isFlooredRun("done")).toBe(false);
+    // a spend-cap run carries a REAL final answer — it publishes like any valid digest
+    expect(isFlooredRun("spend-cap")).toBe(false);
+    expect(isFlooredRun("deadline")).toBe(false);
+    expect(isFlooredRun("renarrate")).toBe(false);
+    expect(isFlooredRun(undefined)).toBe(false);
   });
 });

@@ -340,3 +340,99 @@ describe("SL-C level (risky-bits-atlas DATA-CONTRACT.md)", () => {
     expect(index.find((e) => e.slug === "sma")?.level).toBeUndefined();
   });
 });
+
+describe("SL-C assessment pair: levelReason (risky-bits-atlas DATA-CONTRACT.md)", () => {
+  it("the pair moves together: a fresh level supersedes the reason, a level-less run keeps both, a lone reason is ignored", async () => {
+    const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
+    const run = (msg: unknown, day: string) =>
+      runDeepdive("Sungrow", { buyer: makeBuyer(store, [msg]), store, now: new Date(day), seedCves: seed });
+    const read = () =>
+      JSON.parse(store.objects.get(DEEPDIVES_INDEX_KEY)!) as {
+        slug: string;
+        level?: number;
+        levelReason?: string;
+      }[];
+
+    // 1. the pair lands together
+    await run(
+      {
+        role: "assistant" as const,
+        content: JSON.stringify({
+          narrative: "Dossier.",
+          level: 2,
+          levelReason: "Caps at 2: repeated logger flaws [CVE-2026-80304].",
+        }),
+      },
+      "2026-12-12T10:00:00.000Z",
+    );
+    expect(read().find((e) => e.slug === "sungrow")).toMatchObject({
+      level: 2,
+      levelReason: "Caps at 2: repeated logger flaws [CVE-2026-80304].",
+    });
+
+    // 2. a fresh level WITHOUT a reason wipes the old reason — never a new level with the old reason
+    await run(
+      { role: "assistant" as const, content: JSON.stringify({ narrative: "Dossier v2.", level: 1 }) },
+      "2026-12-13T10:00:00.000Z",
+    );
+    const afterWipe = read().find((e) => e.slug === "sungrow");
+    expect(afterWipe?.level).toBe(1);
+    expect(afterWipe?.levelReason).toBeUndefined();
+
+    // 3. a run with NEITHER keeps the current pair
+    await run(finalMsg, "2026-12-14T10:00:00.000Z");
+    expect(read().find((e) => e.slug === "sungrow")).toMatchObject({ level: 1 });
+
+    // 4. a lone reason without a valid level is ignored
+    await run(
+      {
+        role: "assistant" as const,
+        content: JSON.stringify({ narrative: "Dossier v3.", levelReason: "Some lone reason." }),
+      },
+      "2026-12-15T10:00:00.000Z",
+    );
+    const afterLone = read().find((e) => e.slug === "sungrow");
+    expect(afterLone?.level).toBe(1);
+    expect(afterLone?.levelReason).toBeUndefined();
+
+    // 5. an over-long reason is capped at ingest (300 chars — the public-artifact cap)
+    await run(
+      {
+        role: "assistant" as const,
+        content: JSON.stringify({ narrative: "Dossier v4.", level: 3, levelReason: "x".repeat(400) }),
+      },
+      "2026-12-16T10:00:00.000Z",
+    );
+    expect(read().find((e) => e.slug === "sungrow")?.levelReason).toHaveLength(300);
+  });
+
+  it("a floored run never touches the index: lastRun, level and levelReason keep the last published run", async () => {
+    const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
+    await runDeepdive("Sungrow", {
+      buyer: makeBuyer(store, [
+        {
+          role: "assistant" as const,
+          content: JSON.stringify({
+            narrative: "Dossier.",
+            level: 2,
+            levelReason: "Caps at 2: repeated logger flaws [CVE-2026-80304].",
+          }),
+        },
+      ]),
+      store,
+      now,
+      seedCves: seed,
+    });
+    const published = JSON.parse(store.objects.get(DEEPDIVES_INDEX_KEY)!);
+
+    // the seller 5xx-past-retry → the run floors (wrap-up-failed) → the index stays untouched
+    const err = () => new Response("upstream 520", { status: 502 });
+    await runDeepdive("Sungrow", {
+      buyer: makeBuyer(store, [err(), err()]),
+      store,
+      now: new Date("2026-12-17T10:00:00.000Z"),
+      seedCves: seed,
+    });
+    expect(JSON.parse(store.objects.get(DEEPDIVES_INDEX_KEY)!)).toEqual(published);
+  });
+});

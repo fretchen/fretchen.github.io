@@ -1,1 +1,1 @@
-Answer EXCLUSIVELY with a JSON object (no markdown, no code fences), in English — the only key is "narrative".
+Answer EXCLUSIVELY with a JSON object — exactly one, no markdown, no code fences, no prose before or after, in English. The object carries exactly the keys the shape block names, with the values that block specifies — no extra keys, none missing. A value is plain text or a number, never nested JSON. If you already answered in prose or anything else, answer again with the JSON object only.

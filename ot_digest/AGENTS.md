@@ -37,7 +37,11 @@ for the data layout, schedule, commands and deployment.
   forced tool-less narrative hop. The wrap-up is a safety net — findings belong in
   report_finding during research, the moment they consolidate — up to 3 findings per call
   (the batch shape mirrors note_findings; a runtime nudge in the loop reminds the model every
-  3rd step while notes exist and no commit happened). Every accepted commit is persisted
+  3rd step while notes exist and no commit happened). **Publication rule (digest.ts
+  `isFlooredRun`)**: the three floor stop reasons (`wrap-up-failed`, `wrap-up-timeout`,
+  `unparseable-answer`) carry an error text as the narrative, not a dossier — such a run
+  writes its dated artifact (forensics) but NEVER overwrites `latest.json` or the deep-dive
+  index; the previous public state stays until a successful run publishes. Every accepted commit is persisted
   immediately (WAL via AgentDeps.onFinding — never reintroduce write-at-end for the catalog).
 - `shared/agent-kit` (and, transitively, `shared/chain-utils`, `shared/s3-utils`,
   `shared/notes`) are `file:` dependencies: build them in order (chain-utils → s3-utils →

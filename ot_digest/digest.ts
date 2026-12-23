@@ -29,11 +29,13 @@ import {
   storeKeys,
   STORE_PUT_OPTS,
   type StoreKeys,
+  type AdvisoryLevel,
   type DigestArtifact,
   type DigestFinding,
   type KeyValueStore,
   type OtLatest,
   type OtStore,
+  ADVISORY_LEVELS,
 } from "./store.js";
 
 const LLM_SELLER = "https://llm-agent.fretchen.eu"; // POST / — Mistral chat completions, metered per request
@@ -117,11 +119,25 @@ export interface MemoryBinding {
   rendered: string;
 }
 
+/** Stop reasons whose final answer is a FLOOR — the kit's onWrapUpFailure/unparseable floors
+ * carry an operator-facing error text as the narrative, not a dossier. A floored run never
+ * publishes: the reader-facing latest.json (and the deep-dive index) keep the previous run's
+ * state while the dated artifact still preserves this run's notes for forensics; re-run to
+ * publish. Every other stop reason (done, spend-cap, deadline, renarrate, the legacy values)
+ * carries a REAL final answer and publishes — a spend-cap run is a valid digest, not a failure. */
+export const FLOOR_STOP_REASONS = ["wrap-up-failed", "wrap-up-timeout", "unparseable-answer"] as const;
+export const isFlooredRun = (stoppedAt: string | undefined): boolean =>
+  stoppedAt !== undefined && (FLOOR_STOP_REASONS as readonly string[]).includes(stoppedAt);
+
 export interface RunDigestResult {
   artifact: DigestArtifact;
   store: OtStore;
   added: number;
   updated: number;
+  /** The parsed final answer — the kit guarantees { narrative }; any optional keys the
+   *  prompt's shape block asked for (the deep-dive's SL-C `level`, the digest's own
+   *  `advisoryLevel`) ride along and are read via local casts. */
+  answer: { narrative: string };
 }
 
 /** Renders the catalog's recent entities as the prompt's "already in the catalog" context:
@@ -289,6 +305,19 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts, config: Dige
   if (typeof answer.narrative !== "string") {
     throw new Error("final JSON has wrong shape: " + JSON.stringify(answer).slice(0, 300));
   }
+  // Sector advisory level (risky-bits-atlas DATA-CONTRACT.md): the model's editorial judgement
+  // for the region header, validated against the bounded enum — absent or invalid is omitted,
+  // never a run failure; the UI hides the chip when the field is missing.
+  const advisoryRaw = (answer as { advisoryLevel?: unknown }).advisoryLevel;
+  const advisoryLevel = ADVISORY_LEVELS.includes(advisoryRaw as AdvisoryLevel)
+    ? (advisoryRaw as AdvisoryLevel)
+    : undefined;
+  if (advisoryRaw !== undefined && advisoryLevel === undefined) {
+    console.warn(`advisoryLevel ${JSON.stringify(advisoryRaw).slice(0, 40)} is not low|elevated|high|severe — omitted`);
+  }
+  // The key output's fate, always one line in the run log (floored runs log their own warn
+  // below — the previous latest.json state stays published there).
+  console.log(`advisoryLevel: ${advisoryLevel ?? "none emitted"}`);
   // Every committed finding was validated and entity-stamped at commit time (the WAL persists
   // exactly that), so the run-end pass is a plain artifact build — no second validation round.
   const findings = run.findings;
@@ -321,18 +350,28 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts, config: Dige
   await store.put(keys.storeKey, JSON.stringify(next, null, 2) + "\n", STORE_PUT_OPTS);
   await store.put(keys.digestJsonKey(runAt), JSON.stringify(artifact, null, 2) + "\n", DIGEST_PUT_OPTS);
   await store.put(keys.digestMdKey(runAt), renderMarkdown(artifact, config), DIGEST_MD_PUT_OPTS);
-  // Reader entry point: the newest run's summary without bucket listing.
-  const latest: OtLatest = {
-    runAt,
-    status: artifact.status,
-    stoppedAt: artifact.stoppedAt,
-    narrative: artifact.narrative,
-    digestJson: keys.digestJsonKey(runAt),
-    digestMd: keys.digestMdKey(runAt),
-  };
-  await store.put(keys.latestKey, JSON.stringify(latest, null, 2) + "\n", STORE_PUT_OPTS);
+  // Reader entry point: the newest run's summary without bucket listing. Publication rule:
+  // a floored run (the seller died during the wrap-up) never overwrites it — the previous
+  // public state stays; this run's truth lives in its dated artifact above.
+  if (isFlooredRun(artifact.stoppedAt)) {
+    console.warn(
+      `run floored (${artifact.stoppedAt}) — latest.json NOT overwritten (previous public state kept); ` +
+        `re-run to publish`,
+    );
+  } else {
+    const latest: OtLatest = {
+      runAt,
+      status: artifact.status,
+      stoppedAt: artifact.stoppedAt,
+      narrative: artifact.narrative,
+      ...(advisoryLevel ? { advisoryLevel } : {}),
+      digestJson: keys.digestJsonKey(runAt),
+      digestMd: keys.digestMdKey(runAt),
+    };
+    await store.put(keys.latestKey, JSON.stringify(latest, null, 2) + "\n", STORE_PUT_OPTS);
+  }
 
-  return { artifact, store: next, added: addedTotal, updated: updatedTotal };
+  return { artifact, store: next, added: addedTotal, updated: updatedTotal, answer };
 }
 
 /**

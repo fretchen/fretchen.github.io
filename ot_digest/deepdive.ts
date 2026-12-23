@@ -11,7 +11,7 @@
  */
 import { createMemoryTool, loadMemory, memoryKey, renderMemory, saveMemory, type MemoryDoc } from "@fretchen/agent-kit";
 import type { Finding as NoteFinding } from "@fretchen/notes";
-import { runDigest, type MemoryBinding, type RunDigestResult } from "./digest.js";
+import { isFlooredRun, runDigest, type MemoryBinding, type RunDigestResult } from "./digest.js";
 import type { Buyer } from "./buyer.js";
 import { otConfig, type DigestConfig } from "./digest-config.js";
 import {
@@ -77,11 +77,25 @@ export interface DeepdiveIndexEntry {
   slug: string;
   vendor: string;
   lastRun: string;
+  /** IEC 62443 SL-C level (1-4) — the realistic defense capability with this vendor,
+   *  editorially assessed in the deep-dive run (risky-bits-atlas DATA-CONTRACT.md). Optional:
+   *  a run without an assessment keeps the vendor's previous level (a renarrate never wipes
+   *  the meter); the UI hides the meter when absent. */
+  level?: 1 | 2 | 3 | 4;
+  /** The ONE cited sentence justifying the level, emitted in the same final answer as the
+   *  level so the pair never drifts (risky-bits-atlas DATA-CONTRACT.md). Pair-bound to
+   *  `level`: a re-run WITH a level overwrites both (an absent reason is a wipe, never a new
+   *  level with the old reason); a re-run WITHOUT one keeps both. Capped at 300 chars at
+   *  ingest, like the finding fields. */
+  levelReason?: string;
 }
 
 export const DEEPDIVES_INDEX_KEY = "ot/deepdives/index.json";
 
-/** Upsert one vendor's entry into the public index — fresh read-modify-write (WAL-style). */
+/** Upsert one vendor's entry into the public index — fresh read-modify-write (WAL-style). The
+ *  assessment PAIR moves together: a run WITHOUT a valid level keeps the vendor's previous
+ *  pair (a renarrate never wipes the meter or its reason); a run WITH one supersedes the
+ *  pair, an absent reason being a wipe. */
 export async function upsertDeepdiveIndex(
   store: KeyValueStore,
   entry: DeepdiveIndexEntry,
@@ -96,7 +110,12 @@ export async function upsertDeepdiveIndex(
   } catch {
     index = [];
   }
-  const next = [entry, ...index.filter((e) => e.slug !== entry.slug)].sort((a, b) =>
+  const prior = index.find((e) => e.slug === entry.slug);
+  const effective =
+    entry.level === undefined && prior?.level !== undefined
+      ? { ...entry, level: prior.level, levelReason: prior.levelReason }
+      : entry;
+  const next = [effective, ...index.filter((e) => e.slug !== entry.slug)].sort((a, b) =>
     b.lastRun.localeCompare(a.lastRun),
   );
   await store.put(DEEPDIVES_INDEX_KEY, JSON.stringify(next, null, 2) + "\n", STORE_PUT_OPTS);
@@ -213,7 +232,48 @@ export async function runDeepdive(vendor: string, opts: DeepdiveOpts = {}): Prom
     },
     deepdiveConfig(vendor),
   );
-  await upsertDeepdiveIndex(store, { slug: vendorSlug, vendor, lastRun: result.artifact.runAt });
+  // The SL-C assessment PAIR from the final answer (risky-bits-atlas DATA-CONTRACT.md):
+  // tolerate the string form models emit for the level, reject everything else. The pair
+  // moves together — a valid level supersedes the previous pair (an absent or invalid reason
+  // is a wipe, never a new level with the old reason); a run without a valid level keeps the
+  // vendor's previous pair (a renarrate never wipes the meter); a lone reason without a
+  // level is ignored — a reason without a level is meaningless.
+  const answer = result.answer as { level?: unknown; levelReason?: unknown };
+  const level = ([1, 2, 3, 4] as const).find((n) => answer.level === n || answer.level === String(n));
+  const levelReason =
+    typeof answer.levelReason === "string" && answer.levelReason.trim().length > 0
+      ? answer.levelReason.trim().slice(0, 300)
+      : undefined;
+  if (answer.level !== undefined && level === undefined) {
+    console.warn(`deep-dive level ${JSON.stringify(answer.level).slice(0, 20)} is not 1-4 — assessment ignored`);
+  }
+  if (level === undefined && answer.levelReason !== undefined) {
+    console.warn("deep-dive levelReason without a valid level — ignored");
+  }
+  // Same publication rule as latest.json: a floored run (seller died during the wrap-up)
+  // never touches the index — lastRun, level and levelReason keep the last published run.
+  if (isFlooredRun(result.artifact.stoppedAt)) {
+    console.warn(
+      `deep-dive run floored (${result.artifact.stoppedAt}) — index entry NOT updated, previous public state kept`,
+    );
+  } else {
+    await upsertDeepdiveIndex(store, {
+      slug: vendorSlug,
+      vendor,
+      lastRun: result.artifact.runAt,
+      ...(level !== undefined ? { level, levelReason } : {}),
+    });
+  }
+  // The key output's fate, always one line in the run log.
+  console.log(
+    `deep-dive assessment: ${
+      level !== undefined
+        ? `SL-C ${level} — ${levelReason}`
+        : isFlooredRun(result.artifact.stoppedAt)
+          ? `none (run ${result.artifact.stoppedAt} — previous kept)`
+          : "none emitted (model omitted it — previous kept)"
+    }`,
+  );
   if (narrateFlag) {
     return result; // no research happened — the seed page must not advance
   }

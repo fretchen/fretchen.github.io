@@ -82,11 +82,21 @@ export interface OtStore {
 }
 
 /** The <id>/latest.json pointer: the newest run's summary plus the keys of its full artifacts. */
+/** Sector advisory level for a digest run (risky-bits-atlas DATA-CONTRACT.md): the model's
+ *  editorial judgement, travel-advisory vocabulary, always with its derivation in the
+ *  narrative. Optional — absent when the run emitted nothing valid; the UI hides the chip. */
+export type AdvisoryLevel = "low" | "elevated" | "high" | "severe";
+
+/** The bounded enum backing AdvisoryLevel — validated at ingest (digest.ts), never trusted. */
+export const ADVISORY_LEVELS: AdvisoryLevel[] = ["low", "elevated", "high", "severe"];
+
 export interface OtLatest {
   runAt: string;
   status: RunStatus;
   stoppedAt: StopReason;
   narrative: string;
+  /** The run's sector advisory level — optional; absent when the final answer carried none. */
+  advisoryLevel?: AdvisoryLevel;
   /** Artifact keys relative to the bucket root, e.g. "ot/digests/2026-12-03T10-27-09.002Z.json". */
   digestJson: string;
   digestMd: string;

@@ -36,21 +36,21 @@
     "@fretchen/chain-utils": "file:../shared/chain-utils",
     "dotenv": "^18.0.10",
     "pino": "^10.4.0",
-    "viem": "^2.58.10"
+    "viem": "^2.58.14"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.0",
     "@scaleway/serverless-functions": "^1.1.2",
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "@vitest/coverage-v8": "^5.1.2",
-    "eslint": "^10.16.0",
+    "eslint": "^10.17.0",
     "eslint-plugin-security": "^4.2.1",
-    "prettier": "^3.10.2",
+    "prettier": "^3.10.3",
     "serverless-scaleway-functions": ">=0.4.16",
-    "tsdown": "^0.23.9",
-    "tsx": "^4.23.13",
+    "tsdown": "^0.23.11",
+    "tsx": "^4.23.16",
     "typescript": "^6.0.3",
-    "typescript-eslint": "^8.75.0",
+    "typescript-eslint": "^8.76.0",
     "vitest": "^5.1.0"
   },
   "optionalDependencies": {

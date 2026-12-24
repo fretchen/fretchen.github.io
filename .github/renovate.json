@@ -1,0 +1,40 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended"],
+  "description": "Weekly dependency updates; viem moves in one lockstep PR across all npm directories.",
+  "schedule": ["on monday"],
+  "osvVulnerabilityAlerts": true,
+  "lockFileMaintenance": {
+    "enabled": true
+  },
+  "packageRules": [
+    {
+      "description": "viem must move in lockstep across all directories — one PR, all locks (see shared/VIEM_TS6_NOTES.md and .github/workflows/test-viem-alignment.yml)",
+      "matchManagers": ["npm"],
+      "matchPackageNames": ["viem"],
+      "groupName": "viem lockstep"
+    },
+    {
+      "description": "All other npm updates grouped per schedule",
+      "matchManagers": ["npm"],
+      "matchPackageNames": ["!viem"],
+      "groupName": "npm dependencies"
+    },
+    {
+      "description": "website keeps eslint-plugin-react, whose peer range is eslint <10. Lift once it ships eslint-10 support.",
+      "matchFileNames": ["website/**"],
+      "matchPackageNames": ["eslint", "@eslint/js"],
+      "allowedVersions": "<10.0.0"
+    },
+    {
+      "description": "typescript-eslint declares a peer range of typescript <6.1.0. Lift once typescript-eslint supports it.",
+      "matchPackageNames": ["typescript"],
+      "allowedVersions": "<6.1.0"
+    },
+    {
+      "description": "notebooks (uv) updates",
+      "matchFileNames": ["notebooks/**"],
+      "groupName": "python (uv)"
+    }
+  ]
+}

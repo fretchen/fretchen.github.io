@@ -11,6 +11,7 @@ on:
             - "x402_facilitator/package-lock.json"
             - "analytics/package-lock.json"
             - "website/package-lock.json"
+            - "bunny_js/package-lock.json"
             - ".github/workflows/test-viem-alignment.yml"
     push:
         branches:
@@ -21,6 +22,7 @@ on:
             - "x402_facilitator/package-lock.json"
             - "analytics/package-lock.json"
             - "website/package-lock.json"
+            - "bunny_js/package-lock.json"
 
 jobs:
     check-viem-alignment:
@@ -40,6 +42,7 @@ jobs:
                     "x402_facilitator/package-lock.json",
                     "analytics/package-lock.json",
                     "website/package-lock.json",
+                    "bunny_js/package-lock.json",
                   ];
                   const versions = locks.map((path) => {
                     const lock = JSON.parse(fs.readFileSync(path, "utf8"));
@@ -57,7 +60,7 @@ jobs:
                       console.error(`  ${path}: ${version}`);
                     }
                     console.error(
-                      "All five packages must resolve the same viem version: @fretchen/chain-utils is symlinked into its consumers and its dist/.d.ts types resolve against chain-utils' own node_modules/viem, so a version split makes its Chain type structurally incompatible with the consumers' viem. Align the lockfiles, then rebuild shared/chain-utils (npm run build).",
+                      "All six packages must resolve the same viem version: @fretchen/chain-utils is symlinked into its consumers and its dist/.d.ts types resolve against chain-utils' own node_modules/viem, so a version split makes its Chain type structurally incompatible with the consumers' viem. Align the lockfiles, then rebuild shared/chain-utils (npm run build). bunny_js pins viem exactly — keep its pin moving with the others.",
                     );
                     process.exit(1);
                   }

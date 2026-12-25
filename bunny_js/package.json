@@ -54,10 +54,10 @@
     "@x402/core": "^2.29.0",
     "@x402/evm": "^2.29.0",
     "@x402/extensions": "~2.32.0",
-    "viem": "2.58.10",
+    "viem": "2.58.14",
     "zod": "^4.6.6"
   },
   "overrides": {
-    "@hono/node-server": "1.19.19"
+    "@hono/node-server": "2.1.6"
   }
 }

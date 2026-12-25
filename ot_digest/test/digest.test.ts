@@ -552,6 +552,27 @@ describe("runDigest with the fi config (fake buyer)", () => {
     expect(md).toContain("Impact: An attacker with access");
   });
 
+  it("canonicalizes a known vendor alias at ingest so monographs group on one slug (subjects.ts)", async () => {
+    const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
+    const aliasMsg = reportCall({
+      ...fiFinding,
+      title: "Bank of Ghana press release: coordinated cyber attacks disrupted banking apps",
+      vendor: "BoG",
+      product: "national payment switch",
+      layer: "institution-incident",
+      weakness: "protocol",
+      evidenceQuality: "press-report",
+      systemicScenario: "portfolio-outage",
+      source: "Bank of Ghana",
+      url: "https://www.bog.gov.gh/press-release",
+      cveIds: undefined,
+    });
+    const buyer = makeBuyer(store, [aliasMsg, fiFinal]);
+    await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now }, fiConfig);
+    const persisted = await loadStore(store, storeKeys("fi").storeKey);
+    expect(persisted.findings[0].vendor).toBe("Bank of Ghana");
+  });
+
   it("feeds an invalid fi enum back at tool time and drops the finding, keeping the artifact", async () => {
     const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
     const badMsg = reportCall({ ...fiFinding, layer: "rail-of-dreams" });

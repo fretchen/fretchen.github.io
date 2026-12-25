@@ -8,6 +8,8 @@
  *   npm run renarrate [-- ot|fi]      # narrative-only: re-formulate the LATEST run from its
  *                                     # stored notes + findings, WITHOUT the research phase
  *   npm run renarrate:live -- deepdive SMA
+ *   npm run deepdive:fi -- <slug>     # FI subject dossier (registry-gated, subjects.ts),
+ *   npm run renarrate:fi -- <slug>    # e.g. "bank-of-ghana", "temenos"
  *
  * WARNING: either way this spends REAL MONEY — the sellers are paid per call, bounded by the
  * 0.25 per-run spend cap. renarrate only pays the wrap-up hops (a few cents). Needs
@@ -27,7 +29,9 @@ if (!privateKey) {
 
 // Args: [digest id (default "ot"), optional asOf date (YYYY-MM-DD) for re-running a window]
 //       or: deepdive <vendor> — manual all-time vendor dossier (writes ot/deepdives/<vendor>/)
+//       or: deepdive:fi <slug> — FI subject dossier (registry-gated, writes fi/deepdives/<slug>/)
 //       or: renarrate [ot|fi | deepdive <vendor>] — narrative-only rerun of the latest stored run
+//       or: renarrate:fi <slug> — narrative-only rerun of the latest FI dossier run
 const arg = process.argv[2] ?? "ot";
 
 /** Load the latest run's full artifact (notes + findings) via its latest pointer. */
@@ -104,6 +108,25 @@ if (arg === "deepdive") {
   const { artifact, added, updated } = await runDeepdive(vendor, { privateKey, store: defaultStore });
   console.log(
     `deepdive ${vendor} run ${artifact.runAt} — ${artifact.findings.length} findings (+${added} new, ${updated} updated), status ${artifact.status}${artifact.status === "incomplete" ? ` (${artifact.stoppedAt})` : ""}, spend ${artifact.spend.toFixed(4)} ${artifact.token} (${artifact.paidCalls} paid calls)`,
+  );
+  process.exit(0);
+}
+
+if (arg === "deepdive:fi" || arg === "renarrate:fi") {
+  const subjectSlug = process.argv[3];
+  if (!subjectSlug) {
+    console.error(`usage: npm run ${arg} -- <subject-slug>   (e.g. "bank-of-ghana", "temenos" — see subjects.ts)`);
+    process.exit(1);
+  }
+  const { runDeepdive } = await import("./deepdive.js");
+  const { artifact, added, updated } = await runDeepdive(subjectSlug, {
+    privateKey,
+    store: defaultStore,
+    region: "fi",
+    narrateOnly: arg === "renarrate:fi",
+  });
+  console.log(
+    `${arg} fi/${subjectSlug} run ${artifact.runAt} — ${artifact.findings.length} findings (+${added} new, ${updated} updated), status ${artifact.status}${artifact.status === "incomplete" ? ` (${artifact.stoppedAt})` : ""}, spend ${artifact.spend.toFixed(4)} ${artifact.token} (${artifact.paidCalls} paid calls${arg === "renarrate:fi" ? ", wrap-up only" : ""})`,
   );
   process.exit(0);
 }

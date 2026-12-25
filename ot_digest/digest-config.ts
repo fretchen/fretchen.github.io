@@ -9,6 +9,7 @@ import type { AgentTool } from "@fretchen/notes";
 import { fillPrompt } from "./prompt.js";
 import { DIGEST_PROMPT_MD } from "./prompt.generated.js";
 import { FI_DIGEST_PROMPT_MD } from "./fi-prompt.generated.js";
+import { canonicalFiVendor } from "./subjects.js";
 import type { DigestFinding } from "./store.js";
 
 export interface DigestConfig {
@@ -400,6 +401,12 @@ export const fiConfig: DigestConfig = {
   fillPrompt: (today, known, memory) => fillPrompt(FI_DIGEST_PROMPT_MD, today, 30, known, memory),
   validateFinding: (f) => {
     const fi = f as FiFinding;
+    // Monograph grouping (risky-bits-atlas DATA-CONTRACT.md) keys on the slugified vendor,
+    // and the model writes free text — canonicalize known aliases first (subjects.ts is
+    // the curated registry; unknown spellings pass through, compounds are the prompt's job).
+    if (typeof fi.vendor === "string") {
+      fi.vendor = canonicalFiVendor(fi.vendor);
+    }
     const required: [string, unknown[]][] = [
       ["layer", FI_LAYERS],
       ["region", FI_REGIONS],

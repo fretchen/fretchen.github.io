@@ -14,6 +14,7 @@ import { fillPrompt } from "../prompt.js";
 import { DIGEST_PROMPT_MD } from "../prompt.generated.js";
 import { FI_DIGEST_PROMPT_MD } from "../fi-prompt.generated.js";
 import { VENDOR_DEEPDIVE_PROMPT_MD } from "../vendor-deepdive-prompt.generated.js";
+import { FI_DEEPDIVE_PROMPT_MD } from "../fi-deepdive-prompt.generated.js";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const mdRaw = readFileSync(path.join(root, "prompts/digest.md"), "utf8");
@@ -22,6 +23,8 @@ const fiMdRaw = readFileSync(path.join(root, "prompts/fi-digest.md"), "utf8");
 const fiGeneratedRaw = readFileSync(path.join(root, "fi-prompt.generated.ts"), "utf8");
 const vdMdRaw = readFileSync(path.join(root, "prompts/vendor-deepdive.md"), "utf8");
 const vdGeneratedRaw = readFileSync(path.join(root, "vendor-deepdive-prompt.generated.ts"), "utf8");
+const fidMdRaw = readFileSync(path.join(root, "prompts/fi-deepdive.md"), "utf8");
+const fidGeneratedRaw = readFileSync(path.join(root, "fi-deepdive-prompt.generated.ts"), "utf8");
 
 describe("parsePromptFile", () => {
   it("strips frontmatter and keeps the body", () => {
@@ -65,6 +68,38 @@ describe("prompt compilation sync", () => {
 
   it("vendor-deepdive-prompt.generated.ts equals a fresh compile of prompts/vendor-deepdive.md", () => {
     expect(vdGeneratedRaw).toBe(compilePrompt(vdMdRaw, "prompts/vendor-deepdive.md", "VENDOR_DEEPDIVE_PROMPT_MD"));
+  });
+
+  it("fi-deepdive-prompt.generated.ts equals a fresh compile of prompts/fi-deepdive.md", () => {
+    expect(fidGeneratedRaw).toBe(compilePrompt(fidMdRaw, "prompts/fi-deepdive.md", "FI_DEEPDIVE_PROMPT_MD"));
+  });
+});
+
+describe("fi deep-dive prompt (the protection assessment, risky-bits-atlas DATA-CONTRACT.md)", () => {
+  const filled = FI_DEEPDIVE_PROMPT_MD.replaceAll("${SUBJECT}", "Bank of Ghana").replaceAll(
+    "${SUBJECT_KIND}",
+    "institution",
+  );
+
+  it("frames the subject and its kind, with both kind definitions in plain words", () => {
+    expect(filled).toContain("ONE subject of the financial system: Bank of Ghana — a institution");
+    expect(filled).toContain("an institution is a bank, PSP or mobile-money operator");
+    expect(filled).toContain("a vendor is a banking software vendor or transfer rail");
+  });
+
+  it("carries the protection axis: 1 = highly exposed, 4 = well protected, pair-bound to levelReason", () => {
+    expect(filled).toContain("realistic protection level for a typical DFI client institution");
+    expect(filled).toContain("1 = highly exposed, 4 = well protected");
+    expect(filled).toContain('Never emit "level" without "levelReason"');
+    expect(filled).toContain('"level": 1-4, "levelReason"');
+  });
+
+  it("cites like the other prompts and points readers at the atlas finance region", () => {
+    expect(filled).toContain("in square brackets, even in prose");
+    expect(filled).toContain("riskybitsatlas.eu/finance");
+    // subject and kind are resolved at config time; KNOWN/MEMORY stay for fillPrompt
+    expect(filled).not.toContain("${SUBJECT}");
+    expect(filled).not.toContain("${SUBJECT_KIND}");
   });
 });
 

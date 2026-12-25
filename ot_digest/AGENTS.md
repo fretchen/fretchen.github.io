@@ -56,9 +56,6 @@ for the data layout, schedule, commands and deployment.
   Both are in whole units of the paid token (EURe preferred, USDC fallback, chosen per run
   from the wallet's balances); token facts come from `@fretchen/chain-utils`, never hardcoded
   — EURe has 18 decimals, and a 6-decimal figure silently vetoes it or misreads it by 10^12.
-- `notebooks/ot_digest_buyer.ipynb` is the PoC this package ports; its builder script lives
-  outside the repo (session tooling). Keep the notebook's prompt and caps in sync with the
-  OT config when either changes.
 - Both functions are cron-only: no HTTP endpoint, so no CORS headers (same as
   `analytics/rollup.ts`). If an HTTP endpoint is ever added, the root AGENTS.md CORS rule
   applies.

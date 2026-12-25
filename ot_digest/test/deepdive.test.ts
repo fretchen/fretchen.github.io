@@ -6,7 +6,7 @@
  * persistent memory across two rounds (round 2 sees round 1's memory in the system prompt).
  */
 import { describe, it, expect } from "vitest";
-import { DEEPDIVES_INDEX_KEY, runDeepdive, mergeVendorMemory } from "../deepdive.js";
+import { DEEPDIVES_INDEX_KEY, deepdiveIndexKey, runDeepdive, mergeVendorMemory } from "../deepdive.js";
 import { StoreChannelStorage, type Buyer } from "../buyer.js";
 import type { SettlementTokenInfo } from "@fretchen/chain-utils";
 import { CHANNEL_PREFIX, channelKey, loadStore, STORE_KEY } from "../store.js";
@@ -120,7 +120,7 @@ describe("runDeepdive (fake buyer, MemoryStore)", () => {
       vendor: string;
       lastRun: string;
     }[];
-    expect(index).toEqual([{ slug: "sungrow", vendor: "Sungrow", lastRun: artifact.runAt }]);
+    expect(index).toEqual([{ slug: "sungrow", vendor: "Sungrow", kind: "vendor", lastRun: artifact.runAt }]);
     expect(store.puts.find((p) => p.key === DEEPDIVES_INDEX_KEY)?.opts.acl).toBe("public-read");
   });
 
@@ -434,5 +434,160 @@ describe("SL-C assessment pair: levelReason (risky-bits-atlas DATA-CONTRACT.md)"
       seedCves: seed,
     });
     expect(JSON.parse(store.objects.get(DEEPDIVES_INDEX_KEY)!)).toEqual(published);
+  });
+});
+
+describe("fi deep-dives (region-gated subjects, registry + kind-dependent seed)", () => {
+  /** A window finding already in the fi catalog — the anchor for the institution dossier. */
+  const ghanaWindowFinding = {
+    title: "Bank of Ghana press release: recent cyber attacks and service disruptions",
+    vendor: "Bank of Ghana",
+    product: "national payment switch",
+    layer: "institution-incident",
+    region: "africa",
+    institutionType: "commercial-bank",
+    evidenceQuality: "press-report",
+    systemicScenario: "portfolio-outage",
+    severity: "serious",
+    source: "Bank of Ghana",
+    url: "https://www.bog.gov.gh/press-release-recent-cyber-attacks",
+    date: "2026-11-29",
+    weakness: "protocol",
+    exploited: "no",
+    summary: "Coordinated attacks disrupted banking apps and instant transfers.",
+    portfolioRelevance: "Client banks dependent on the switch faced days of disrupted payments.",
+  };
+  /** The dossier's own commit — vendor carries a model alias; the config stamps the canonical. */
+  const ghanaDossierFinding = {
+    ...ghanaWindowFinding,
+    title: "GhIPSS switch outage: Bank of Ghana capped mobile-money transfers after the attack",
+    vendor: "BoG",
+    url: "https://www.bog.gov.gh/press-release-payment-caps",
+    date: "2026-12-05",
+  };
+  const ghanaReport = {
+    role: "assistant" as const,
+    content: null,
+    tool_calls: [{ id: "r1", function: { name: "report_finding", arguments: JSON.stringify(ghanaDossierFinding) } }],
+  };
+  const ghanaFinal = {
+    role: "assistant" as const,
+    content: JSON.stringify({
+      narrative: "Bank of Ghana dossier: one coordinated attack, capped payments, recovery within days.",
+      level: 2,
+      levelReason:
+        "Caps at 2: a single coordinated incident with a fast central-bank response [Bank of Ghana statement].",
+    }),
+  };
+
+  it("institution run: registry-gated, catalog-anchored, fi/ keys, kind + protection pair on the index", async () => {
+    const store = new MemoryStore({
+      [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" },
+      "fi/findings.json": { updatedAt: "2026-11-30T00:00:00.000Z", findings: [ghanaWindowFinding] },
+    });
+    const captured: { systemPrompt?: string; taskMessage?: string } = {};
+    const { artifact } = await runDeepdive("bank-of-ghana", {
+      buyer: makeBuyer(store, [ghanaReport, ghanaFinal], captured),
+      store,
+      now,
+      region: "fi",
+    });
+
+    expect(artifact.findings[0].scope).toBe("deepdive");
+    expect(artifact.findings[0].vendor).toBe("Bank of Ghana"); // canonical, stamped from the registry
+    // artifacts under fi/deepdives/<slug>/, catalog merge into fi/, never ot/
+    expect(store.objects.has("fi/deepdives/bank-of-ghana/latest.json")).toBe(true);
+    expect(store.objects.has(`fi/deepdives/bank-of-ghana/${now.toISOString().replaceAll(":", "-")}.json`)).toBe(true);
+    const catalog = await loadStore(store, "fi/findings.json");
+    expect(catalog.findings).toHaveLength(2); // window + dossier commit
+    expect(store.objects.has("ot/findings.json")).toBe(false);
+    // the index is the fi one, with kind institution and the protection pair
+    const index = JSON.parse(store.objects.get(deepdiveIndexKey("fi"))!) as {
+      slug: string;
+      kind?: string;
+      level?: number;
+    }[];
+    expect(index[0]).toMatchObject({ slug: "bank-of-ghana", kind: "institution", level: 2 });
+    expect(store.objects.has("ot/deepdives/index.json")).toBe(false);
+    // catalog-anchored seed: the known event rides the task message, framed as context to deepen
+    expect(captured.taskMessage).toContain("Known events already in the catalog for Bank of Ghana");
+    expect(captured.taskMessage).toContain(ghanaWindowFinding.title);
+    // the prompt frames the subject and its kind
+    expect(captured.systemPrompt).toContain("ONE subject of the financial system: Bank of Ghana — a institution");
+    expect(captured.systemPrompt).toContain("1 = highly exposed, 4 = well protected");
+  });
+
+  it("a renarrate without a level keeps the fi index pair (same keep-previous semantics)", async () => {
+    const store = new MemoryStore({
+      [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" },
+      "fi/findings.json": { updatedAt: "2026-11-30T00:00:00.000Z", findings: [ghanaWindowFinding] },
+    });
+    await runDeepdive("bank-of-ghana", {
+      buyer: makeBuyer(store, [ghanaReport, ghanaFinal]),
+      store,
+      now,
+      region: "fi",
+    });
+    await runDeepdive("bank-of-ghana", {
+      buyer: makeBuyer(store, [finalMsg]),
+      store,
+      now: new Date("2026-12-13T10:00:00.000Z"),
+      narrateOnly: true,
+      region: "fi",
+    });
+    const index = JSON.parse(store.objects.get(deepdiveIndexKey("fi"))!) as {
+      slug: string;
+      level?: number;
+      levelReason?: string;
+    }[];
+    expect(index.find((e) => e.slug === "bank-of-ghana")).toMatchObject({ level: 2 });
+  });
+
+  it("vendor-kind run (banking software): NVD seed path like solar, known ids filtered", async () => {
+    const store = new MemoryStore({
+      [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" },
+      "fi/findings.json": {
+        updatedAt: "2026-11-30T00:00:00.000Z",
+        findings: [
+          {
+            ...ghanaWindowFinding,
+            title: "CVE-2026-999994: Temenos Transact switch integration flaw",
+            vendor: "Temenos",
+            product: "Temenos Transact",
+            layer: "client-software",
+            institutionType: "commercial-bank",
+            evidenceQuality: "verified-advisory",
+            systemicScenario: "fraudulent-disbursement",
+            weakness: "software",
+            cveIds: ["CVE-2026-999994"],
+            url: "https://nvd.nist.gov/vuln/detail/CVE-2026-999994",
+          },
+        ],
+      },
+    });
+    const captured: { systemPrompt?: string; taskMessage?: string } = {};
+    await runDeepdive("temenos", {
+      buyer: makeBuyer(store, [finalMsg], captured),
+      store,
+      now,
+      seedCves: [
+        { id: "CVE-2020-1111", published: "2020-01-15", severity: "high", summary: "old core banking flaw" },
+        { id: "CVE-2026-999994", published: "2026-11-20", severity: "critical", summary: "switch integration flaw" },
+      ],
+      region: "fi",
+    });
+    // the NVD seed pages like solar: unknown CVE offered, the catalogued one filtered out
+    expect(captured.taskMessage).toContain("CVE-2020-1111");
+    expect(captured.taskMessage).not.toContain("(CVE-2026-999994");
+    expect(captured.systemPrompt).toContain("ONE subject of the financial system: Temenos — a vendor");
+    const index = JSON.parse(store.objects.get(deepdiveIndexKey("fi"))!) as { slug: string; kind?: string }[];
+    expect(index.find((e) => e.slug === "temenos")?.kind).toBe("vendor");
+  });
+
+  it("the registry is the gate: an undeclared subject throws with the known slugs", async () => {
+    const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
+    await expect(runDeepdive("goldman-sachs", { store, region: "fi" })).rejects.toThrow(
+      /declare it in subjects\.ts first.*bank-of-ghana/s,
+    );
   });
 });

@@ -188,7 +188,7 @@ describe("fillPrompt", () => {
     expect(filled).toContain("big picture");
     expect(filled).toContain("no signs of");
     expect(filled).toContain("3-5 short blocks");
-    expect(filled).toContain("www.fretchen.eu/ot");
+    expect(filled).toContain("riskybitsatlas.eu/solar");
     expect(filled).toContain("no CVSS scores");
     expect(filled).toContain("ONE finding");
     // findings ride the report_finding tool; the final answer is narrative-only

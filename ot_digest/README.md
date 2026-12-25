@@ -112,6 +112,6 @@ clear 500 — fund the wallet, don't touch the code.
 - The digest covers what the model finds within the spend cap and the research deadline —
   a research digest, not an exhaustive CVE ingest. The documented fallback is a hybrid with
   a deterministic NVD/KEV fetcher.
-- The website reads the store from the browser; the new frontend lives in
-  [risky-bits-atlas](https://codeberg.org/fred-jen/risky-bits-atlas) (see its
-  DATA-CONTRACT.md).
+- The frontend that reads the store from the browser is
+  [risky-bits-atlas](https://codeberg.org/fred-jen/risky-bits-atlas) (riskybitsatlas.eu —
+  see its DATA-CONTRACT.md); this repo's own /ot page is retired.

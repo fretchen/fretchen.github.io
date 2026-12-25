@@ -10,9 +10,10 @@ for the data layout, schedule, commands and deployment.
   in the Scaleway Console only — never in `serverless.yml` values. The buyer key is a
   **dedicated wallet shared by both digests** (funded with >= 0.50 EURe on Base, USDC as
   fallback) — never the agent wallet (it is the sellers' `payTo`), never a personal key.
-- The `ot/` prefix in the bucket is **public-read by design** (the website and llms.txt read
-  `ot/findings.json` from the browser). `fi/` is public-read the same way (no reader yet, but
-  the data is prepared for one). Do not tighten either ACL. The buyer's channel context
+- The `ot/` prefix in the bucket is **public-read by design** (riskybitsatlas.eu — the
+  risky-bits-atlas frontend — reads `ot/findings.json` from the browser). `fi/` is public-read
+  the same way (riskybitsatlas.eu's /finance region reads it). Do not tighten either ACL.
+  The buyer's channel context
   lives under `ot-internal/` and must stay **private** — one wallet, one channel, so the
   prefix is shared even with the FI digest.
 - The store grows unboundedly by design (catalog semantics) — never add deletion/eviction

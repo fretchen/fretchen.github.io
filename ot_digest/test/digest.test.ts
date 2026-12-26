@@ -533,7 +533,7 @@ describe("runDigest with the fi config (fake buyer)", () => {
     const buyer = makeBuyer(store, [fiMsg, fiFinal]);
     const { artifact, added } = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now }, fiConfig);
 
-    expect(artifact.windowDays).toBe(30);
+    expect(artifact.windowDays).toBe(14);
     expect(added).toBe(1);
     expect((artifact.findings[0] as FiFinding).layer).toBe("client-software");
     expect(artifact.findings[0].cveIds).toEqual(["CVE-2026-999994"]); // entity key stamped in the fi run too

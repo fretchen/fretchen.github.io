@@ -290,9 +290,9 @@ describe("fillPrompt", () => {
 
 describe("fi prompt contract", () => {
   it("carries the monitoring scope, the bounded enums and the evidence rule", () => {
-    const filled = fillPrompt(FI_DIGEST_PROMPT_MD, "2026-12-15", 30);
+    const filled = fillPrompt(FI_DIGEST_PROMPT_MD, "2026-12-15", 14);
     expect(filled).toContain("NOT the DFIs themselves");
-    expect(filled).toContain("last 30 days");
+    expect(filled).toContain("last 14 days");
     expect(filled).toContain("layer = transfer-rail | client-software | institution-incident | vendor-report");
     expect(filled).toContain("evidenceQuality = verified-advisory | press-report");
     expect(filled).toContain(

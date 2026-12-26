@@ -1,7 +1,7 @@
 # OT Digest
 
 Two agentic security digests as **cron-only Scaleway Functions** (Node 22): the **bi-weekly
-PV-inverter OT digest** (`ot/`) and the **monthly DFI client FI digest** (`fi/`). Each run is
+PV-inverter OT digest** (`ot/`) and the **bi-weekly DFI client FI digest** (`fi/`). Each run is
 an agentic x402 buyer that researches CVEs, advisories, incidents and lab reports on the paid
 `llm-agent` / `web-agent` sellers and writes the digest to S3 (public-read). One engine
 (buyer, loop, store, merge), two configs (`digest-config.ts`), two prompts (`prompts/`), two
@@ -89,8 +89,8 @@ plus the run's `advisoryLevel`; the deep-dive's carries the SL-C `level`. The fu
 
 - **OT digest** — 1st and 15th of the month, 08:00 UTC. Window: 14 days. (Two literal cron
   events — Scaleway's validator rejects `1,15` step syntax.)
-- **FI digest** — 1st of the month, 08:00 UTC, same wallet and channel, minutes after the OT
-  run. Window: 30 days.
+- **FI digest** — 1st and 15th of the month, 08:00 UTC, same wallet and channel as the OT
+  run (the channel_busy backoff absorbs the same-minute contention). Window: 14 days.
 
 Findings already in the store stay even if a run is missed.
 

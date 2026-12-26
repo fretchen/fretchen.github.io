@@ -2,7 +2,7 @@
  * The per-digest configuration — the package's engine (buyer.ts, agent.ts, store.ts,
  * digest.ts) is sector-agnostic; everything sector-specific lives here as a DigestConfig.
  * Adding a digest = adding a prompt (prompts/<name>.md), a config entry and an entry file —
- * the OT digest (bi-weekly, solar) and the FI digest (monthly, DFI client financial
+ * the OT digest (bi-weekly, solar) and the FI digest (bi-weekly, DFI client financial
  * institutions) are the two current instances.
  */
 import type { AgentTool } from "@fretchen/notes";
@@ -17,7 +17,7 @@ export interface DigestConfig {
   id: "ot" | "fi";
   /** The rendered digest's title, e.g. "PV Inverter Security Digest". */
   title: string;
-  /** Reporting window in days (bi-weekly: 14, monthly: 30). */
+  /** Reporting window in days (bi-weekly: 14). */
   windowDays: number;
   /** The per-digest report_finding tool the agent commits findings with during research —
    *  one finding per call. Field descriptions here stay SHORT (the serialized tool menu is
@@ -187,7 +187,7 @@ export const otConfig: DigestConfig = {
   validateFinding: () => {},
 };
 
-// --- The FI digest (monthly, DFI client financial institutions) -------------------------------
+// --- The FI digest (bi-weekly, DFI client financial institutions) -------------------------------
 
 /** The FI-specific finding fields — bounded enums from the prompt's JSON contract. */
 export interface FiFinding extends DigestFinding {
@@ -374,7 +374,7 @@ const fiFindingTool: AgentTool = {
 export const fiConfig: DigestConfig = {
   id: "fi",
   title: "DFI Client FI Security Digest",
-  windowDays: 30,
+  windowDays: 14,
   findingTool: fiFindingTool,
   listingUrls: FI_LISTING_URLS,
   weaknessLabels: {
@@ -398,7 +398,7 @@ export const fiConfig: DigestConfig = {
     }
     return tags;
   },
-  fillPrompt: (today, known, memory) => fillPrompt(FI_DIGEST_PROMPT_MD, today, 30, known, memory),
+  fillPrompt: (today, known, memory) => fillPrompt(FI_DIGEST_PROMPT_MD, today, 14, known, memory),
   validateFinding: (f) => {
     const fi = f as FiFinding;
     // Monograph grouping (risky-bits-atlas DATA-CONTRACT.md) keys on the slugified vendor,

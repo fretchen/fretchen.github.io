@@ -1,0 +1,3 @@
+Sector advisory level: your editorial judgement of how exposed ${SUBJECT_AREA} are in this window — low | elevated | high | severe. Derive it in one plain sentence inside the narrative, citing the findings that drive it. Never emit a level without its derivation.
+
+Summary (the region page's collapsed block): 2-3 plain-language sentences, under 600 characters, answering in order — what happened in this window, the dominant pattern, and the takeaway. If you emit an advisory level, the summary MUST contain its derivation in the fixed form "Sector advisory level: <level> — <one cited reason>". Do NOT re-list individual findings or advisory IDs — every finding is already a card; cite an ID only where the pattern or the level derivation genuinely needs it.

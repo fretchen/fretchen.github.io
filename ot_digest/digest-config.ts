@@ -182,7 +182,8 @@ export const otConfig: DigestConfig = {
   findingTool: otFindingTool,
   listingUrls: OT_LISTING_URLS,
   weaknessLabels: OT_WEAKNESS_LABELS,
-  fillPrompt: (today, known, memory) => fillPrompt(DIGEST_PROMPT_MD, today, 14, known, memory),
+  fillPrompt: (today, known, memory) =>
+    fillPrompt(DIGEST_PROMPT_MD, today, 14, known, memory, undefined, "the sector's operators"),
   // The OT contract's required fields are the generic shape digest.ts already checks.
   validateFinding: () => {},
 };
@@ -398,7 +399,8 @@ export const fiConfig: DigestConfig = {
     }
     return tags;
   },
-  fillPrompt: (today, known, memory) => fillPrompt(FI_DIGEST_PROMPT_MD, today, 14, known, memory),
+  fillPrompt: (today, known, memory) =>
+    fillPrompt(FI_DIGEST_PROMPT_MD, today, 14, known, memory, undefined, "DFI client institutions"),
   validateFinding: (f) => {
     const fi = f as FiFinding;
     // Monograph grouping (risky-bits-atlas DATA-CONTRACT.md) keys on the slugified vendor,

@@ -97,6 +97,12 @@ export interface OtLatest {
   narrative: string;
   /** The run's sector advisory level — optional; absent when the final answer carried none. */
   advisoryLevel?: AdvisoryLevel;
+  /** The region-page summary (risky-bits-atlas DATA-CONTRACT.md): 2-3 plain sentences the
+   *  region page renders instead of the full narrative, ≤600 chars (capped at ingest). Same
+   *  window semantics as the narrative — a research run that emitted none omits it (the UI
+   *  falls back to the narrative); a renarrate re-formulates the same window and keeps the
+   *  previous summary when its answer carried none. */
+  summary?: string;
   /** Artifact keys relative to the bucket root, e.g. "ot/digests/2026-12-03T10-27-09.002Z.json". */
   digestJson: string;
   digestMd: string;

@@ -812,3 +812,74 @@ describe("publication rule: a floored run never overwrites latest.json", () => {
     expect(isFlooredRun(undefined)).toBe(false);
   });
 });
+
+describe("summary on latest.json (risky-bits-atlas DATA-CONTRACT.md, Option C window semantics)", () => {
+  const summaryMsg = (summary?: string) => ({
+    role: "assistant" as const,
+    content: JSON.stringify({
+      narrative: "One new advisory.",
+      advisoryLevel: "elevated",
+      ...(summary !== undefined ? { summary } : {}),
+    }),
+  });
+  const goodSummary =
+    "Two logger flaws hit one vendor this window. Sector advisory level: elevated — identity flaws recur [CVE-2026-80304].";
+  const mk = () => new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
+
+  it("stamps a valid summary with its advisory anchor; an over-long one is capped at 600", async () => {
+    const store = mk();
+    await runDigest(
+      { updatedAt: "", findings: [] },
+      { buyer: makeBuyer(store, [summaryMsg(goodSummary)]), store, now },
+      otConfig,
+    );
+    let latest = JSON.parse(store.objects.get(LATEST_KEY)!) as { summary?: string };
+    expect(latest.summary).toBe(goodSummary);
+
+    const long = mk();
+    await runDigest(
+      { updatedAt: "", findings: [] },
+      { buyer: makeBuyer(long, [summaryMsg("x".repeat(700))]), store: long, now },
+      otConfig,
+    );
+    latest = JSON.parse(long.objects.get(LATEST_KEY)!) as { summary?: string };
+    expect(latest.summary).toHaveLength(600);
+  });
+
+  it("a research run without a summary omits it — never the previous window's", async () => {
+    const store = mk();
+    await runDigest(
+      { updatedAt: "", findings: [] },
+      { buyer: makeBuyer(store, [summaryMsg(goodSummary)]), store, now },
+      otConfig,
+    );
+    await runDigest(
+      { updatedAt: "", findings: [] },
+      { buyer: makeBuyer(store, [finalMsg]), store, now: new Date("2026-11-29T10:00:00.000Z") },
+      otConfig,
+    );
+    const latest = JSON.parse(store.objects.get(LATEST_KEY)!) as { summary?: string };
+    expect("summary" in latest).toBe(false);
+  });
+
+  it("a renarrate without a new summary keeps the previous one — it re-formulates the same window", async () => {
+    const store = mk();
+    await runDigest(
+      { updatedAt: "", findings: [] },
+      { buyer: makeBuyer(store, [summaryMsg(goodSummary)]), store, now },
+      otConfig,
+    );
+    await runDigest(
+      { updatedAt: "", findings: [] },
+      {
+        buyer: makeBuyer(store, [finalMsg]),
+        store,
+        now: new Date("2026-11-29T10:00:00.000Z"),
+        narrateOnly: { notes: [], findings: [] },
+      },
+      otConfig,
+    );
+    const latest = JSON.parse(store.objects.get(LATEST_KEY)!) as { summary?: string };
+    expect(latest.summary).toBe(goodSummary);
+  });
+});

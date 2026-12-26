@@ -129,6 +129,12 @@ export const FLOOR_STOP_REASONS = ["wrap-up-failed", "wrap-up-timeout", "unparse
 export const isFlooredRun = (stoppedAt: string | undefined): boolean =>
   stoppedAt !== undefined && (FLOOR_STOP_REASONS as readonly string[]).includes(stoppedAt);
 
+/** The region-page summary's ingest cap (risky-bits-atlas DATA-CONTRACT.md): 2-3 plain
+ *  sentences; a longer model answer is sliced at the cap — like the finding-field caps, a
+ *  bounded surface for the public pointer AND the next run's prompt context is not the goal
+ *  (the summary does not ride the prompts), the reader's collapsed block is. */
+export const SUMMARY_MAX_CHARS = 600;
+
 export interface RunDigestResult {
   artifact: DigestArtifact;
   store: OtStore;
@@ -318,6 +324,33 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts, config: Dige
   // The key output's fate, always one line in the run log (floored runs log their own warn
   // below — the previous latest.json state stays published there).
   console.log(`advisoryLevel: ${advisoryLevel ?? "none emitted"}`);
+  // Region-page summary (risky-bits-atlas DATA-CONTRACT.md): 2-3 plain sentences, hard-capped
+  // at ingest. Option C window semantics — the summary describes THIS window like the
+  // narrative does: a research run that emitted none omits it (the UI falls back to the
+  // narrative), while a renarrate re-formulates the SAME window and keeps the previous
+  // summary when its answer carried none. Keeping it on a fresh run would show the LAST
+  // window's summary on the newest pointer — stale content, worse than none.
+  const summaryRaw = (answer as { summary?: unknown }).summary;
+  let summary = typeof summaryRaw === "string" && summaryRaw.trim().length > 0 ? summaryRaw.trim() : undefined;
+  if (summary !== undefined && summary.length > SUMMARY_MAX_CHARS) {
+    console.warn(`summary is ${summary.length} chars — capped at ${SUMMARY_MAX_CHARS}`);
+    summary = summary.slice(0, SUMMARY_MAX_CHARS);
+  }
+  if (summary !== undefined && advisoryLevel !== undefined && !summary.includes("Sector advisory level:")) {
+    console.warn(
+      "summary carries an advisory level but not its fixed-form derivation sentence — the UI chip loses its justification anchor",
+    );
+  }
+  if (summary === undefined && opts.narrateOnly) {
+    const prevLatestRaw = await store.get(keys.latestKey);
+    const prevSummary = prevLatestRaw ? (JSON.parse(prevLatestRaw) as OtLatest).summary : undefined;
+    if (prevSummary !== undefined) {
+      summary = prevSummary;
+    }
+  }
+  console.log(
+    `summary: ${summary !== undefined ? `${summary.length} chars` : "none emitted (omitted — the UI falls back to the narrative)"}`,
+  );
   // Every committed finding was validated and entity-stamped at commit time (the WAL persists
   // exactly that), so the run-end pass is a plain artifact build — no second validation round.
   const findings = run.findings;
@@ -365,6 +398,7 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts, config: Dige
       stoppedAt: artifact.stoppedAt,
       narrative: artifact.narrative,
       ...(advisoryLevel ? { advisoryLevel } : {}),
+      ...(summary !== undefined ? { summary } : {}),
       digestJson: keys.digestJsonKey(runAt),
       digestMd: keys.digestMdKey(runAt),
     };

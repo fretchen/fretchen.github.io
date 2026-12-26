@@ -16,6 +16,7 @@ export function fillPrompt(
   known = "nothing yet",
   memory = "",
   vendor?: string,
+  subjectArea?: string,
 ): string {
   let out = template
     .replaceAll("${TODAY}", today)
@@ -25,6 +26,9 @@ export function fillPrompt(
     .replaceAll("${VENDOR_LIST}", VENDOR_NAMES);
   if (vendor !== undefined) {
     out = out.replaceAll("${VENDOR}", vendor);
+  }
+  if (subjectArea !== undefined) {
+    out = out.replaceAll("${SUBJECT_AREA}", subjectArea);
   }
   return out;
 }

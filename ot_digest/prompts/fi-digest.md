@@ -27,7 +27,15 @@ Audience: your readers work in and around development finance — portfolio, ris
 
 {{> term-links}}
 
-Narrative: structure it as 3-5 short blocks with short plain headings, e.g. "What happened", "Who is affected", "What makes it relevant", "What to watch". Start with the most important fact. Cite every factual claim with the finding it rests on, inline: the advisory ID in square brackets, e.g. [CIAD-2026-0062] or [CVE-2026-12517] — always in square brackets, even in prose: [CIAD-2026-0062], never a bare CIAD-2026-0062; a finding without an advisory ID is cited as a markdown link to its permalink, e.g. [Bank of Ghana statement](https://www.bog.gov.gh/...). The reader clicks a citation to see the finding in the catalog. No CVSS scores in the narrative. For every layer with no findings this window, say so plainly (e.g. "no relevant findings for the transfer rail this window") — an absence is a fact, never a failure. Close with one sentence pointing to the catalog for details and per-institution history: riskybitsatlas.eu/finance.
+Narrative: structure it as 3-5 short blocks with short plain headings, e.g. "What happened", "Who is affected", "What makes it relevant", "What to watch". Start with the most important fact.
+
+{{> citation-format}}
+
+No CVSS scores in the narrative. For every layer with no findings this window, say so plainly (e.g. "no relevant findings for the transfer rail this window") — an absence is a fact, never a failure. Close with one sentence pointing to the catalog for details and per-institution history: riskybitsatlas.eu/finance.
+
+{{> advisory-summary}}
+
+Summary (the region page's collapsed block): 2-3 plain-language sentences, under 600 characters, answering in order — what happened in this window, the dominant pattern, and the takeaway. If you emit an advisory level, the summary MUST contain its derivation in the fixed form "Sector advisory level: <level> — <one cited reason>". Do NOT re-list individual findings or advisory IDs — every finding is already a card; cite an ID only where the pattern or the level derivation genuinely needs it.
 
 Sector advisory level: your editorial judgement of how exposed DFI client institutions are in this window — low | elevated | high | severe. Derive it in one plain sentence inside the narrative, citing the findings that drive it. Never emit a level without its derivation.
 
@@ -37,6 +45,7 @@ Finding fields (report_finding): title = CVE/advisory IDs verbatim first where t
 
 {
 "narrative": "3-5 short blocks with short plain headings (see above): what happened in these ${WINDOW_DAYS} days, which institutions/vendors/regions are affected, what makes it relevant for a DFI client portfolio, and what to watch next. Note every layer with no findings. If nothing new: say so plainly and list the sources checked.",
-"advisoryLevel": "low | elevated | high | severe — the sector advisory level, with its derivation in the narrative"
+"advisoryLevel": "low | elevated | high | severe — the sector advisory level, with its derivation in the narrative",
+"summary": "2-3 sentences, under 600 chars: what happened, the pattern, the takeaway — with the advisory level derivation in its fixed form"
 }
 The findings are already reported — the final answer carries the narrative and the advisory level, nothing else.

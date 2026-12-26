@@ -731,33 +731,38 @@ describe("makeFindingValidator: free-text length caps", () => {
   });
 });
 
-describe("advisoryLevel on latest.json (risky-bits-atlas DATA-CONTRACT.md)", () => {
-  const advisoryMsg = (advisory?: string) => ({
+describe("advisoryLevel + advisoryReason on latest.json (risky-bits-atlas DATA-CONTRACT.md)", () => {
+  const advisoryMsg = (advisory?: string, reason?: string) => ({
     role: "assistant" as const,
-    content: JSON.stringify({ narrative: "One new advisory.", ...(advisory ? { advisoryLevel: advisory } : {}) }),
+    content: JSON.stringify({
+      narrative: "One new advisory.",
+      ...(advisory ? { advisoryLevel: advisory } : {}),
+      ...(reason ? { advisoryReason: reason } : {}),
+    }),
   });
+  const mk = () => new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
 
-  it("stamps a valid enum value; absent or invalid stays omitted, never a run failure", async () => {
-    const mk = () => new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
-
+  it("stamps a valid pair; absent or invalid level stays omitted, never a run failure", async () => {
     const ok = mk();
     await runDigest(
       { updatedAt: "", findings: [] },
-      { buyer: makeBuyer(ok, [advisoryMsg("elevated")]), store: ok, now },
+      { buyer: makeBuyer(ok, [advisoryMsg("elevated", "identity flaws recur [CVE-2025-0731]")]), store: ok, now },
       otConfig,
     );
-    let latest = JSON.parse(ok.objects.get(LATEST_KEY)!) as { advisoryLevel?: string };
+    let latest = JSON.parse(ok.objects.get(LATEST_KEY)!) as { advisoryLevel?: string; advisoryReason?: string };
     expect(latest.advisoryLevel).toBe("elevated");
+    expect(latest.advisoryReason).toBe("identity flaws recur [CVE-2025-0731]");
 
-    // absent → no field at all (the UI hides the chip)
+    // absent → no fields at all (the UI hides the chip)
     const none = mk();
     await runDigest(
       { updatedAt: "", findings: [] },
       { buyer: makeBuyer(none, [advisoryMsg()]), store: none, now },
       otConfig,
     );
-    latest = JSON.parse(none.objects.get(LATEST_KEY)!) as { advisoryLevel?: string };
+    latest = JSON.parse(none.objects.get(LATEST_KEY)!) as { advisoryLevel?: string; advisoryReason?: string };
     expect("advisoryLevel" in latest).toBe(false);
+    expect("advisoryReason" in latest).toBe(false);
 
     // invalid → omitted with a warning
     const bad = mk();
@@ -766,8 +771,65 @@ describe("advisoryLevel on latest.json (risky-bits-atlas DATA-CONTRACT.md)", () 
       { buyer: makeBuyer(bad, [advisoryMsg("orange")]), store: bad, now },
       otConfig,
     );
-    latest = JSON.parse(bad.objects.get(LATEST_KEY)!) as { advisoryLevel?: string };
+    latest = JSON.parse(bad.objects.get(LATEST_KEY)!) as { advisoryLevel?: string; advisoryReason?: string };
     expect("advisoryLevel" in latest).toBe(false);
+  });
+
+  it("a reason without a level dangles in the UI — dropped; a level without a reason still publishes (bare chip)", async () => {
+    const dangling = mk();
+    await runDigest(
+      { updatedAt: "", findings: [] },
+      { buyer: makeBuyer(dangling, [advisoryMsg(undefined, "orphan reason")]), store: dangling, now },
+      otConfig,
+    );
+    const latest = JSON.parse(dangling.objects.get(LATEST_KEY)!) as { advisoryLevel?: string; advisoryReason?: string };
+    expect("advisoryLevel" in latest).toBe(false);
+    expect("advisoryReason" in latest).toBe(false);
+
+    const bare = mk();
+    await runDigest(
+      { updatedAt: "", findings: [] },
+      { buyer: makeBuyer(bare, [advisoryMsg("high")]), store: bare, now },
+      otConfig,
+    );
+    const bareLatest = JSON.parse(bare.objects.get(LATEST_KEY)!) as { advisoryLevel?: string; advisoryReason?: string };
+    expect(bareLatest.advisoryLevel).toBe("high");
+    expect("advisoryReason" in bareLatest).toBe(false);
+  });
+
+  it("the pair moves together on renarrate: no level keeps the previous pair, a new level supersedes it (absent reason = wipe)", async () => {
+    // run 1 publishes the pair
+    const store = mk();
+    await runDigest(
+      { updatedAt: "", findings: [] },
+      { buyer: makeBuyer(store, [advisoryMsg("elevated", "old reason")]), store, now },
+      otConfig,
+    );
+
+    // renarrate without a level → the previous pair survives (the meter never silently disappears)
+    await runDigest(
+      { updatedAt: "", findings: [] },
+      {
+        buyer: makeBuyer(store, [{ role: "assistant", content: JSON.stringify({ narrative: "Re-formulated." }) }]),
+        store,
+        now: new Date("2026-11-29T10:00:00.000Z"),
+        narrateOnly: { notes: [], findings: [] },
+      },
+      otConfig,
+    );
+    let latest = JSON.parse(store.objects.get(LATEST_KEY)!) as { advisoryLevel?: string; advisoryReason?: string };
+    expect(latest.advisoryLevel).toBe("elevated");
+    expect(latest.advisoryReason).toBe("old reason");
+
+    // a fresh research run without a level omits it — never the previous window's verdict
+    await runDigest(
+      { updatedAt: "", findings: [] },
+      { buyer: makeBuyer(store, [finalMsg]), store, now: new Date("2026-12-13T10:00:00.000Z") },
+      otConfig,
+    );
+    latest = JSON.parse(store.objects.get(LATEST_KEY)!) as { advisoryLevel?: string; advisoryReason?: string };
+    expect("advisoryLevel" in latest).toBe(false);
+    expect("advisoryReason" in latest).toBe(false);
   });
 });
 
@@ -819,14 +881,14 @@ describe("summary on latest.json (risky-bits-atlas DATA-CONTRACT.md, Option C wi
     content: JSON.stringify({
       narrative: "One new advisory.",
       advisoryLevel: "elevated",
+      advisoryReason: "identity flaws recur [CVE-2025-0731]",
       ...(summary !== undefined ? { summary } : {}),
     }),
   });
-  const goodSummary =
-    "Two logger flaws hit one vendor this window. Sector advisory level: elevated — identity flaws recur [CVE-2026-80304].";
+  const goodSummary = "Two logger flaws hit one vendor this window; identity flaws dominate.";
   const mk = () => new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
 
-  it("stamps a valid summary with its advisory anchor; an over-long one is capped at 600", async () => {
+  it("stamps a valid lede; an over-long one is published as-is (warn-only, never sliced)", async () => {
     const store = mk();
     await runDigest(
       { updatedAt: "", findings: [] },
@@ -843,7 +905,7 @@ describe("summary on latest.json (risky-bits-atlas DATA-CONTRACT.md, Option C wi
       otConfig,
     );
     latest = JSON.parse(long.objects.get(LATEST_KEY)!) as { summary?: string };
-    expect(latest.summary).toHaveLength(600);
+    expect(latest.summary).toHaveLength(700);
   });
 
   it("a research run without a summary omits it — never the previous window's", async () => {

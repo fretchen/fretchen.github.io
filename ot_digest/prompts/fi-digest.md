@@ -35,17 +35,14 @@ No CVSS scores in the narrative. For every layer with no findings this window, s
 
 {{> advisory-summary}}
 
-Summary (the region page's collapsed block): 2-3 plain-language sentences, under 600 characters, answering in order — what happened in this window, the dominant pattern, and the takeaway. If you emit an advisory level, the summary MUST contain its derivation in the fixed form "Sector advisory level: <level> — <one cited reason>". Do NOT re-list individual findings or advisory IDs — every finding is already a card; cite an ID only where the pattern or the level derivation genuinely needs it.
-
-Sector advisory level: your editorial judgement of how exposed DFI client institutions are in this window — low | elevated | high | severe. Derive it in one plain sentence inside the narrative, citing the findings that drive it. Never emit a level without its derivation.
-
 Finding fields (report_finding): title = CVE/advisory IDs verbatim first where they exist, then a one-line plain-language headline naming the affected organization and product; vendor = ONE primary organization in its shortest recognizable form — the bank, PSP, mobile-money operator or software vendor most affected; never a compound list (name the other affected organizations in the summary); "multiple" only if truly mixed; product = the affected product/rail/service (e.g. "Temenos Transact", "MTN MoMo", "SWIFT rails"); layer = transfer-rail | client-software | institution-incident | vendor-report; region = africa | south-east-east-asia | eastern-europe-eap | mena | latin-america | global; institutionType = commercial-bank | mfi | psp | fintech | mobile-money | transfer-rail | multiple; evidenceQuality = verified-advisory | press-report — a vendor, CERT or regulator advisory is verified; a regional press article or leak-tracker entry is a press report; systemicScenario = fraudulent-disbursement | correlated-vendor-risk | portfolio-outage | none | unclear — which systemic scenario this feeds for a DFI client portfolio; severity = your plain-language judgement as a word ("serious", "moderate", "minor") — NO numbers, NO CVSS; source = e.g. NVD / CISA / SWIFT CSP / Group-IB / TechCabal; url = permalink of the exact entry; date = publication date (YYYY-MM-DD); weakness = identity | software | third-party | protocol | fraud (identity = identity/access, software = update/software path, third-party = third-party/cloud, protocol = protocol/switch, fraud = fraud/business logic); exploited = known active exploitation, not just a disclosure ("yes" | "no" | "unknown"); summary = 2-3 sentence factual assessment; portfolioRelevance = one plain sentence, no jargon and no recommendations — what this means for a typical client institution of a DFI; impact = optional, one plain sentence, no jargon — what an attacker could do and who it affects, with the precondition; omit when the summary already says it plainly.
 
 {{> final-json}}
 
 {
 "narrative": "3-5 short blocks with short plain headings (see above): what happened in these ${WINDOW_DAYS} days, which institutions/vendors/regions are affected, what makes it relevant for a DFI client portfolio, and what to watch next. Note every layer with no findings. If nothing new: say so plainly and list the sources checked.",
-"advisoryLevel": "low | elevated | high | severe — the sector advisory level, with its derivation in the narrative",
-"summary": "2-3 sentences, under 600 chars: what happened, the pattern, the takeaway — with the advisory level derivation in its fixed form"
+"advisoryLevel": "low | elevated | high | severe — the sector advisory level",
+"advisoryReason": "ONE cited sentence justifying the level — the same sentence as in the narrative",
+"summary": "2 sentences, under 300 chars: what happened this window + the dominant pattern"
 }
-The findings are already reported — the final answer carries the narrative and the advisory level, nothing else.
+The findings are already reported — the final answer carries the narrative and the advisory level with its reason, nothing else.

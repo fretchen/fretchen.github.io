@@ -83,8 +83,9 @@ export interface OtStore {
 
 /** The <id>/latest.json pointer: the newest run's summary plus the keys of its full artifacts. */
 /** Sector advisory level for a digest run (risky-bits-atlas DATA-CONTRACT.md): the model's
- *  editorial judgement, travel-advisory vocabulary, always with its derivation in the
- *  narrative. Optional — absent when the run emitted nothing valid; the UI hides the chip. */
+ *  editorial judgement, travel-advisory vocabulary, its derivation in the narrative AND as
+ *  the advisoryReason field. Optional — absent when the run emitted nothing valid; the UI
+ *  hides the chip. */
 export type AdvisoryLevel = "low" | "elevated" | "high" | "severe";
 
 /** The bounded enum backing AdvisoryLevel — validated at ingest (digest.ts), never trusted. */
@@ -97,11 +98,17 @@ export interface OtLatest {
   narrative: string;
   /** The run's sector advisory level — optional; absent when the final answer carried none. */
   advisoryLevel?: AdvisoryLevel;
-  /** The region-page summary (risky-bits-atlas DATA-CONTRACT.md): 2-3 plain sentences the
-   *  region page renders instead of the full narrative, ≤600 chars (capped at ingest). Same
-   *  window semantics as the narrative — a research run that emitted none omits it (the UI
-   *  falls back to the narrative); a renarrate re-formulates the same window and keeps the
-   *  previous summary when its answer carried none. */
+  /** The level's derivation — ONE cited sentence (≤ ~300 chars, the same sentence as in the
+   *  narrative; the UI renders it next to the advisory chip). Travels as a pair with
+   * advisoryLevel: a reason without a level is dropped, and a renarrate without a level keeps
+   * the previous pair (digest.ts enforces both). */
+  advisoryReason?: string;
+  /** The region-page lede (risky-bits-atlas DATA-CONTRACT.md): 2 plain sentences the region
+   *  page renders instead of the full narrative — what happened this window + the dominant
+   *  pattern, ≤ ~300 chars (warn-only at ingest, never sliced). Same window semantics as the
+   *  narrative — a research run that emitted none omits it (the UI falls back to the
+   *  narrative); a renarrate re-formulates the same window and keeps the previous summary
+   *  when its answer carried none. */
   summary?: string;
   /** Artifact keys relative to the bucket root, e.g. "ot/digests/2026-12-03T10-27-09.002Z.json". */
   digestJson: string;

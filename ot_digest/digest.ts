@@ -129,11 +129,10 @@ export const FLOOR_STOP_REASONS = ["wrap-up-failed", "wrap-up-timeout", "unparse
 export const isFlooredRun = (stoppedAt: string | undefined): boolean =>
   stoppedAt !== undefined && (FLOOR_STOP_REASONS as readonly string[]).includes(stoppedAt);
 
-/** The region-page summary's ingest cap (risky-bits-atlas DATA-CONTRACT.md): 2-3 plain
- *  sentences; a longer model answer is sliced at the cap — like the finding-field caps, a
- *  bounded surface for the public pointer AND the next run's prompt context is not the goal
- *  (the summary does not ride the prompts), the reader's collapsed block is. */
-export const SUMMARY_MAX_CHARS = 600;
+/** The region-page lede's length guide (risky-bits-atlas DATA-CONTRACT.md): 2 plain sentences,
+ *  ~300 chars. Warn-only at ingest — never sliced: a mid-word cut corrupts a public sentence
+ *  (the old 600 cap's failure mode), and the field is optional anyway. */
+export const SUMMARY_MAX_CHARS = 300;
 
 export interface RunDigestResult {
   artifact: DigestArtifact;
@@ -311,35 +310,52 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts, config: Dige
   if (typeof answer.narrative !== "string") {
     throw new Error("final JSON has wrong shape: " + JSON.stringify(answer).slice(0, 300));
   }
-  // Sector advisory level (risky-bits-atlas DATA-CONTRACT.md): the model's editorial judgement
-  // for the region header, validated against the bounded enum — absent or invalid is omitted,
-  // never a run failure; the UI hides the chip when the field is missing.
+  // Sector advisory level + its reason (risky-bits-atlas DATA-CONTRACT.md): the model's editorial
+  // judgement for the region header, validated against the bounded enum — absent or invalid is
+  // omitted, never a run failure; the UI hides the chip when the field is missing. The PAIR
+  // moves together, exactly like the deep-dive level/levelReason upsert: a reason without a
+  // valid level dangles in the UI and is dropped; a level without a reason publishes (warned —
+  // the chip renders bare); a renarrate whose answer carried no level keeps the previous pair
+  // (same window), a fresh research run without one omits it (stale verdict, worse than none).
   const advisoryRaw = (answer as { advisoryLevel?: unknown }).advisoryLevel;
-  const advisoryLevel = ADVISORY_LEVELS.includes(advisoryRaw as AdvisoryLevel)
+  let advisoryLevel = ADVISORY_LEVELS.includes(advisoryRaw as AdvisoryLevel)
     ? (advisoryRaw as AdvisoryLevel)
     : undefined;
   if (advisoryRaw !== undefined && advisoryLevel === undefined) {
     console.warn(`advisoryLevel ${JSON.stringify(advisoryRaw).slice(0, 40)} is not low|elevated|high|severe — omitted`);
   }
+  const advisoryReasonRaw = (answer as { advisoryReason?: unknown }).advisoryReason;
+  let advisoryReason =
+    typeof advisoryReasonRaw === "string" && advisoryReasonRaw.trim().length > 0 ? advisoryReasonRaw.trim() : undefined;
+  if (advisoryReason !== undefined && advisoryLevel === undefined) {
+    console.warn("advisoryReason without an advisoryLevel — ignored (the UI renders the reason next to the chip)");
+    advisoryReason = undefined;
+  }
+  if (advisoryLevel !== undefined && advisoryReason === undefined) {
+    console.warn("advisoryLevel without an advisoryReason — the UI chip renders without its justification line");
+  }
+  if (opts.narrateOnly && advisoryLevel === undefined) {
+    const prevLatestRaw = await store.get(keys.latestKey);
+    const prevLatest = prevLatestRaw ? (JSON.parse(prevLatestRaw) as OtLatest) : undefined;
+    if (prevLatest?.advisoryLevel !== undefined) {
+      advisoryLevel = prevLatest.advisoryLevel;
+      advisoryReason = prevLatest.advisoryReason;
+    }
+  }
   // The key output's fate, always one line in the run log (floored runs log their own warn
   // below — the previous latest.json state stays published there).
   console.log(`advisoryLevel: ${advisoryLevel ?? "none emitted"}`);
-  // Region-page summary (risky-bits-atlas DATA-CONTRACT.md): 2-3 plain sentences, hard-capped
-  // at ingest. Option C window semantics — the summary describes THIS window like the
-  // narrative does: a research run that emitted none omits it (the UI falls back to the
-  // narrative), while a renarrate re-formulates the SAME window and keeps the previous
+  console.log(`advisoryReason: ${advisoryReason !== undefined ? `${advisoryReason.length} chars` : "none emitted"}`);
+  // Region-page summary (risky-bits-atlas DATA-CONTRACT.md): the lede — 2 plain sentences,
+  // warn-only at ingest (never sliced). Option C window semantics — the summary describes THIS
+  // window like the narrative does: a research run that emitted none omits it (the UI falls back
+  // to the narrative), while a renarrate re-formulates the SAME window and keeps the previous
   // summary when its answer carried none. Keeping it on a fresh run would show the LAST
   // window's summary on the newest pointer — stale content, worse than none.
   const summaryRaw = (answer as { summary?: unknown }).summary;
   let summary = typeof summaryRaw === "string" && summaryRaw.trim().length > 0 ? summaryRaw.trim() : undefined;
   if (summary !== undefined && summary.length > SUMMARY_MAX_CHARS) {
-    console.warn(`summary is ${summary.length} chars — capped at ${SUMMARY_MAX_CHARS}`);
-    summary = summary.slice(0, SUMMARY_MAX_CHARS);
-  }
-  if (summary !== undefined && advisoryLevel !== undefined && !summary.includes("Sector advisory level:")) {
-    console.warn(
-      "summary carries an advisory level but not its fixed-form derivation sentence — the UI chip loses its justification anchor",
-    );
+    console.warn(`summary is ${summary.length} chars — the contract asks for ${SUMMARY_MAX_CHARS} (published as-is)`);
   }
   if (summary === undefined && opts.narrateOnly) {
     const prevLatestRaw = await store.get(keys.latestKey);
@@ -398,6 +414,7 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts, config: Dige
       stoppedAt: artifact.stoppedAt,
       narrative: artifact.narrative,
       ...(advisoryLevel ? { advisoryLevel } : {}),
+      ...(advisoryReason !== undefined ? { advisoryReason } : {}),
       ...(summary !== undefined ? { summary } : {}),
       digestJson: keys.digestJsonKey(runAt),
       digestMd: keys.digestMdKey(runAt),

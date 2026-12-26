@@ -184,8 +184,8 @@ describe("resolveIncludes", () => {
     // the digests' shape blocks carry the sector advisory level, with its derivation rule
     for (const prompt of [DIGEST_PROMPT_MD, FI_DIGEST_PROMPT_MD]) {
       expect(prompt).toContain('"advisoryLevel": "low | elevated | high | severe');
-      expect(prompt).toContain("Never emit a level without its derivation");
-      expect(prompt).toContain("carries the narrative and the advisory level");
+      expect(prompt).toContain("Never emit a level without its reason");
+      expect(prompt).toContain("carries the narrative and the advisory level with its reason");
     }
     // the deep-dive's shape block carries the SL-C assessment — the pair moves together
     expect(VENDOR_DEEPDIVE_PROMPT_MD).toContain("SL-C assessment");
@@ -229,7 +229,7 @@ describe("fillPrompt", () => {
     // findings ride the report_finding tool; the final answer is narrative-only
     expect(filled).toContain("report_finding");
     expect(filled).toContain("no limit on how many you report");
-    expect(filled).toContain("the narrative and the advisory level, nothing else");
+    expect(filled).toContain("the narrative and the advisory level with its reason, nothing else");
     expect(filled).toContain("Finding fields (report_finding)");
     expect(filled).toContain('"narrative"');
     expect(filled).not.toContain("At most");
@@ -315,17 +315,22 @@ describe("fi prompt contract", () => {
   });
 });
 
-describe("summary field (risky-bits-atlas DATA-CONTRACT.md)", () => {
-  it("both window prompts demand the ordered summary with the fixed-form advisory anchor", () => {
+describe("verdict-first pointer fields (risky-bits-atlas DATA-CONTRACT.md)", () => {
+  it("both window prompts demand the lede summary and the advisory pair — each rule exactly once", () => {
     for (const [filled, name] of [
       [fillPrompt(DIGEST_PROMPT_MD, "2026-12-15", 14), "digest"],
       [fillPrompt(FI_DIGEST_PROMPT_MD, "2026-12-15", 14), "fi-digest"],
     ]) {
       expect(filled, name).toContain("Summary (the region page's collapsed block)");
-      expect(filled, name).toContain("under 600 characters");
-      expect(filled, name).toContain("Sector advisory level: <level> — <one cited reason>");
+      expect(filled, name).toContain("under 300 characters");
+      expect(filled, name).toContain("emit that same sentence as advisoryReason");
+      expect(filled, name).toContain("Never emit a level without its reason");
       expect(filled, name).toContain("Do NOT re-list individual findings");
       expect(filled, name).toContain('"summary"');
+      expect(filled, name).toContain('"advisoryReason"');
+      // the fragmentation leftovers are gone: every advisory rule rides the fragment exactly once
+      expect(filled.match(/Summary \(the region page's collapsed block\)/g)?.length, name).toBe(1);
+      expect(filled.match(/Sector advisory level: your editorial judgement/g)?.length, name).toBe(1);
     }
   });
 });
@@ -371,7 +376,8 @@ describe("shared fragments (lockstep contracts, one source each)", () => {
     expect(fi).toContain("how exposed DFI client institutions are in this window");
     for (const filled of [ot, fi]) {
       expect(filled).not.toContain("${SUBJECT_AREA}");
-      expect(filled).toContain("Sector advisory level: <level> — <one cited reason>");
+      expect(filled).toContain("emit that same sentence as advisoryReason");
+      expect(filled).toContain("No level sentence — the level and its reason travel in their own fields");
       expect(filled).toContain("Do NOT re-list individual findings");
     }
   });

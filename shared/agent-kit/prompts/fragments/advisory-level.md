@@ -1,0 +1,3 @@
+Sector advisory level: your editorial judgement of how exposed ${SUBJECT_AREA} are in this window — low | elevated | high | severe. Derive it in one plain sentence inside the narrative, citing the findings that drive it. Never emit a level without its reason.
+
+AdvisoryReason (rendered inline next to the level chip): the abstract WHY of the level — evidence classes, not examples; no entity names, no citations, plain text. Under 160 characters, one or two sentences. Example for a high window: "Fraudulent payments were actually carried out this window, and a critical flaw that lets attackers run commands on exposed devices is already being abused."

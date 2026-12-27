@@ -1,7 +1,7 @@
 # ot_digest — agent rules
 
 Cron-only Scaleway Functions running the **two agentic security digests** — bi-weekly OT
-(PV inverters, `ot/`) and monthly FI (DFI client financial institutions, `fi/`) — as the repo's
+(PV inverters, `ot/`) and bi-weekly FI (DFI client financial institutions, `fi/`) — as the repo's
 **backend x402 buyers**. One engine (buyer, loop, store, merge), two configs
 (`digest-config.ts`), two prompts (`prompts/`), two cron entries. See [`README.md`](./README.md)
 for the data layout, schedule, commands and deployment.
@@ -10,9 +10,10 @@ for the data layout, schedule, commands and deployment.
   in the Scaleway Console only — never in `serverless.yml` values. The buyer key is a
   **dedicated wallet shared by both digests** (funded with >= 0.50 EURe on Base, USDC as
   fallback) — never the agent wallet (it is the sellers' `payTo`), never a personal key.
-- The `ot/` prefix in the bucket is **public-read by design** (the website and llms.txt read
-  `ot/findings.json` from the browser). `fi/` is public-read the same way (no reader yet, but
-  the data is prepared for one). Do not tighten either ACL. The buyer's channel context
+- The `ot/` prefix in the bucket is **public-read by design** (riskybitsatlas.eu — the
+  risky-bits-atlas frontend — reads `ot/findings.json` from the browser). `fi/` is public-read
+  the same way (riskybitsatlas.eu's /finance region reads it). Do not tighten either ACL.
+  The buyer's channel context
   lives under `ot-internal/` and must stay **private** — one wallet, one channel, so the
   prefix is shared even with the FI digest.
 - The store grows unboundedly by design (catalog semantics) — never add deletion/eviction
@@ -55,9 +56,6 @@ for the data layout, schedule, commands and deployment.
   Both are in whole units of the paid token (EURe preferred, USDC fallback, chosen per run
   from the wallet's balances); token facts come from `@fretchen/chain-utils`, never hardcoded
   — EURe has 18 decimals, and a 6-decimal figure silently vetoes it or misreads it by 10^12.
-- `notebooks/ot_digest_buyer.ipynb` is the PoC this package ports; its builder script lives
-  outside the repo (session tooling). Keep the notebook's prompt and caps in sync with the
-  OT config when either changes.
 - Both functions are cron-only: no HTTP endpoint, so no CORS headers (same as
   `analytics/rollup.ts`). If an HTTP endpoint is ever added, the root AGENTS.md CORS rule
   applies.

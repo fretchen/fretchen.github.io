@@ -44,6 +44,11 @@ const PROMPTS = [
     out: "vendor-deepdive-prompt.generated.ts",
     exportName: "VENDOR_DEEPDIVE_PROMPT_MD",
   },
+  {
+    md: "prompts/fi-deepdive.md",
+    out: "fi-deepdive-prompt.generated.ts",
+    exportName: "FI_DEEPDIVE_PROMPT_MD",
+  },
 ] as const;
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

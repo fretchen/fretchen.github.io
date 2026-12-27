@@ -50,15 +50,19 @@ functions:
           # 15th of the month, 08:00 UTC.
           rate: "0 8 15 * *"
 
-  # The monthly FI digest — same engine, same shared buyer wallet, same sellers;
+  # The bi-weekly FI digest — same engine, same shared buyer wallet, same sellers;
   # writes fi/findings.json plus fi/digests/<runAt>.{json,md} as public-read objects.
-  # Monthly on the 1st, 08:00 UTC — same time as the OT digest's first run, but a
-  # different function; the two buyers share one channel, runs are sequential minutes.
+  # Same two literal events as otdigest (1st and 15th, 08:00 UTC): same frequency, and
+  # same-minute concurrency — a different function; the two buyers share one channel,
+  # runs are sequential minutes and the channel_busy backoff (sellers.ts) absorbs the
+  # contention.
   fidigest:
     handler: dist/fi.handle
     # Same wall-clock contract as otdigest: 8 min research deadline + wrap-up tail.
     timeout: 900s
-    description: "Monthly agentic DFI client FI security digest: x402 buyer (llm + web sellers) -> S3 (fi/findings.json + fi/digests/)"
+    description: "Bi-weekly agentic DFI client FI security digest: x402 buyer (llm + web sellers) -> S3 (fi/findings.json + fi/digests/)"
     events:
       - schedule:
           rate: "0 8 1 * *"
+      - schedule:
+          rate: "0 8 15 * *"

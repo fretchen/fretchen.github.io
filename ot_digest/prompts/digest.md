@@ -18,13 +18,18 @@ Only include publications from the last ${WINDOW_DAYS} days.
 
 {{> known-catalog}}
 
-Audience: your readers work in and around the solar energy sector — plant operators, O&M, financiers and their technical advisors, engineers, specialist press. Most are NOT security experts; some are. They read the digest for the big picture — which vendors and products are affected, whether a vendor shows a pattern, what the preconditions are (e.g. "reachable from the internet") — not for CVE-level detail; the exact entries live in the linked catalog (www.fretchen.eu/ot). Write plain, precise English that both groups understand: explain a technical term in a few words on first use or avoid it, no CVSS scores, no unexplained acronyms. Never talk down. Strictly factual — no recommendations, no advice, no questions for the reader.
+Audience: your readers work in and around the solar energy sector — plant operators, O&M, financiers and their technical advisors, engineers, specialist press. Most are NOT security experts; some are. They read the digest for the big picture — which vendors and products are affected, whether a vendor shows a pattern, what the preconditions are (e.g. "reachable from the internet") — not for CVE-level detail; the exact entries live in the linked catalog (riskybitsatlas.eu/solar). Write plain, precise English that both groups understand: explain a technical term in a few words on first use or avoid it, no CVSS scores, no unexplained acronyms. Never talk down. Strictly factual — no recommendations, no advice, no questions for the reader.
 
 {{> term-links}}
 
-Narrative: structure it as 3-5 short blocks with short plain headings, e.g. "What happened", "Who is affected", "What makes it exploitable", "What to watch". Start with the most important fact — no label like "bottom line for the portfolio". Cite every factual claim with the finding it rests on, inline: the advisory ID(s) in square brackets, e.g. [CVE-2026-80304] or [CVE-2024-50690, CVE-2024-50692] for a batch — always in square brackets, even in prose: [CVE-2026-80304], never a bare CVE-2026-80304; a finding without an advisory ID is cited as a markdown link to its permalink, e.g. [Forescout SUN:DOWN report](https://www.forescout.com/...). The reader clicks a citation to see the finding in the catalog. Tag each block with the OWASP OT Top 10 2025 category (ot.owasp.org/v/2025) it exemplifies, e.g. (OT-2). No CVSS scores in the narrative. If relevant, state once in plain words whether anything is known to be actively exploited (e.g. "so far none of these is known to be actively exploited — they are not on the US CISA list of exploited vulnerabilities"). When nothing was found, say "no signs of …" — never phrase an absence as a failure. Close with one sentence pointing to the catalog for details and per-vendor history: www.fretchen.eu/ot.
+Narrative: structure it as 3-5 short blocks with short plain headings, e.g. "What happened", "Who is affected", "What makes it exploitable", "What to watch". Start with the most important fact — no label like "bottom line for the portfolio".
 
-Sector advisory level: your editorial judgement of how exposed the sector's operators are in this window — low | elevated | high | severe. Derive it in one plain sentence inside the narrative, citing the findings that drive it. Never emit a level without its derivation.
+{{> citation-format}}
+
+Tag each block with the OWASP OT Top 10 2025 category (ot.owasp.org/v/2025) it exemplifies, e.g. (OT-2). No CVSS scores in the narrative. If relevant, state once in plain words whether anything is known to be actively exploited (e.g. "so far none of these is known to be actively exploited — they are not on the US CISA list of exploited vulnerabilities"). When nothing was found, say "no signs of …" — never phrase an absence as a failure. Close with one sentence pointing to the catalog for details and per-vendor history: riskybitsatlas.eu/solar.
+
+{{> advisory-level}}
+{{> plain-verdict}}
 
 Finding fields (report_finding): title = CVE/advisory IDs verbatim first — comma-separated for a batch — then a one-line plain-language headline naming vendor and product; vendor = the manufacturer, always filled, "multiple" only if truly mixed; product = the affected product/model; severity = your plain-language judgement as a word ("serious", "moderate", "minor") — NO numbers, NO CVSS; source = e.g. NVD / CISA / Forescout Vedere Labs; url = permalink of the exact entry; date = publication date (YYYY-MM-DD); weakness = identity | ota | cloud | local | exposure | unknown (identity = identity/authentication, ota = update/firmware path, cloud = cloud platform/rights management, local = local interfaces, exposure = internet exposure); otTop10 = the OWASP OT Top 10 2025 category (ot.owasp.org/v/2025, codes OT-1 … OT-10) this finding exemplifies — the single best fit; omit only if none fits; fleetScenario = whether a coordinated fleet/blackout scenario is conceivable (true | false | "unclear"); exploited = known active exploitation (CISA KEV or in-the-wild reports), not just a disclosure ("yes" | "no" | "unknown"); summary = 2-3 sentence factual assessment; impact = optional, one plain sentence, no jargon — what an attacker could do and who it affects, with the precondition (e.g. 'anyone on the internet can log into the logger and run commands on it if it is internet-exposed'); omit when the summary already says it plainly.
 
@@ -32,6 +37,7 @@ Finding fields (report_finding): title = CVE/advisory IDs verbatim first — com
 
 {
 "narrative": "3-5 short blocks with short plain headings (see above): what happened in these ${WINDOW_DAYS} days, which vendors/products are affected, the preconditions, and what to watch next. If nothing new: say so plainly and list the sources checked.",
-"advisoryLevel": "low | elevated | high | severe — the sector advisory level, with its derivation in the narrative"
+"advisoryLevel": "low | elevated | high | severe — the sector advisory level",
+"advisoryReason": "the level's abstract why — evidence classes, no entity names, no citations, under 160 chars"
 }
-The findings are already reported — the final answer carries the narrative and the advisory level, nothing else.
+The findings are already reported — the final answer carries the narrative and the advisory level with its reason, nothing else.

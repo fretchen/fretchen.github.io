@@ -40,7 +40,12 @@ async function loadLatestArtifact(store: KeyValueStore, latestKey: string): Prom
   if (!latestRaw) {
     throw new Error(`no latest pointer at ${latestKey} — run the digest first`);
   }
-  const latest = JSON.parse(latestRaw) as OtLatest;
+  let latest: OtLatest;
+  try {
+    latest = JSON.parse(latestRaw) as OtLatest;
+  } catch {
+    throw new Error(`latest pointer at ${latestKey} is not valid JSON — run the digest (not renarrate) to republish`);
+  }
   const artifactRaw = await store.get(latest.digestJson);
   if (!artifactRaw) {
     throw new Error(`run artifact ${latest.digestJson} missing`);

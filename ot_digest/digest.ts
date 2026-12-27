@@ -361,7 +361,16 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts, config: Dige
   }
   if (opts.narrateOnly && advisoryLevel === undefined) {
     const prevLatestRaw = await store.get(keys.latestKey);
-    const prevLatest = prevLatestRaw ? (JSON.parse(prevLatestRaw) as OtLatest) : undefined;
+    // Unguarded parse would crash the renarrate mid-emission on a corrupt pointer — the
+    // dated artifacts are already written by then; degrade to "nothing kept" instead (the
+    // next research run republishes a fresh pointer and heals).
+    let prevLatest: OtLatest | undefined;
+    try {
+      prevLatest = prevLatestRaw ? (JSON.parse(prevLatestRaw) as OtLatest) : undefined;
+    } catch {
+      console.warn("previous latest.json is not valid JSON — advisory pair NOT kept");
+      prevLatest = undefined;
+    }
     if (prevLatest?.advisoryLevel !== undefined) {
       advisoryLevel = prevLatest.advisoryLevel;
       advisoryReason = prevLatest.advisoryReason;

@@ -57,6 +57,11 @@ export interface VendorMemory {
  *  under the seller's ~196 KB conversation cap even for huge seeds. */
 export const SEED_PAGE_SIZE = 80;
 
+/** How many of a subject's recorded catalog events ride in an institution dossier's task
+ *  message (oldest first — the dossier works chronologically). The task message says so
+ *  when it truncates, exactly like the NVD seed page. */
+export const KNOWN_EVENTS_PAGE = 40;
+
 const union = (a: string[] = [], b: string[] = []): string[] => [...new Set([...a, ...b])];
 
 /** Merge an update_memory call into the vendor memory: arrays union, facts append. */
@@ -265,24 +270,27 @@ export async function runDeepdive(subjectArg: string, opts: DeepdiveOpts = {}): 
   // out — the offset is persisted in the memory doc after the run, so the next round continues.
   const seedOffset = (prevMem?.data.seedOffset ?? 0) % Math.max(seed.length, 1);
   const page = seed.slice(seedOffset, seedOffset + SEED_PAGE_SIZE).filter((c) => !knownIds.has(c.id));
-  const knownEvents = prev.findings
+  const allEvents = prev.findings
     .filter((f) => (f.vendor ?? "").toLowerCase().includes(subject.name.toLowerCase()))
     .map((f) => ({ date: f.date, title: f.title, url: f.url }))
-    .sort((a, b) => a.date.localeCompare(b.date))
-    .slice(0, 40);
+    .sort((a, b) => a.date.localeCompare(b.date));
+  const knownEvents = allEvents.slice(0, KNOWN_EVENTS_PAGE);
   const candidates = useNvdSeed
     ? renderCandidates(page) +
       `\n(seed page: ${page.length} shown of ${remaining.length} remaining, offset ${seedOffset} — the next round continues after this page)`
     : `Known events already in the catalog for ${subject.name} (deepen their context — what led up to them, what followed; ` +
       `re-report only with materially new facts):\n` +
       (knownEvents.map((e) => `- ${e.date} — ${e.title} (${e.url})`).join("\n") ||
-        "- (none yet — a fresh dossier; search year by year from 2019)");
+        "- (none yet — a fresh dossier; search year by year from 2019)") +
+      (allEvents.length > knownEvents.length
+        ? `\n(${knownEvents.length} oldest of ${allEvents.length} recorded events shown — research beyond the list year by year)`
+        : "");
 
   console.log(
     `deepdive ${region}/${subject.slug}: ${
       useNvdSeed
         ? `seed ${seed.length} CVEs, ${remaining.length} remaining after catalog`
-        : `catalog-anchored, ${knownEvents.length} known events`
+        : `catalog-anchored, ${knownEvents.length} of ${allEvents.length} known events`
     }, memory rounds ${prevMem?.rounds ?? 0}${narrateFlag ? " — NARRATE-ONLY (no research)" : ""}`,
   );
   // Narrative-only rerun: formulate from the latest stored dossier run's notes + findings.
@@ -292,7 +300,14 @@ export async function runDeepdive(subjectArg: string, opts: DeepdiveOpts = {}): 
     if (!latestRaw) {
       throw new Error(`no stored deep-dive run for "${region}/${subject.slug}" — run deepdive first`);
     }
-    const latest = JSON.parse(latestRaw) as OtLatest;
+    let latest: OtLatest;
+    try {
+      latest = JSON.parse(latestRaw) as OtLatest;
+    } catch {
+      throw new Error(
+        `dossier pointer ${deepKeys.latestKey} is not valid JSON — re-run the deep-dive (not renarrate) to republish`,
+      );
+    }
     const artifactRaw = await store.get(latest.digestJson);
     if (!artifactRaw) {
       throw new Error(`dossier artifact ${latest.digestJson} missing`);

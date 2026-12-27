@@ -775,6 +775,28 @@ describe("advisoryLevel + advisoryReason on latest.json (risky-bits-atlas DATA-C
     expect("advisoryLevel" in latest).toBe(false);
   });
 
+  it("a renarrate over a corrupt previous pointer degrades to 'nothing kept' and republishes a valid one", async () => {
+    const store = mk();
+    await runDigest(
+      { updatedAt: "", findings: [] },
+      { buyer: makeBuyer(store, [advisoryMsg("elevated", "identity flaws recur")]), store, now },
+      otConfig,
+    );
+    store.objects.set(LATEST_KEY, "{not json");
+    await runDigest(
+      { updatedAt: "", findings: [] },
+      {
+        buyer: makeBuyer(store, [finalMsg]),
+        store,
+        now: new Date("2026-11-29T10:00:00.000Z"),
+        narrateOnly: { notes: [], findings: [] },
+      },
+      otConfig,
+    );
+    const latest = JSON.parse(store.objects.get(LATEST_KEY)!) as { advisoryLevel?: string };
+    expect("advisoryLevel" in latest).toBe(false); // nothing kept — but the run completed and healed the pointer
+  });
+
   it("a jargon-carrying reason publishes as-is (warn-only net — the register rule lives in the prompt)", async () => {
     const store = mk();
     await runDigest(

@@ -517,6 +517,41 @@ describe("fi deep-dives (region-gated subjects, registry + kind-dependent seed)"
     expect(captured.systemPrompt).toContain("1 = highly exposed, 4 = well protected");
   });
 
+  it("the institution seed page truncates transparently — the task message says when only the oldest events ride along", async () => {
+    const many = Array.from({ length: 45 }, (_, i) => ({
+      ...ghanaWindowFinding,
+      title: `Bank of Ghana recorded event ${i}`,
+      url: `https://www.bog.gov.gh/event-${i}`,
+      cveIds: [`GH-EV-${String(i).padStart(3, "0")}`],
+      date: `202${Math.floor(i / 15)}-01-${String((i % 28) + 1).padStart(2, "0")}`,
+    }));
+    const store = new MemoryStore({
+      [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" },
+      "fi/findings.json": { updatedAt: "2026-11-30T00:00:00.000Z", findings: many },
+    });
+    const captured: { taskMessage?: string } = {};
+    await runDeepdive("bank-of-ghana", {
+      buyer: makeBuyer(store, [ghanaFinal], captured),
+      store,
+      now,
+      region: "fi",
+    });
+    expect(captured.taskMessage).toContain(
+      "40 oldest of 45 recorded events shown — research beyond the list year by year",
+    );
+    expect(captured.taskMessage).toContain("Bank of Ghana recorded event 0"); // oldest first
+    expect(captured.taskMessage).not.toContain("Bank of Ghana recorded event 44"); // beyond the page
+  });
+
+  it("a renarrate with a corrupt dossier pointer fails clearly — re-run the deep-dive to republish", async () => {
+    const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
+    // set as a RAW string after construction — the fixture constructor would JSON-quote it
+    store.objects.set("ot/deepdives/sungrow/latest.json", "{not json");
+    await expect(
+      runDeepdive("Sungrow", { buyer: makeBuyer(store, [finalMsg]), store, now, narrateOnly: true }),
+    ).rejects.toThrow(/not valid JSON — re-run the deep-dive/);
+  });
+
   it("a renarrate without a level keeps the fi index pair (same keep-previous semantics)", async () => {
     const store = new MemoryStore({
       [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" },

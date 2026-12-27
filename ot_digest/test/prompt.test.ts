@@ -316,21 +316,24 @@ describe("fi prompt contract", () => {
 });
 
 describe("verdict-first pointer fields (risky-bits-atlas DATA-CONTRACT.md)", () => {
-  it("both window prompts demand the lede summary and the advisory pair — each rule exactly once", () => {
+  it("both window prompts demand the advisory pair and carry no retired summary — each rule exactly once", () => {
     for (const [filled, name] of [
       [fillPrompt(DIGEST_PROMPT_MD, "2026-12-15", 14), "digest"],
       [fillPrompt(FI_DIGEST_PROMPT_MD, "2026-12-15", 14), "fi-digest"],
     ]) {
-      expect(filled, name).toContain("Summary (the region page's collapsed block)");
-      expect(filled, name).toContain("under 300 characters");
-      expect(filled, name).toContain("emit that same sentence as advisoryReason");
       expect(filled, name).toContain("Never emit a level without its reason");
-      expect(filled, name).toContain("Do NOT re-list individual findings");
-      expect(filled, name).toContain('"summary"');
+      expect(filled, name).toContain("evidence classes, not examples");
+      expect(filled, name).toContain("no entity names, no citations, plain text");
+      expect(filled, name).toContain("Under 160 characters");
+      // the example teaches the register: plain effect language, no RCE/in-the-wild jargon
+      expect(filled, name).toContain("lets attackers run commands on exposed devices is already being abused");
       expect(filled, name).toContain('"advisoryReason"');
-      // the fragmentation leftovers are gone: every advisory rule rides the fragment exactly once
-      expect(filled.match(/Summary \(the region page's collapsed block\)/g)?.length, name).toBe(1);
+      // the summary field is retired: no shape key, no fragment paragraph
+      expect(filled, name).not.toContain('"summary"');
+      expect(filled, name).not.toContain("Summary (the region page's collapsed block)");
+      // every advisory rule rides the fragment exactly once
       expect(filled.match(/Sector advisory level: your editorial judgement/g)?.length, name).toBe(1);
+      expect(filled.match(/AdvisoryReason \(rendered inline next to the level chip\)/g)?.length, name).toBe(1);
     }
   });
 });
@@ -350,6 +353,20 @@ describe("shared fragments (lockstep contracts, one source each)", () => {
     }
   });
 
+  it("every compiled prompt carries the plain-verdict register rule (jargon-free verdict lines)", () => {
+    for (const [md, name] of [
+      [DIGEST_PROMPT_MD, "digest"],
+      [FI_DIGEST_PROMPT_MD, "fi-digest"],
+      [VENDOR_DEEPDIVE_PROMPT_MD, "vendor-deepdive"],
+      [FI_DEEPDIVE_PROMPT_MD, "fi-deepdive"],
+    ]) {
+      expect(md, name).toContain("No security jargon and no acronyms");
+      expect(md, name).toContain("name the effect, not the mechanism");
+      expect(md, name).toContain("Translate rather than explain");
+      expect(md.match(/No security jargon and no acronyms/g)?.length, name).toBe(1);
+    }
+  });
+
   it("the deep dives carry the memory rule (WAL + injection hardening) exactly once", () => {
     for (const [md, name] of [
       [VENDOR_DEEPDIVE_PROMPT_MD, "vendor-deepdive"],
@@ -361,7 +378,7 @@ describe("shared fragments (lockstep contracts, one source each)", () => {
     }
   });
 
-  it("the window prompts carry the advisory-summary rule with the region's subject area", () => {
+  it("the window prompts carry the advisory-level rule with the region's subject area", () => {
     const ot = fillPrompt(DIGEST_PROMPT_MD, "2026-12-15", 14, "nothing yet", "", undefined, "the sector's operators");
     const fi = fillPrompt(
       FI_DIGEST_PROMPT_MD,
@@ -376,9 +393,8 @@ describe("shared fragments (lockstep contracts, one source each)", () => {
     expect(fi).toContain("how exposed DFI client institutions are in this window");
     for (const filled of [ot, fi]) {
       expect(filled).not.toContain("${SUBJECT_AREA}");
-      expect(filled).toContain("emit that same sentence as advisoryReason");
-      expect(filled).toContain("No level sentence — the level and its reason travel in their own fields");
-      expect(filled).toContain("Do NOT re-list individual findings");
+      expect(filled).toContain("no entity names, no citations, plain text");
+      expect(filled).toContain("Never emit a level without its reason");
     }
   });
 });

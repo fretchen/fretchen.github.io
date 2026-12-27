@@ -129,10 +129,27 @@ export const FLOOR_STOP_REASONS = ["wrap-up-failed", "wrap-up-timeout", "unparse
 export const isFlooredRun = (stoppedAt: string | undefined): boolean =>
   stoppedAt !== undefined && (FLOOR_STOP_REASONS as readonly string[]).includes(stoppedAt);
 
-/** The region-page lede's length guide (risky-bits-atlas DATA-CONTRACT.md): 2 plain sentences,
- *  ~300 chars. Warn-only at ingest — never sliced: a mid-word cut corrupts a public sentence
- *  (the old 600 cap's failure mode), and the field is optional anyway. */
-export const SUMMARY_MAX_CHARS = 300;
+/** The advisoryReason's length guide (risky-bits-atlas DATA-CONTRACT.md): the abstract why of
+ *  the level, ~160 chars. Warn-only at ingest — never sliced: a mid-word cut corrupts a public
+ *  sentence, and the field is optional anyway. */
+export const ADVISORY_REASON_MAX_CHARS = 160;
+
+/** Jargon tokens never wanted on the one-line verdict fields (advisoryReason, levelReason) —
+ *  the atlas audience is non-expert and the lines have no room to explain. The register rule
+ *  plus glossary live in the prompts (fragments/plain-verdict.md); this is the warn-only net
+ *  that makes drift visible in the run log. Deliberately without "CVE": citations are legal
+ *  on levelReason (and advisoryReason bans them by rule, not by net). */
+export const VERDICT_JARGON = /\b(rce|cvss|xss|sqli|idor|csrf|zero-day|in the wild)\b/gi;
+
+/** Warn (never fail, never slice) when a verdict line carries jargon — published as-is. */
+export function lintVerdictJargon(field: string, text: string | undefined): void {
+  const hits = text?.match(VERDICT_JARGON) ?? [];
+  if (hits.length > 0) {
+    console.warn(
+      `${field} carries technical jargon (${hits.join(", ")}) — the verdict lines are read by non-experts; published as-is`,
+    );
+  }
+}
 
 export interface RunDigestResult {
   artifact: DigestArtifact;
@@ -311,12 +328,14 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts, config: Dige
     throw new Error("final JSON has wrong shape: " + JSON.stringify(answer).slice(0, 300));
   }
   // Sector advisory level + its reason (risky-bits-atlas DATA-CONTRACT.md): the model's editorial
-  // judgement for the region header, validated against the bounded enum — absent or invalid is
-  // omitted, never a run failure; the UI hides the chip when the field is missing. The PAIR
-  // moves together, exactly like the deep-dive level/levelReason upsert: a reason without a
-  // valid level dangles in the UI and is dropped; a level without a reason publishes (warned —
-  // the chip renders bare); a renarrate whose answer carried no level keeps the previous pair
-  // (same window), a fresh research run without one omits it (stale verdict, worse than none).
+  // judgement for the region header's verdict banner, validated against the bounded enum —
+  // absent or invalid is omitted, never a run failure; the UI hides the chip when the field is
+  // missing. The reason is the level's abstract WHY (evidence classes, plain text — the full
+  // cited derivation lives in the narrative). The PAIR moves together, exactly like the
+  // deep-dive level/levelReason upsert: a reason without a valid level dangles in the UI and is
+  // dropped; a level without a reason publishes (warned — the chip renders bare); a renarrate
+  // whose answer carried no level keeps the previous pair (same window), a fresh research run
+  // without one omits it (stale verdict, worse than none).
   const advisoryRaw = (answer as { advisoryLevel?: unknown }).advisoryLevel;
   let advisoryLevel = ADVISORY_LEVELS.includes(advisoryRaw as AdvisoryLevel)
     ? (advisoryRaw as AdvisoryLevel)
@@ -327,6 +346,12 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts, config: Dige
   const advisoryReasonRaw = (answer as { advisoryReason?: unknown }).advisoryReason;
   let advisoryReason =
     typeof advisoryReasonRaw === "string" && advisoryReasonRaw.trim().length > 0 ? advisoryReasonRaw.trim() : undefined;
+  if (advisoryReason !== undefined && advisoryReason.length > ADVISORY_REASON_MAX_CHARS) {
+    console.warn(
+      `advisoryReason is ${advisoryReason.length} chars — the contract asks for ${ADVISORY_REASON_MAX_CHARS} (published as-is)`,
+    );
+  }
+  lintVerdictJargon("advisoryReason", advisoryReason);
   if (advisoryReason !== undefined && advisoryLevel === undefined) {
     console.warn("advisoryReason without an advisoryLevel — ignored (the UI renders the reason next to the chip)");
     advisoryReason = undefined;
@@ -346,27 +371,13 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts, config: Dige
   // below — the previous latest.json state stays published there).
   console.log(`advisoryLevel: ${advisoryLevel ?? "none emitted"}`);
   console.log(`advisoryReason: ${advisoryReason !== undefined ? `${advisoryReason.length} chars` : "none emitted"}`);
-  // Region-page summary (risky-bits-atlas DATA-CONTRACT.md): the lede — 2 plain sentences,
-  // warn-only at ingest (never sliced). Option C window semantics — the summary describes THIS
-  // window like the narrative does: a research run that emitted none omits it (the UI falls back
-  // to the narrative), while a renarrate re-formulates the SAME window and keeps the previous
-  // summary when its answer carried none. Keeping it on a fresh run would show the LAST
-  // window's summary on the newest pointer — stale content, worse than none.
-  const summaryRaw = (answer as { summary?: unknown }).summary;
-  let summary = typeof summaryRaw === "string" && summaryRaw.trim().length > 0 ? summaryRaw.trim() : undefined;
-  if (summary !== undefined && summary.length > SUMMARY_MAX_CHARS) {
-    console.warn(`summary is ${summary.length} chars — the contract asks for ${SUMMARY_MAX_CHARS} (published as-is)`);
+  // The summary field is retired (atlas verdict-first handover): the region pages render a
+  // verdict banner, not a lede. A model still emitting one is prompt drift — warn and drop.
+  if ((answer as { summary?: unknown }).summary !== undefined) {
+    console.warn(
+      "summary in the final answer is ignored — the field is retired, the banner needs only the level and its reason",
+    );
   }
-  if (summary === undefined && opts.narrateOnly) {
-    const prevLatestRaw = await store.get(keys.latestKey);
-    const prevSummary = prevLatestRaw ? (JSON.parse(prevLatestRaw) as OtLatest).summary : undefined;
-    if (prevSummary !== undefined) {
-      summary = prevSummary;
-    }
-  }
-  console.log(
-    `summary: ${summary !== undefined ? `${summary.length} chars` : "none emitted (omitted — the UI falls back to the narrative)"}`,
-  );
   // Every committed finding was validated and entity-stamped at commit time (the WAL persists
   // exactly that), so the run-end pass is a plain artifact build — no second validation round.
   const findings = run.findings;
@@ -399,7 +410,7 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts, config: Dige
   await store.put(keys.storeKey, JSON.stringify(next, null, 2) + "\n", STORE_PUT_OPTS);
   await store.put(keys.digestJsonKey(runAt), JSON.stringify(artifact, null, 2) + "\n", DIGEST_PUT_OPTS);
   await store.put(keys.digestMdKey(runAt), renderMarkdown(artifact, config), DIGEST_MD_PUT_OPTS);
-  // Reader entry point: the newest run's summary without bucket listing. Publication rule:
+  // Reader entry point: the newest run's verdict without bucket listing. Publication rule:
   // a floored run (the seller died during the wrap-up) never overwrites it — the previous
   // public state stays; this run's truth lives in its dated artifact above.
   if (isFlooredRun(artifact.stoppedAt)) {
@@ -415,7 +426,6 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts, config: Dige
       narrative: artifact.narrative,
       ...(advisoryLevel ? { advisoryLevel } : {}),
       ...(advisoryReason !== undefined ? { advisoryReason } : {}),
-      ...(summary !== undefined ? { summary } : {}),
       digestJson: keys.digestJsonKey(runAt),
       digestMd: keys.digestMdKey(runAt),
     };

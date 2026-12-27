@@ -33,7 +33,8 @@ Narrative: structure it as 3-5 short blocks with short plain headings, e.g. "Wha
 
 No CVSS scores in the narrative. For every layer with no findings this window, say so plainly (e.g. "no relevant findings for the transfer rail this window") — an absence is a fact, never a failure. Close with one sentence pointing to the catalog for details and per-institution history: riskybitsatlas.eu/finance.
 
-{{> advisory-summary}}
+{{> advisory-level}}
+{{> plain-verdict}}
 
 Finding fields (report_finding): title = CVE/advisory IDs verbatim first where they exist, then a one-line plain-language headline naming the affected organization and product; vendor = ONE primary organization in its shortest recognizable form — the bank, PSP, mobile-money operator or software vendor most affected; never a compound list (name the other affected organizations in the summary); "multiple" only if truly mixed; product = the affected product/rail/service (e.g. "Temenos Transact", "MTN MoMo", "SWIFT rails"); layer = transfer-rail | client-software | institution-incident | vendor-report; region = africa | south-east-east-asia | eastern-europe-eap | mena | latin-america | global; institutionType = commercial-bank | mfi | psp | fintech | mobile-money | transfer-rail | multiple; evidenceQuality = verified-advisory | press-report — a vendor, CERT or regulator advisory is verified; a regional press article or leak-tracker entry is a press report; systemicScenario = fraudulent-disbursement | correlated-vendor-risk | portfolio-outage | none | unclear — which systemic scenario this feeds for a DFI client portfolio; severity = your plain-language judgement as a word ("serious", "moderate", "minor") — NO numbers, NO CVSS; source = e.g. NVD / CISA / SWIFT CSP / Group-IB / TechCabal; url = permalink of the exact entry; date = publication date (YYYY-MM-DD); weakness = identity | software | third-party | protocol | fraud (identity = identity/access, software = update/software path, third-party = third-party/cloud, protocol = protocol/switch, fraud = fraud/business logic); exploited = known active exploitation, not just a disclosure ("yes" | "no" | "unknown"); summary = 2-3 sentence factual assessment; portfolioRelevance = one plain sentence, no jargon and no recommendations — what this means for a typical client institution of a DFI; impact = optional, one plain sentence, no jargon — what an attacker could do and who it affects, with the precondition; omit when the summary already says it plainly.
 
@@ -42,7 +43,6 @@ Finding fields (report_finding): title = CVE/advisory IDs verbatim first where t
 {
 "narrative": "3-5 short blocks with short plain headings (see above): what happened in these ${WINDOW_DAYS} days, which institutions/vendors/regions are affected, what makes it relevant for a DFI client portfolio, and what to watch next. Note every layer with no findings. If nothing new: say so plainly and list the sources checked.",
 "advisoryLevel": "low | elevated | high | severe — the sector advisory level",
-"advisoryReason": "ONE cited sentence justifying the level — the same sentence as in the narrative",
-"summary": "2 sentences, under 300 chars: what happened this window + the dominant pattern"
+"advisoryReason": "the level's abstract why — evidence classes, no entity names, no citations, under 160 chars"
 }
 The findings are already reported — the final answer carries the narrative and the advisory level with its reason, nothing else.

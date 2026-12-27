@@ -1,3 +1,0 @@
-Sector advisory level: your editorial judgement of how exposed ${SUBJECT_AREA} are in this window — low | elevated | high | severe. Derive it in one plain sentence inside the narrative, citing the findings that drive it, and emit that same sentence as advisoryReason. Never emit a level without its reason.
-
-Summary (the region page's collapsed block): 2 plain-language sentences, under 300 characters — what happened in this window and the dominant pattern. Do NOT re-list individual findings or advisory IDs — every finding is already a card; cite an ID only where the pattern genuinely needs it. No level sentence — the level and its reason travel in their own fields.

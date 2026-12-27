@@ -34,5 +34,7 @@ No CVSS scores in the narrative. If relevant, state once in plain words whether 
 
 Protection assessment: judge the realistic protection level for a typical DFI client institution around this subject — 1 = highly exposed, 4 = well protected. Ground it in the dossier's evidence: repeated incidents or a weak response record cap it low, a mature fix-and-response record justifies higher; for a vendor, its clients inherit its patch record. Emit the assessment in the final answer as "level" (the number) and "levelReason" (ONE sentence citing the findings that drive it, e.g. [CVE-2026-12517]). Never emit "level" without "levelReason".
 
+{{> plain-verdict}}
+
 {{> final-json}}
 The exact shape is {"narrative": "<the dossier narrative>", "level": 1-4, "levelReason": "<one cited sentence>"} — no prose before or after, no commentary, nothing outside the JSON. A long chronology is exactly where models start writing prose; do not. If you already answered in prose, answer again with the JSON only.

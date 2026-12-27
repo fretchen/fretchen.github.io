@@ -34,5 +34,7 @@ Tag each block with the OWASP OT Top 10 2025 category (ot.owasp.org/v/2025) it e
 
 SL-C assessment: judge the realistic defense capability with ${VENDOR} in IEC 62443 terms — the SL-C level (1-4) a typical operator can realistically achieve with this vendor's products, grounded in the dossier's evidence: repeated identity or update-path weaknesses cap it low, a mature fix-and-response record justifies higher. Emit the assessment in the final answer as "level" (the number) and "levelReason" (ONE sentence citing the findings that drive it, e.g. [CVE-2026-80304]). Never emit "level" without "levelReason".
 
+{{> plain-verdict}}
+
 {{> final-json}}
 The exact shape is {"narrative": "<the dossier narrative>", "level": 1-4, "levelReason": "<one cited sentence>"} — no prose before or after, no commentary, nothing outside the JSON. A long chronology is exactly where models start writing prose; do not. If you already answered in prose, answer again with the JSON only.

@@ -19,7 +19,7 @@
  */
 import { createMemoryTool, loadMemory, memoryKey, renderMemory, saveMemory, type MemoryDoc } from "@fretchen/agent-kit";
 import type { Finding as NoteFinding } from "@fretchen/notes";
-import { isFlooredRun, runDigest, type MemoryBinding, type RunDigestResult } from "./digest.js";
+import { isFlooredRun, lintVerdictJargon, runDigest, type MemoryBinding, type RunDigestResult } from "./digest.js";
 import type { Buyer } from "./buyer.js";
 import { fiConfig, otConfig, type DigestConfig } from "./digest-config.js";
 import {
@@ -111,6 +111,10 @@ export interface DeepdiveIndexEntry {
 /** The deep-dive index key per region — one index per region, no cross-contamination. */
 export const deepdiveIndexKey = (region: DeepdiveRegion): string => `${region}/deepdives/index.json`;
 export const DEEPDIVES_INDEX_KEY = deepdiveIndexKey("ot");
+
+/** The levelReason's length guide (risky-bits-atlas DATA-CONTRACT.md): ONE sentence,
+ *  ~300 chars. Warn-only at ingest — never sliced, exactly like advisoryReason in digest.ts. */
+export const LEVEL_REASON_MAX_CHARS = 300;
 
 /** Upsert one subject's entry into its region's public index — fresh read-modify-write
  *  (WAL-style). The assessment PAIR moves together: a run WITHOUT a valid level keeps the
@@ -320,8 +324,14 @@ export async function runDeepdive(subjectArg: string, opts: DeepdiveOpts = {}): 
   const level = ([1, 2, 3, 4] as const).find((n) => answer.level === n || answer.level === String(n));
   const levelReason =
     typeof answer.levelReason === "string" && answer.levelReason.trim().length > 0
-      ? answer.levelReason.trim().slice(0, 300)
+      ? answer.levelReason.trim()
       : undefined;
+  if (levelReason !== undefined && levelReason.length > LEVEL_REASON_MAX_CHARS) {
+    console.warn(
+      `deep-dive levelReason is ${levelReason.length} chars — the guide is ${LEVEL_REASON_MAX_CHARS} (published as-is)`,
+    );
+  }
+  lintVerdictJargon("levelReason", levelReason);
   if (answer.level !== undefined && level === undefined) {
     console.warn(`deep-dive level ${JSON.stringify(answer.level).slice(0, 20)} is not 1-4 — assessment ignored`);
   }

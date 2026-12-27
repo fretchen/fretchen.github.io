@@ -775,6 +775,21 @@ describe("advisoryLevel + advisoryReason on latest.json (risky-bits-atlas DATA-C
     expect("advisoryLevel" in latest).toBe(false);
   });
 
+  it("a jargon-carrying reason publishes as-is (warn-only net — the register rule lives in the prompt)", async () => {
+    const store = mk();
+    await runDigest(
+      { updatedAt: "", findings: [] },
+      {
+        buyer: makeBuyer(store, [advisoryMsg("high", "critical unauthenticated RCE, exploited in the wild")]),
+        store,
+        now,
+      },
+      otConfig,
+    );
+    const latest = JSON.parse(store.objects.get(LATEST_KEY)!) as { advisoryReason?: string };
+    expect(latest.advisoryReason).toBe("critical unauthenticated RCE, exploited in the wild");
+  });
+
   it("a reason without a level dangles in the UI — dropped; a level without a reason still publishes (bare chip)", async () => {
     const dangling = mk();
     await runDigest(
@@ -875,73 +890,31 @@ describe("publication rule: a floored run never overwrites latest.json", () => {
   });
 });
 
-describe("summary on latest.json (risky-bits-atlas DATA-CONTRACT.md, Option C window semantics)", () => {
-  const summaryMsg = (summary?: string) => ({
-    role: "assistant" as const,
-    content: JSON.stringify({
-      narrative: "One new advisory.",
-      advisoryLevel: "elevated",
-      advisoryReason: "identity flaws recur [CVE-2025-0731]",
-      ...(summary !== undefined ? { summary } : {}),
-    }),
-  });
-  const goodSummary = "Two logger flaws hit one vendor this window; identity flaws dominate.";
-  const mk = () => new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
-
-  it("stamps a valid lede; an over-long one is published as-is (warn-only, never sliced)", async () => {
-    const store = mk();
-    await runDigest(
-      { updatedAt: "", findings: [] },
-      { buyer: makeBuyer(store, [summaryMsg(goodSummary)]), store, now },
-      otConfig,
-    );
-    let latest = JSON.parse(store.objects.get(LATEST_KEY)!) as { summary?: string };
-    expect(latest.summary).toBe(goodSummary);
-
-    const long = mk();
-    await runDigest(
-      { updatedAt: "", findings: [] },
-      { buyer: makeBuyer(long, [summaryMsg("x".repeat(700))]), store: long, now },
-      otConfig,
-    );
-    latest = JSON.parse(long.objects.get(LATEST_KEY)!) as { summary?: string };
-    expect(latest.summary).toHaveLength(700);
-  });
-
-  it("a research run without a summary omits it — never the previous window's", async () => {
-    const store = mk();
-    await runDigest(
-      { updatedAt: "", findings: [] },
-      { buyer: makeBuyer(store, [summaryMsg(goodSummary)]), store, now },
-      otConfig,
-    );
-    await runDigest(
-      { updatedAt: "", findings: [] },
-      { buyer: makeBuyer(store, [finalMsg]), store, now: new Date("2026-11-29T10:00:00.000Z") },
-      otConfig,
-    );
-    const latest = JSON.parse(store.objects.get(LATEST_KEY)!) as { summary?: string };
-    expect("summary" in latest).toBe(false);
-  });
-
-  it("a renarrate without a new summary keeps the previous one — it re-formulates the same window", async () => {
-    const store = mk();
-    await runDigest(
-      { updatedAt: "", findings: [] },
-      { buyer: makeBuyer(store, [summaryMsg(goodSummary)]), store, now },
-      otConfig,
-    );
+describe("the retired summary field (atlas verdict-first handover)", () => {
+  it("a summary in the final answer is ignored — the pointer carries the narrative and the advisory pair only", async () => {
+    const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
     await runDigest(
       { updatedAt: "", findings: [] },
       {
-        buyer: makeBuyer(store, [finalMsg]),
+        buyer: makeBuyer(store, [
+          {
+            role: "assistant",
+            content: JSON.stringify({
+              narrative: "One new advisory.",
+              advisoryLevel: "elevated",
+              advisoryReason: "identity flaws recur",
+              summary: "a legacy lede the model still emits",
+            }),
+          },
+        ]),
         store,
-        now: new Date("2026-11-29T10:00:00.000Z"),
-        narrateOnly: { notes: [], findings: [] },
+        now,
       },
       otConfig,
     );
-    const latest = JSON.parse(store.objects.get(LATEST_KEY)!) as { summary?: string };
-    expect(latest.summary).toBe(goodSummary);
+    const latest = JSON.parse(store.objects.get(LATEST_KEY)!) as Record<string, unknown>;
+    expect("summary" in latest).toBe(false);
+    expect(latest.advisoryLevel).toBe("elevated");
+    expect(latest.advisoryReason).toBe("identity flaws recur");
   });
 });

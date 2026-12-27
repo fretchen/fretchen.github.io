@@ -395,7 +395,7 @@ describe("SL-C assessment pair: levelReason (risky-bits-atlas DATA-CONTRACT.md)"
     expect(afterLone?.level).toBe(1);
     expect(afterLone?.levelReason).toBeUndefined();
 
-    // 5. an over-long reason is capped at ingest (300 chars — the public-artifact cap)
+    // 5. an over-long reason is published as-is (warn-only — the same never-slice rule as advisoryReason)
     await run(
       {
         role: "assistant" as const,
@@ -403,7 +403,7 @@ describe("SL-C assessment pair: levelReason (risky-bits-atlas DATA-CONTRACT.md)"
       },
       "2026-12-16T10:00:00.000Z",
     );
-    expect(read().find((e) => e.slug === "sungrow")?.levelReason).toHaveLength(300);
+    expect(read().find((e) => e.slug === "sungrow")?.levelReason).toHaveLength(400);
   });
 
   it("a floored run never touches the index: lastRun, level and levelReason keep the last published run", async () => {

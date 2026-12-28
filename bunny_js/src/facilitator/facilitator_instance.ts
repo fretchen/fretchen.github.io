@@ -104,9 +104,11 @@ export function createReadOnlyFacilitator(): InstanceType<typeof x402Facilitator
       sendTransaction: () => {
         throw new Error("Read-only facilitator cannot send transactions");
       },
-      waitForTransactionReceipt: () => {
-        throw new Error("Read-only facilitator cannot wait for receipts");
-      },
+      // Pass through instead of throwing: unreachable either way (the writes above
+      // throw first), but @x402/evm >= 2.35 types the batch-settlement signer's
+      // receipts with required `logs` — a throwing stub infers them as optional
+      // and no longer satisfies BatchSettlementFacilitatorEvmSigner.
+      waitForTransactionReceipt: (args) => publicClient.waitForTransactionReceipt(args),
       getCode: (args) => publicClient.getCode(args),
     });
 

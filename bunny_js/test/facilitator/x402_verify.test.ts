@@ -116,7 +116,7 @@ describe("x402 Verify (real SDK, fake chain)", () => {
 
     const result = await verifyPayment(payload, requirements);
 
-    expect(result.invalidReason).toBe("invalid_exact_evm_recipient_mismatch");
+    expect(result.invalidReason).toBe("invalid_exact_evm_payload_recipient_mismatch");
   });
 
   test("rejects an expired authorization", async () => {
@@ -238,9 +238,10 @@ describe("x402 Verify (real SDK, fake chain)", () => {
 
     const result = await verifyPayment({ ...payload, payload: {} }, requirements);
 
-    // @x402 2.29 classifies a malformed payload as `invalid_payload` instead of
-    // throwing, so it no longer maps to the catch-all `unexpected_verify_error`.
-    expect(result).toMatchObject({ isValid: false, invalidReason: "invalid_payload" });
+    // @x402 2.35 classifies a malformed payload as the scheme-specific
+    // `invalid_exact_evm_payload` instead of throwing, so it no longer maps to
+    // the catch-all `unexpected_verify_error`.
+    expect(result).toMatchObject({ isValid: false, invalidReason: "invalid_exact_evm_payload" });
   });
 
   test("verifies on every supported network with that network's USDC domain", async () => {

@@ -96,7 +96,10 @@ describe("settlePayment — batch-settlement wiring", () => {
       extra: { channelState: { balance: "88000" } },
       fee: { collected: true },
     });
-    expect(result.extensions!.facilitatorFees!.info.asset).toBe(`eip155:84532/erc20:${EURC}`);
+    expect(result.extensions!.facilitatorFees!.info.asset).toBe(EURC);
+    expect(result.extensions!.facilitatorFees!.info.facilitatorId).toBe(
+      "https://facilitator.fretchen.eu",
+    );
   });
 
   it("gates a settle command on payload.receiver, not requirements.payTo", async () => {

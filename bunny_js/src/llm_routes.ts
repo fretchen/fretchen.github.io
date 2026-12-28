@@ -38,9 +38,9 @@ import {
 } from "./llm_schemas.js";
 import { isTestnet, type SettlementTokenInfo } from "@fretchen/chain-utils";
 import { logger } from "./logger.js";
-import { offeredStablecoins, resolvePaidStablecoin } from "./stablecoin_pricing.js";
-import { toResponse } from "./response.js";
 import {
+  offeredStablecoins,
+  resolvePaidStablecoin,
   createLLMResourceServer,
   EXACT_ALTERNATIVE_AMOUNT_ATOMIC,
   EXACT_ALTERNATIVE_NETWORK,
@@ -58,7 +58,8 @@ import {
   withExactAlternative,
   type SdkPaymentPayload,
   type SdkPaymentRequirements,
-} from "./x402_server.js";
+} from "@fretchen/x402-server";
+import { toResponse } from "./response.js";
 import { buildRootPage } from "./discovery.js";
 import {
   AGENT_REGISTRATION_PATH,

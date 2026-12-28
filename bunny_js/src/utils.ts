@@ -38,8 +38,12 @@ export function parseJsonBody(raw: unknown): Record<string, unknown> | null {
  * match what the settlement/402 headers actually emit. Not `*`: that stops working the
  * moment a request goes credentialed.
  */
-export const EXPOSED_X402_HEADERS =
-  "Payment-Response, X-Payment-Response, Payment-Required, X-Payment";
+// Re-exported from /x402-server, the single source (see shared/x402-server/src/headers.ts).
+import { EXPOSED_X402_HEADERS } from "@fretchen/x402-server/headers";
+
+// Re-exported so the CORS headers below and the 402/settlement responses in
+// @fretchen/x402-server share one spelling (single source: shared/x402-server/src/headers.ts).
+export { EXPOSED_X402_HEADERS };
 
 /**
  * CORS headers shared by the seller's routes (see scw_js/utils.ts for the full rationale).

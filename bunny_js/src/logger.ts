@@ -148,3 +148,8 @@ export const logger = {
     LEVEL_ORDER[configuredLevel()] <=
     (LEVEL_ORDER[level as keyof typeof LEVEL_ORDER] ?? LEVEL_ORDER.info),
 };
+
+// Register this runtime's logger with the shared x402-server core (the moved
+// x402_server/channel modules log through its facade, not through this module directly).
+import { setX402ServerLogger, type X402ServerLogger } from "@fretchen/x402-server/logger";
+setX402ServerLogger(logger as unknown as X402ServerLogger);

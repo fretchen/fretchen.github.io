@@ -36,7 +36,10 @@ import {
   formatParallelPrices,
   type SdkPaymentPayload,
   type SdkPaymentRequirements,
-} from "./x402_server.js";
+  offeredStablecoins,
+  resolvePaidStablecoin,
+  type PriceList,
+} from "@fretchen/x402-server";
 import { validatePaymentNetwork, getExpectedNetworks } from "./getChain.js";
 import type { ScwEvent } from "./types.js";
 import openapiSpec from "./openapi.genimg.json" with { type: "json" };
@@ -50,7 +53,6 @@ import {
   buildOasfRecord,
 } from "./agent_registration.js";
 import { logger } from "./logger.js";
-import { offeredStablecoins, resolvePaidStablecoin, type PriceList } from "./stablecoin_pricing.js";
 
 // Re-export for backward compatibility with tests
 export { handle, create402Response };

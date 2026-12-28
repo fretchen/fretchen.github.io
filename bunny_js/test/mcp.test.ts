@@ -41,8 +41,8 @@ const {
 // createBatchSettlementPaymentRequirements, create402Response, extractPaymentPayload,
 // createSettlementHeaders — runs REAL, so the challenge configs that flow through the
 // translation are the production ones.
-vi.mock("../src/x402_server.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../src/x402_server.js")>();
+vi.mock("@fretchen/x402-server", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@fretchen/x402-server")>();
   return {
     ...actual,
     createLLMResourceServer: mockCreateLLMResourceServer,

@@ -97,7 +97,7 @@ describe("EURe via Permit2 — real SDK, fake chain", () => {
     });
     expect(result.extensions!.facilitatorFees!.info).toMatchObject({
       facilitatorFeePaid: FEE.toString(),
-      asset: `${BASE}/erc20:${EURE}`,
+      asset: EURE,
     });
     const { errorMessage, ...wire } = result;
     expect(errorMessage).toBeUndefined();

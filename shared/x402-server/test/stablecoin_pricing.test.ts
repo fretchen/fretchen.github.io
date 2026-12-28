@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { USDC_ADDRESSES, EURC_ADDRESSES } from "@fretchen/chain-utils";
-import { offeredStablecoins, resolvePaidStablecoin } from "../stablecoin_pricing.js";
+import { offeredStablecoins, resolvePaidStablecoin } from "../src/stablecoin_pricing.js";
 
 const BASE = "eip155:8453";
 const BASE_SEPOLIA = "eip155:84532";
@@ -10,11 +10,7 @@ describe("stablecoin_pricing", () => {
   describe("offeredStablecoins", () => {
     it("offers EURe, then EURC, then USDC on both Base networks — the order is the preference", () => {
       expect(offeredStablecoins(BASE).map((c) => c.symbol)).toEqual(["EURe", "EURC", "USDC"]);
-      expect(offeredStablecoins(BASE_SEPOLIA).map((c) => c.symbol)).toEqual([
-        "EURe",
-        "EURC",
-        "USDC",
-      ]);
+      expect(offeredStablecoins(BASE_SEPOLIA).map((c) => c.symbol)).toEqual(["EURe", "EURC", "USDC"]);
     });
 
     it("offers USDC only on Optimism, where EURC and EURe do not exist", () => {

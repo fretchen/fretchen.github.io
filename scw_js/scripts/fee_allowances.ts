@@ -42,9 +42,12 @@ import {
   type Address,
   type SettlementTokenInfo,
 } from "@fretchen/chain-utils";
-import { facilitatorFeeFor } from "../fee_config.js";
-import { getFacilitatorFeeConfig, getSupportedNetworks } from "../x402_server.js";
-import { offeredStablecoins } from "../stablecoin_pricing.js";
+import {
+  facilitatorFeeFor,
+  getFacilitatorFeeConfig,
+  getSupportedNetworks,
+  offeredStablecoins,
+} from "@fretchen/x402-server";
 
 dotenv.config();
 

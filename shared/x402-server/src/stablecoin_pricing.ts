@@ -8,11 +8,7 @@
  * (USDC and EURC have 6), so a PriceList's atomic values differ per token — never assume 6.
  */
 
-import {
-  getSettlementTokens,
-  type SettlementTokenInfo,
-  type SettlementTokenSymbol,
-} from "@fretchen/chain-utils";
+import { getSettlementTokens, type SettlementTokenInfo, type SettlementTokenSymbol } from "@fretchen/chain-utils";
 
 /** A price in each token's atomic units — 6 decimals for USDC/EURC, 18 for EURe. */
 export type PriceList = Record<SettlementTokenSymbol, string>;

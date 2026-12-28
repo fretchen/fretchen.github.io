@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { useEnhancedRefundRequirements } from "../x402_server.js";
+import { useEnhancedRefundRequirements } from "../src/index.js";
 
 const AUTHORIZER = "0xF9B70303375f9762516669591D75049692Ab2c93";
 const USDC = "0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85";

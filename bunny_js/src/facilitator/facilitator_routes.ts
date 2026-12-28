@@ -10,6 +10,7 @@
 import { verifyPayment } from "./x402_verify";
 import { settlePayment } from "./x402_settle";
 import { getSupportedCapabilities } from "./x402_supported";
+import { handleFeeQuoteRequest } from "./x402_fee_quote";
 import {
   PaymentRequestSchema,
   type SettleResponseBody,
@@ -18,33 +19,20 @@ import {
 import type { z } from "zod";
 import openapiSpec from "./openapi.facilitator.json" with { type: "json" };
 import { logger } from "../logger";
+import { CORS_HEADERS, jsonResponse } from "./http_utils";
 
 /** Inferred from the published schema rather than hand-written beside it. `looseObject` keeps
  *  the index signatures, so the payload still satisfies verifyPayment/settlePayment's
  *  `Record<string, unknown>` parameters. */
 type PaymentRequestBody = z.infer<typeof PaymentRequestSchema>;
 
-/** Common headers for all responses — identical to the Scaleway handler's CORS_HEADERS.
- *  `Cache-Control: no-store` is the twins' parity addition: the edge serves through a real
- *  CDN pull zone, and no verification or settlement response may ever come from cache (the
- *  platform normalizes it to `no-cache`, which with no validators still forces an origin hit
- *  on every request). */
-const CORS_HEADERS: Record<string, string> = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "Content-Type",
-  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-  "Content-Type": "application/json",
-  "Cache-Control": "no-store",
-};
+// CORS_HEADERS / jsonResponse come from ./http_utils — shared with x402_fee_quote.ts.
+// `Cache-Control: no-store` is load-bearing: the edge serves through a real CDN pull zone,
+// and no facilitator response may ever come from cache (the platform normalizes it to
+// `no-cache`, which with no validators still forces an origin hit on every request).
 
 /** Human-facing documentation for the facilitator — the root path redirects browsers here. */
 const DOCUMENTATION_URL = "https://www.fretchen.eu/x402/";
-
-const jsonResponse = (status: number, body: unknown): Response =>
-  new Response(typeof body === "string" ? body : JSON.stringify(body), {
-    status,
-    headers: CORS_HEADERS,
-  });
 
 /**
  * Cap for POST bodies — the same edge deviation as mcp_routes.ts: the Scaleway function
@@ -293,6 +281,9 @@ export async function handleFacilitatorRequest(req: Request): Promise<Response> 
   if (path.includes("/openapi.json")) {
     return handleOpenApiSpecRequest(req);
   }
+  if (path.includes("/x402/fee-quote")) {
+    return handleFeeQuoteRequest(req);
+  }
   if (path.includes("/supported")) {
     return handleSupportedRequest(req);
   }
@@ -318,11 +309,12 @@ export async function handleFacilitatorRequest(req: Request): Promise<Response> 
       documentation: DOCUMENTATION_URL,
       supported: "/supported",
       openapi: "/openapi.json",
-      endpoints: ["/verify", "/settle", "/supported", "/openapi.json"],
+      feeQuote: "/x402/fee-quote",
+      endpoints: ["/verify", "/settle", "/supported", "/openapi.json", "/x402/fee-quote"],
     });
   }
 
   return jsonResponse(404, {
-    error: "Endpoint not found. Use /verify, /settle, or /supported",
+    error: "Endpoint not found. Use /verify, /settle, /supported, or /x402/fee-quote",
   });
 }

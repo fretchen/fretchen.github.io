@@ -1,0 +1,55 @@
+{
+  "name": "@fretchen/x402-server",
+  "version": "1.0.0",
+  "description": "Shared x402 resource-server core for the scw_js and bunny_js seller twins: payment-requirement builders, 402/settlement responses, channel lock release, batch-settlement channel storage/sync, stablecoin pricing and the facilitator fee model. One source, both runtimes (Node/Scaleway and Deno/Bunny edge).",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./logger": {
+      "types": "./dist/logger.d.ts",
+      "default": "./dist/logger.js"
+    },
+    "./headers": {
+      "types": "./dist/headers.d.ts",
+      "default": "./dist/headers.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "clean": "rm -rf dist",
+    "lint": "eslint .",
+    "format": "prettier --check .",
+    "format:fix": "prettier --write .",
+    "check": "npm run lint && npm run format && npm run test:coverage",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage"
+  },
+  "dependencies": {
+    "@fretchen/chain-utils": "file:../chain-utils",
+    "@fretchen/s3-utils": "file:../s3-utils",
+    "@x402/core": "^2.35.0",
+    "@x402/evm": "^2.35.0",
+    "@x402/extensions": "~2.35.0",
+    "viem": "2.58.15"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.0",
+    "@types/node": "^26.1.0",
+    "@vitest/coverage-v8": "^5.0.0",
+    "eslint": "^10.16.0",
+    "eslint-plugin-security": "^4.2.1",
+    "prettier": "^3.8.1",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.74.0",
+    "vitest": "^5.0.3"
+  }
+}

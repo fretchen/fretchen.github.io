@@ -348,6 +348,7 @@ describe("facilitator routes (verify + settle)", () => {
               version: "1",
               facilitatorFeePaid: "10000",
               asset: "0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85",
+              facilitatorId: "https://facilitator.fretchen.eu",
               model: "flat",
               collection: { status: "collected", txHash: "0xfee123" },
             },
@@ -621,7 +622,7 @@ describe("facilitator routes (verify + settle)", () => {
 
       expect(res.status).toBe(404);
       expect(await res.json()).toEqual({
-        error: "Endpoint not found. Use /verify, /settle, or /supported",
+        error: "Endpoint not found. Use /verify, /settle, /supported, or /x402/fee-quote",
       });
     });
 

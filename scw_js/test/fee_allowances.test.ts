@@ -16,8 +16,7 @@ vi.mock("@fretchen/s3-utils", () => ({
 }));
 
 import { assessAllowance, assessBalance, listFeePairs } from "../scripts/fee_allowances.js";
-import { facilitatorFeeFor } from "../fee_config.js";
-import { getFacilitatorFeeConfig } from "../x402_server.js";
+import { facilitatorFeeFor, getFacilitatorFeeConfig } from "@fretchen/x402-server";
 
 const FEE = 10_000n; // 0.01 of a 6-decimal token
 

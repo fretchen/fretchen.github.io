@@ -1,9 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import {
-  releaseLock,
-  type SdkPaymentPayload,
-  type SdkPaymentRequirements,
-} from "../x402_server.js";
+import { releaseLock, type SdkPaymentPayload, type SdkPaymentRequirements } from "../src/index.js";
 
 const payload = { accepted: { network: "eip155:10" } } as unknown as SdkPaymentPayload;
 const requirements = {

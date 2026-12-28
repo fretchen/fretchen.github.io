@@ -61,3 +61,8 @@ export const logger = pino({
   level: process.env.LOG_LEVEL ?? "info",
   serializers: { err: errSerializer },
 });
+
+// Register this runtime's logger with the shared x402-server core (the moved
+// x402_server/channel modules log through its facade, not through this module directly).
+import { setX402ServerLogger, type X402ServerLogger } from "@fretchen/x402-server/logger";
+setX402ServerLogger(logger as unknown as X402ServerLogger);

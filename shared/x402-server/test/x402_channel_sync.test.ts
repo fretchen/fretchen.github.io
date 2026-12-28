@@ -33,14 +33,12 @@ function makeChannel(overrides: Partial<Channel> = {}): Channel {
 }
 
 function makeStorage(channels: Channel[]) {
-  const updateChannel = vi.fn(
-    async (channelId: string, update: (c: Channel | undefined) => Channel | undefined) => {
-      const idx = channels.findIndex((c) => c.channelId === channelId);
-      const next = update(channels[idx]);
-      if (next) channels[idx] = next;
-      return { channel: next, status: "updated" as const };
-    },
-  );
+  const updateChannel = vi.fn(async (channelId: string, update: (c: Channel | undefined) => Channel | undefined) => {
+    const idx = channels.findIndex((c) => c.channelId === channelId);
+    const next = update(channels[idx]);
+    if (next) channels[idx] = next;
+    return { channel: next, status: "updated" as const };
+  });
   return {
     storage: {
       get: vi.fn(),
@@ -141,9 +139,7 @@ describe("resyncChannelState", () => {
    * alone had moved came out of `scripts/recover_channels.ts` as a bare id with no reason after it.
    */
   it("reports a totalClaimed-only drift, which nothing else in the result would show", async () => {
-    const { storage } = makeStorage([
-      makeChannel({ balance: "544239", totalClaimed: "0", refundNonce: 1 }),
-    ]);
+    const { storage } = makeStorage([makeChannel({ balance: "544239", totalClaimed: "0", refundNonce: 1 })]);
     setChain({ balance: 544_239n, totalClaimed: 52_897n, refundNonce: 1n });
 
     const results = await resyncChannelState(storage, OP);
@@ -181,9 +177,7 @@ describe("resyncChannelState", () => {
   it("leaves a record alone when only the nonce read fails", async () => {
     const { storage, updateChannel, channels } = makeStorage([makeChannel({ balance: "400000" })]);
     mockReadContract.mockImplementation(({ functionName }: { functionName: string }) =>
-      functionName === "refundNonce"
-        ? Promise.reject(new Error("RPC down"))
-        : Promise.resolve([1_000_000n, 0n]),
+      functionName === "refundNonce" ? Promise.reject(new Error("RPC down")) : Promise.resolve([1_000_000n, 0n]),
     );
 
     const results = await resyncChannelState(storage, OP);
@@ -195,9 +189,7 @@ describe("resyncChannelState", () => {
   });
 
   it("reports an in-sync nonce without correcting anything", async () => {
-    const { storage, updateChannel } = makeStorage([
-      makeChannel({ balance: "400000", refundNonce: 2 }),
-    ]);
+    const { storage, updateChannel } = makeStorage([makeChannel({ balance: "400000", refundNonce: 2 })]);
     setChain({ balance: 400_000n, refundNonce: 2n });
 
     const results = await resyncChannelState(storage, OP);

@@ -6,7 +6,7 @@
  * recognizes are payable, capped at $1. `@x402/evm`'s `findDefaultAsset` registry has
  * entries for Base, Polygon, Arbitrum and others, but **no entry for `eip155:10` or
  * `eip155:11155420`** (Optimism mainnet/Sepolia) — a pre-existing SDK gap already
- * documented server-side in `scw_js/x402_server.ts`'s comments about `DEFAULT_STABLECOINS`.
+ * documented server-side in `@fretchen/x402-server` (shared/x402-server/src/x402_server.ts)'s comments about `DEFAULT_STABLECOINS`.
  * Left unconfigured, every payment on Optimism is rejected client-side before a wallet
  * signature is ever requested — see the "Failed to create payment payload... rejected by
  * spendControls" production incident this fixes.

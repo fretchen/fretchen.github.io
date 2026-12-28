@@ -16,8 +16,10 @@ import type { SupportedResponseBody } from "./x402_schemas";
  */
 type SupportedCapabilities = SupportedResponseBody;
 
-/** Extension key advertised in `extensions` when a fee is configured. */
-const FACILITATOR_FEE_EXTENSION_KEY = "facilitator_fee";
+/** Canonical facilitator identifier, per draft x402#1015's `facilitatorId` field. */
+export const FACILITATOR_ID = "https://facilitator.fretchen.eu";
+
+/** Extension key advertised in `extensions` when a fee is configured (the #1015 key name). */
 const FACILITATOR_FEES_EXTENSION_KEY = "facilitatorFees";
 /**
  * The @x402/evm extension carrying an EIP-2612 permit to Permit2 inside the payment, so an EURe
@@ -29,7 +31,7 @@ const EIP2612_GAS_SPONSORING_EXTENSION_KEY = "eip2612GasSponsoring";
 
 const DOCUMENTATION_URL = "https://www.fretchen.eu/x402/";
 const SOURCE_URL = "https://github.com/fretchen/fretchen.github.io/tree/main/x402_facilitator";
-const OPENAPI_URL = "https://facilitator.fretchen.eu/openapi.json";
+const OPENAPI_URL = `${FACILITATOR_ID}/openapi.json`;
 
 /**
  * Get supported payment schemes and networks.
@@ -53,7 +55,7 @@ export function getSupportedCapabilities(): SupportedCapabilities {
   // configured facilitator address to collect it. In read-only mode (no key) both the
   // extension keys and the disclosure object are omitted.
   if (feeAmount > 0n && facilitatorAddress) {
-    supported.extensions.push(FACILITATOR_FEE_EXTENSION_KEY, FACILITATOR_FEES_EXTENSION_KEY);
+    supported.extensions.push(FACILITATOR_FEES_EXTENSION_KEY);
 
     // Derive networks from `kinds` to stay consistent with the advertised response.
     const networks = [...new Set(supported.kinds.map((k) => k.network))];

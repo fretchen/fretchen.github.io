@@ -17,10 +17,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { EURE_ADDRESSES, generatePrivateKey, privateKeyToAccount } from "@fretchen/chain-utils";
-import {
-  createBatchSettlementPaymentRequirements,
-  createPaymentRequirements,
-} from "../x402_server.js";
+import { createBatchSettlementPaymentRequirements, createPaymentRequirements } from "../src/index.js";
 
 const BASE = "eip155:8453" as const;
 const PAY_TO = "0xAAEBC1441323B8ad6Bdf6793A8428166b510239C" as `0x${string}`;
@@ -125,8 +122,7 @@ describe("EURe offers — the wire contract both schemes must meet", () => {
       const account = privateKeyToAccount(generatePrivateKey());
       const signer = {
         address: account.address,
-        signTypedData: (msg: Parameters<typeof account.signTypedData>[0]) =>
-          account.signTypedData(msg),
+        signTypedData: (msg: Parameters<typeof account.signTypedData>[0]) => account.signTypedData(msg),
         readContract: async ({ functionName }: { functionName: string }) => {
           if (functionName === "allowance" || functionName === "nonces") {
             return 0n;

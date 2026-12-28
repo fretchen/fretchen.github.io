@@ -21,6 +21,8 @@ import {
   VerifyResponseSchema,
   SettleResponseSchema,
   SupportedResponseSchema,
+  FeeQuoteResponseSchema,
+  FeeQuoteErrorSchema,
 } from "../src/facilitator/x402_schemas";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -142,6 +144,72 @@ export function generateOpenApiSpec(): object {
           },
         },
       },
+      "/x402/fee-quote": {
+        get: {
+          operationId: "feeQuote",
+          summary:
+            "Get a signed fee quote for a network/asset (x402 fee disclosure draft #1016/#1015)",
+          description:
+            "Returns a facilitator-signed quote of the fee this facilitator charges per settlement " +
+            "in the given asset on the given network, so a seller can compare facilitators before " +
+            "routing payments. The signature is eip191 over the RFC 8785 canonical JSON of the " +
+            "quote fields; verify it recovers to `facilitatorAddress`. No request body.",
+          tags: ["x402"],
+          parameters: [
+            {
+              name: "network",
+              in: "query",
+              required: true,
+              description: "CAIP-2 network id, e.g. eip155:8453.",
+              schema: { type: "string" },
+            },
+            {
+              name: "asset",
+              in: "query",
+              required: true,
+              description: "Fee token contract address.",
+              schema: { type: "string" },
+            },
+            {
+              name: "amount",
+              in: "query",
+              required: false,
+              description:
+                "Optional payment amount in atomic units. Accepted for forwards compatibility " +
+                "with bps-based fee models; does not change this facilitator's flat fee.",
+              schema: { type: "string", pattern: "^[0-9]+$" },
+            },
+          ],
+          responses: {
+            "200": {
+              description: "Signed fee quote.",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/FeeQuoteResponse" },
+                },
+              },
+            },
+            "400": {
+              description:
+                "UNSUPPORTED_NETWORK, UNSUPPORTED_ASSET, or INVALID_AMOUNT (malformed amount).",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/FeeQuoteError" },
+                },
+              },
+            },
+            "405": { description: "Method not allowed — use GET." },
+            "503": {
+              description: "FACILITATOR_NOT_CONFIGURED — no signing key, quotes unavailable.",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/FeeQuoteError" },
+                },
+              },
+            },
+          },
+        },
+      },
       "/openapi.json": {
         get: {
           operationId: "openapiSpec",
@@ -162,6 +230,8 @@ export function generateOpenApiSpec(): object {
         VerifyResponse: toComponentSchema(VerifyResponseSchema),
         SettleResponse: toComponentSchema(SettleResponseSchema),
         SupportedResponse: toComponentSchema(SupportedResponseSchema),
+        FeeQuoteResponse: toComponentSchema(FeeQuoteResponseSchema),
+        FeeQuoteError: toComponentSchema(FeeQuoteErrorSchema),
       },
     },
   };

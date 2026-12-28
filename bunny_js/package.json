@@ -48,16 +48,16 @@
     "vitest": "^5.1.0"
   },
   "dependencies": {
-    "@bunny.net/edgescript-sdk": "^0.11.2",
+    "@bunny.net/edgescript-sdk": "^0.13.0",
     "@fretchen/chain-utils": "file:../shared/chain-utils",
     "@fretchen/s3-utils": "file:../shared/s3-utils",
     "@x402/core": "^2.29.0",
     "@x402/evm": "^2.29.0",
-    "@x402/extensions": "~2.32.0",
+    "@x402/extensions": "~2.35.0",
     "viem": "2.58.15",
     "zod": "^4.6.6"
   },
   "overrides": {
-    "@hono/node-server": "2.1.6"
+    "@hono/node-server": "2.2.0"
   }
 }

@@ -12,6 +12,7 @@ on:
             - "analytics/package-lock.json"
             - "website/package-lock.json"
             - "bunny_js/package-lock.json"
+            - "shared/x402-server/package-lock.json"
             - ".github/workflows/test-viem-alignment.yml"
     push:
         branches:
@@ -23,6 +24,7 @@ on:
             - "analytics/package-lock.json"
             - "website/package-lock.json"
             - "bunny_js/package-lock.json"
+            - "shared/x402-server/package-lock.json"
 
 jobs:
     check-viem-alignment:
@@ -43,6 +45,7 @@ jobs:
                     "analytics/package-lock.json",
                     "website/package-lock.json",
                     "bunny_js/package-lock.json",
+                    "shared/x402-server/package-lock.json",
                   ];
                   const versions = locks.map((path) => {
                     const lock = JSON.parse(fs.readFileSync(path, "utf8"));

@@ -1,3 +1,5 @@
+| `shared/x402-server/` | Shared seller-side x402 core (`@fretchen/x402-server`) used by both `scw_js` and `bunny_js` — no per-package copies | [`README`](shared/x402-server/README.md) |
+
 # AGENTS.md
 
 Repo instructions for coding agents working in this repository.
@@ -14,22 +16,23 @@ everything.
 
 Monorepo for a blockchain-based AI service platform. Each subdirectory is an independent npm package — there is no root `package.json` or workspace manager.
 
-| Directory             | Purpose                                                                                                                      | Further reading                                                                        |
-| --------------------- | ---------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| `website/`            | Frontend (Vike SSR + React 19 + Panda CSS) — also the blog                                                                   | [`README`](website/README.md) · [`AGENTS.md`](website/AGENTS.md)                       |
-| `eth/`                | Solidity smart contracts (Hardhat, Optimism L2)                                                                              | [`README`](eth/README.md) · [`AGENTS.md`](eth/AGENTS.md)                               |
-| `scw_js/`             | Serverless backend (Scaleway Functions: image gen, channel cron, growth API)                                                 | [`README`](scw_js/README.md) · [`AGENTS.md`](scw_js/AGENTS.md)                         |
-| `bunny_js/`           | Bunny Edge Scripts: the x402 llm/search/mcp **sellers** — plus the facilitator (`facilitator.fretchen.eu`)                   | [`README`](bunny_js/README.md) · [`AGENTS.md`](bunny_js/AGENTS.md)                     |
-| `x402_facilitator/`   | Weekly facilitator wallet report (Scaleway Functions) — the EIP-3009 facilitator itself moved to `bunny_js/src/facilitator/` | [`README`](x402_facilitator/README.md) · [`AGENTS.md`](x402_facilitator/AGENTS.md)     |
-| `comment_service/`    | Blog comment backend (Scaleway Functions)                                                                                    | [`README`](comment_service/README.md) · [`AGENTS.md`](comment_service/AGENTS.md)       |
-| `analytics/`          | Serverless pageview counter (Scaleway Functions, S3-backed)                                                                  | [`README`](analytics/README.md) · [`AGENTS.md`](analytics/AGENTS.md)                   |
-| `ot_digest/`          | The two agentic security digest crons — bi-weekly PV-inverter OT + bi-weekly DFI client FI: **x402 buyers** (llm + web sellers, S3-backed)  | [`README`](ot_digest/README.md) · [`AGENTS.md`](ot_digest/AGENTS.md)                     |
-| `growth-agent/`       | AI growth agent cron function (TS, `@fretchen/agent-kit`): daily ingest+publish, Monday x402 LLM loop — an x402 backend buyer | [`README`](growth-agent/README.md) · [`AGENTS.md`](growth-agent/AGENTS.md)             |
-| `observability/`      | Log CLI + Loki alert rules for all Scaleway functions                                                                        | [`README`](observability/README.md) · [`AGENTS.md`](observability/AGENTS.md)           |
-| `shared/chain-utils/` | Shared blockchain utility library (Viem peer dep)                                                                            | [`README`](shared/chain-utils/README.md) · [`AGENTS.md`](shared/chain-utils/AGENTS.md) |
-| `shared/notes/`       | The shared `note_findings` research notepad (website assistant + ot_digest agent)                                             | [`README`](shared/notes/README.md) · [`AGENTS.md`](shared/notes/AGENTS.md)               |
-| `shared/agent-kit/`   | Shared backend-agent kit (store, x402 buyer, tool loop, web tools) — used by ot_digest and growth-agent                    | [`README`](shared/agent-kit/README.md) · [`AGENTS.md`](shared/agent-kit/AGENTS.md)         |
-| `notebooks/`          | Python Jupyter notebooks for analysis                                                                                        | [`README`](notebooks/README.md)                                                        |
+| Directory             | Purpose                                                                                                                                    | Further reading                                                                        |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
+| `website/`            | Frontend (Vike SSR + React 19 + Panda CSS) — also the blog                                                                                 | [`README`](website/README.md) · [`AGENTS.md`](website/AGENTS.md)                       |
+| `eth/`                | Solidity smart contracts (Hardhat, Optimism L2)                                                                                            | [`README`](eth/README.md) · [`AGENTS.md`](eth/AGENTS.md)                               |
+| `scw_js/`             | Serverless backend (Scaleway Functions: image gen, channel cron, growth API)                                                               | [`README`](scw_js/README.md) · [`AGENTS.md`](scw_js/AGENTS.md)                         |
+| `bunny_js/`           | Bunny Edge Scripts: the x402 llm/search/mcp **sellers** — plus the facilitator (`facilitator.fretchen.eu`)                                 | [`README`](bunny_js/README.md) · [`AGENTS.md`](bunny_js/AGENTS.md)                     |
+| `x402_facilitator/`   | Weekly facilitator wallet report (Scaleway Functions) — the EIP-3009 facilitator itself moved to `bunny_js/src/facilitator/`               | [`README`](x402_facilitator/README.md) · [`AGENTS.md`](x402_facilitator/AGENTS.md)     |
+| `comment_service/`    | Blog comment backend (Scaleway Functions)                                                                                                  | [`README`](comment_service/README.md) · [`AGENTS.md`](comment_service/AGENTS.md)       |
+| `analytics/`          | Serverless pageview counter (Scaleway Functions, S3-backed)                                                                                | [`README`](analytics/README.md) · [`AGENTS.md`](analytics/AGENTS.md)                   |
+| `ot_digest/`          | The two agentic security digest crons — bi-weekly PV-inverter OT + bi-weekly DFI client FI: **x402 buyers** (llm + web sellers, S3-backed) | [`README`](ot_digest/README.md) · [`AGENTS.md`](ot_digest/AGENTS.md)                   |
+| `growth-agent/`       | AI growth agent cron function (TS, `@fretchen/agent-kit`): daily ingest+publish, Monday x402 LLM loop — an x402 backend buyer              | [`README`](growth-agent/README.md) · [`AGENTS.md`](growth-agent/AGENTS.md)             |
+| `observability/`      | Log CLI + Loki alert rules for all Scaleway functions                                                                                      | [`README`](observability/README.md) · [`AGENTS.md`](observability/AGENTS.md)           |
+| `shared/chain-utils/` | Shared blockchain utility library (Viem peer dep)                                                                                          | [`README`](shared/chain-utils/README.md) · [`AGENTS.md`](shared/chain-utils/AGENTS.md) |
+| `shared/x402-server/` | Shared seller-side x402 core (`@fretchen/x402-server`) used by both `scw_js` and `bunny_js` — no per-package copies                        | [`README`](shared/x402-server/README.md)                                               |
+| `shared/notes/`       | The shared `note_findings` research notepad (website assistant + ot_digest agent)                                                          | [`README`](shared/notes/README.md) · [`AGENTS.md`](shared/notes/AGENTS.md)             |
+| `shared/agent-kit/`   | Shared backend-agent kit (store, x402 buyer, tool loop, web tools) — used by ot_digest and growth-agent                                    | [`README`](shared/agent-kit/README.md) · [`AGENTS.md`](shared/agent-kit/AGENTS.md)     |
+| `notebooks/`          | Python Jupyter notebooks for analysis                                                                                                      | [`README`](notebooks/README.md)                                                        |
 
 ## Commands
 
@@ -38,7 +41,7 @@ Each package documents its own commands in its `README.md`. Three ordering rules
 - **`website/`** — run `npm run prepare` (Panda codegen) before the first dev or build.
 - **`shared/chain-utils/`, `shared/s3-utils/`, `shared/notes/`, `shared/agent-kit/`** — they are
   local file dependencies (`"file:../shared/…"`). Build them in dependency order
-  (chain-utils → s3-utils → notes → agent-kit) before rebuilding any dependent package.
+  (chain-utils → s3-utils → x402-server → notes → agent-kit) before rebuilding any dependent package.
 - **`eth/`** — after changing a contract, run `npx hardhat run scripts/export-abi.ts`, then update the website's ABI imports.
 
 ## Git Workflow

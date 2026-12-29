@@ -80,7 +80,7 @@ describe("settlePayment — real SDK, fake chain", () => {
     expect(result.fee!.txHash).not.toBe(result.transaction);
     expect(result.extensions!.facilitatorFees!.info).toMatchObject({
       facilitatorFeePaid: FEE.toString(),
-      asset: `eip155:11155420/erc20:${token}`,
+      asset: token,
       collection: { status: "collected", txHash: result.fee!.txHash },
     });
   });

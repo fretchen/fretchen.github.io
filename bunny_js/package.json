@@ -51,6 +51,7 @@
     "@bunny.net/edgescript-sdk": "^0.13.0",
     "@fretchen/chain-utils": "file:../shared/chain-utils",
     "@fretchen/s3-utils": "file:../shared/s3-utils",
+    "@fretchen/x402-server": "file:../shared/x402-server",
     "@x402/core": "^2.29.0",
     "@x402/evm": "^2.29.0",
     "@x402/extensions": "~2.35.0",

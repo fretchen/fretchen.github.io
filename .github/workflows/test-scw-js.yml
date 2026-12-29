@@ -9,6 +9,7 @@ on:
       - "scw_js/**"
       - "shared/chain-utils/**"
       - "shared/s3-utils/**"
+      - "shared/x402-server/**"
       - "observability/alerts/**"
       - "observability/alertCoverage.ts"
       - ".github/workflows/test-scw-js.yml"
@@ -19,6 +20,7 @@ on:
       - "scw_js/**"
       - "shared/chain-utils/**"
       - "shared/s3-utils/**"
+      - "shared/x402-server/**"
       - "observability/alerts/**"
       - "observability/alertCoverage.ts"
 
@@ -43,6 +45,7 @@ jobs:
             scw_js/package-lock.json
             shared/chain-utils/package-lock.json
             shared/s3-utils/package-lock.json
+            shared/x402-server/package-lock.json
 
       - name: Install and build chain-utils
         working-directory: ./shared/chain-utils
@@ -50,6 +53,10 @@ jobs:
 
       - name: Install and build s3-utils
         working-directory: ./shared/s3-utils
+        run: npm ci && npm run build
+
+      - name: Install and build x402-server
+        working-directory: ./shared/x402-server
         run: npm ci && npm run build
 
       - name: Install dependencies

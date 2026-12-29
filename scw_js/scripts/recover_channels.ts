@@ -32,8 +32,8 @@ import {
   createFacilitatorClient,
   getBatchSettlementNetworks,
   useEnhancedRefundRequirements,
-} from "../x402_server.js";
-import { resyncChannelState } from "../x402_channel_sync.js";
+  resyncChannelState,
+} from "@fretchen/x402-server";
 
 dotenv.config();
 

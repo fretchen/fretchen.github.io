@@ -30,6 +30,7 @@ on:
       - "bunny_js/**"
       - "shared/chain-utils/**"
       - "shared/s3-utils/**"
+      - "shared/x402-server/**"
       - ".github/workflows/deploy-bunny-js.yml"
 
 jobs:
@@ -49,6 +50,7 @@ jobs:
             bunny_js/package-lock.json
             shared/chain-utils/package-lock.json
             shared/s3-utils/package-lock.json
+            shared/x402-server/package-lock.json
 
       # Repo ordering rule (AGENTS.md -> Commands): the shared file: dependencies must be
       # built before bunny_js can build against them.
@@ -58,6 +60,10 @@ jobs:
 
       - name: Install and build s3-utils
         working-directory: ./shared/s3-utils
+        run: npm ci && npm run build
+
+      - name: Install and build x402-server
+        working-directory: ./shared/x402-server
         run: npm ci && npm run build
 
       - name: Install dependencies

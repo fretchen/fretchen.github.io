@@ -15,7 +15,7 @@ result. The sellers' 402 lists **two schemes**: batch-settlement channel entries
 (the preferred way to pay), plus an appended **exact alternative** — one EIP-3009 signature
 per call, flat $0.01 USDC on Base mainnet — for stock clients without channel wiring; the
 flat price is decoupled from the channel prices (see `withExactAlternative` in
-[`src/x402_server.ts`](./src/x402_server.ts) for the fee rationale). The channel state lives
+[@fretchen/x402-server](../shared/x402-server/src/x402_server.ts) for the fee rationale). The channel state lives
 in the shared S3 bucket, claimed by `scw_js`'s `llmx402cron` (the edge has no cron), which is
 also why `x402_facilitator/` keeps only `walletreportcron`.
 
@@ -70,6 +70,14 @@ npm run deploy         # build, then `bunny scripts deploy dist/searchapi.js`
   (`FEE_SEND_ATTEMPTS` × 2 s), and never resends anything that may have been broadcast.
   A settlement stuck as `settlement_pending` on a healthy RPC after a deploy means a dropped
   transaction the nonce manager already counted — restarting the isolate clears it.
+- **Fee disclosure follows the upstream draft** (x402-foundation/x402#1016, impl PR #1015,
+  unmerged — swap to the SDK module when `@x402/extensions` ships it): `/supported`
+  advertises the single extension key `facilitatorFees` (plus the custom top-level
+  `facilitatorFees` disclosure the sellers' advisory check and the claim cron read);
+  `/settle` receipts carry `extensions.facilitatorFees.info` with `asset` as the plain token
+  address and a `facilitatorId`; and `GET /x402/fee-quote?network=&asset=&amount=`
+  (`src/facilitator/x402_fee_quote.ts`) returns an eip191-signed flat quote over RFC 8785
+  canonical JSON for fee-aware multi-facilitator routing.
 
 ## Environment / secrets (bunny script env vars)
 

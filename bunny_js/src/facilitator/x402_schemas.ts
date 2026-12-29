@@ -116,13 +116,23 @@ export type VerifyResponseBody = z.infer<typeof VerifyResponseSchema>;
 
 export const FeeStatusSchema = z.enum(["collected", "pending", "failed"]);
 
-/** Facilitator fee receipt per x402 Fee Disclosure proposal (coinbase/x402#1016). */
+/** Facilitator fee receipt per x402 Fee Disclosure proposal (x402-foundation/x402#1016, draft PR #1015). */
 export const FacilitatorFeePaidSchema = z.object({
   version: z.string(),
   facilitatorFeePaid: z
     .string()
     .describe("Fee ASSESSED for this payment. Never varies with the collection outcome."),
-  asset: z.string(),
+  asset: z
+    .string()
+    .describe(
+      "Fee token contract address (plain address per draft #1015; the network is the " +
+        "top-level `network` field of the SettleResponse).",
+    ),
+  facilitatorId: z
+    .string()
+    .describe(
+      "URL identifying the facilitator that processed the payment, e.g. https://facilitator.fretchen.eu.",
+    ),
   model: z.string(),
   collection: z.object({
     status: FeeStatusSchema,
@@ -292,3 +302,51 @@ export const SupportedResponseSchema = z.object({
 });
 
 export type SupportedResponseBody = z.infer<typeof SupportedResponseSchema>;
+
+// ── /x402/fee-quote ──
+
+/**
+ * Signed facilitator fee quote, per the x402 Fee Disclosure draft
+ * (x402-foundation/x402#1016, reference implementation in PR #1015 — not yet merged).
+ * The `signature` is an eip191 personal_sign over the RFC 8785 canonical JSON of the quote
+ * fields without `signature`/`signatureScheme`; verify by recovering the signer and
+ * comparing to `facilitatorAddress`.
+ */
+export const FacilitatorFeeQuoteSchema = z.object({
+  quoteId: z.string().describe("Unique identifier for this quote."),
+  facilitatorAddress: z
+    .string()
+    .describe("Facilitator address that signed the quote (ecrecover target)."),
+  network: z.string().describe("CAIP-2 network id the quote applies to."),
+  model: z
+    .enum(["flat", "bps", "tiered", "hybrid"])
+    .describe("Fee model. This facilitator charges `flat`."),
+  asset: z.string().describe("Fee token contract address."),
+  flatFee: z.string().optional().describe("Flat fee in the asset's atomic units (flat model)."),
+  bps: z.number().optional().describe("Basis points (bps model only)."),
+  minFee: z.string().optional(),
+  maxFee: z.string().optional(),
+  expiry: z
+    .number()
+    .int()
+    .describe(
+      "Unix timestamp (seconds) when the quote expires; must be ≥ the payment's validBefore.",
+    ),
+  signature: z.string().describe("eip191 personal_sign over the canonical quote JSON."),
+  signatureScheme: z.string().describe('"eip191" for EVM networks.'),
+});
+
+export const FeeQuoteResponseSchema = z.object({
+  facilitatorFeeQuote: FacilitatorFeeQuoteSchema,
+});
+
+export const FeeQuoteErrorSchema = z.object({
+  error: z
+    .string()
+    .describe(
+      "UNSUPPORTED_NETWORK | UNSUPPORTED_ASSET | INVALID_AMOUNT | FACILITATOR_NOT_CONFIGURED",
+    ),
+  message: z.string(),
+});
+
+export type FeeQuoteResponseBody = z.infer<typeof FeeQuoteResponseSchema>;

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { MAX_QUERY_CHARS } from "./search_service.js";
-import type { PriceList } from "./stablecoin_pricing.js";
+import type { PriceList } from "@fretchen/x402-server";
 
 /**
  * The query strings `search_api.ts` accepts, as schemas rather than hand-written checks.

@@ -13,11 +13,12 @@ import {
   getBatchSettlementNetworks,
   getFacilitatorFeeConfig,
   useEnhancedRefundRequirements,
-} from "./x402_server.js";
-// From fee_config, not x402_server: the cron's test mocks x402_server wholesale, and this
-// function is the very logic under test — it must stay the real one.
-import { facilitatorFeeFor, type FacilitatorFeeConfig } from "./fee_config.js";
-import { resyncChannelState } from "./x402_channel_sync.js";
+  resyncChannelState,
+  // fee_config's math: the cron's test mocks @fretchen/x402-server with importOriginal, so
+  // this stays the real implementation — it is the very logic under test.
+  facilitatorFeeFor,
+  type FacilitatorFeeConfig,
+} from "@fretchen/x402-server";
 import type { Channel } from "@x402/evm/batch-settlement/server";
 import type { ScwEvent } from "./types.js";
 

@@ -3,13 +3,12 @@ import type { Channel } from "@x402/evm/batch-settlement/server";
 
 // ===== Mocks (vi.hoisted ensures these are available when vi.mock factories run) =====
 
-const { mockGetS3ObjectWithMeta, mockPutS3ObjectConditional, mockDeleteS3Object, mockListObjects } =
-  vi.hoisted(() => ({
-    mockGetS3ObjectWithMeta: vi.fn(),
-    mockPutS3ObjectConditional: vi.fn(),
-    mockDeleteS3Object: vi.fn(),
-    mockListObjects: vi.fn(),
-  }));
+const { mockGetS3ObjectWithMeta, mockPutS3ObjectConditional, mockDeleteS3Object, mockListObjects } = vi.hoisted(() => ({
+  mockGetS3ObjectWithMeta: vi.fn(),
+  mockPutS3ObjectConditional: vi.fn(),
+  mockDeleteS3Object: vi.fn(),
+  mockListObjects: vi.fn(),
+}));
 
 vi.mock("@fretchen/s3-utils", () => ({
   getS3ObjectWithMeta: mockGetS3ObjectWithMeta,
@@ -35,10 +34,7 @@ const BASE = "eip155:8453";
 const BASE_USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 const BASE_EURC = "0x60a3E35Cc302bFA44Cb288Bc5a4F316Fdb1adb42";
 
-function makeConfig(
-  salt = 1,
-  token = "0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85",
-): Channel["channelConfig"] {
+function makeConfig(salt = 1, token = "0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85"): Channel["channelConfig"] {
   return {
     payer: "0x073f26F0C3FC100e7b075C3DC3cDE0A777497D20",
     payerAuthorizer: "0x45E41fC1d1c7e47E209a2867F3948065B6b627A8",
@@ -123,9 +119,7 @@ describe("S3ChannelStorage", () => {
       });
       const storage = new S3ChannelStorage(OP);
       const result = await storage.list();
-      expect(result.map((c) => c.channelId)).toEqual(
-        [one.channelId, two.channelId].sort((a, b) => a.localeCompare(b)),
-      );
+      expect(result.map((c) => c.channelId)).toEqual([one.channelId, two.channelId].sort((a, b) => a.localeCompare(b)));
     });
 
     it("lists only the network it was constructed for", async () => {
@@ -133,9 +127,7 @@ describe("S3ChannelStorage", () => {
       // Optimism claim batches, every batch reverted with claim_simulation_failed, and no
       // claim or refund ever landed. list() must never see another chain's channels.
       const opChannel = makeChannel({}, { network: OP, salt: 1 });
-      mockListObjects.mockResolvedValue([
-        `${channelPrefix(OP)}${opChannel.channelId.toLowerCase()}.json`,
-      ]);
+      mockListObjects.mockResolvedValue([`${channelPrefix(OP)}${opChannel.channelId.toLowerCase()}.json`]);
       mockGetS3ObjectWithMeta.mockResolvedValue({
         body: JSON.stringify(opChannel),
         etag: '"e1"',
@@ -342,9 +334,7 @@ describe("S3ChannelStorage", () => {
         body: JSON.stringify(current),
         etag: '"etag-1"',
       });
-      mockDeleteS3Object
-        .mockResolvedValueOnce({ ok: false, status: 412 })
-        .mockResolvedValueOnce({ ok: true });
+      mockDeleteS3Object.mockResolvedValueOnce({ ok: false, status: 412 }).mockResolvedValueOnce({ ok: true });
 
       const storage = new S3ChannelStorage(OP);
       const result = await storage.updateChannel("0xChannel1", () => undefined);

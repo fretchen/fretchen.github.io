@@ -48,7 +48,7 @@ const paidRequestPaymentHeader = {
 describe("genimg_x402_token.js - x402 v2 Token Payment Tests", () => {
   let handle: (typeof import("../genimg_x402_token.js"))["handle"];
   let create402Response: (typeof import("../genimg_x402_token.js"))["create402Response"];
-  let createPaymentRequirements: (typeof import("../x402_server.js"))["createPaymentRequirements"];
+  let createPaymentRequirements: (typeof import("@fretchen/x402-server"))["createPaymentRequirements"];
   let mockContract: ReturnType<typeof createMockContract>;
 
   beforeAll(async () => {
@@ -64,7 +64,7 @@ describe("genimg_x402_token.js - x402 v2 Token Payment Tests", () => {
     create402Response = module.create402Response;
 
     // Import x402 helper functions
-    const x402Module = await import("../x402_server.js");
+    const x402Module = await import("@fretchen/x402-server");
     createPaymentRequirements = x402Module.createPaymentRequirements;
   });
 
@@ -1821,7 +1821,7 @@ describe("genimg_x402_token.js - x402 v2 Token Payment Tests", () => {
 
   describe("Security: Header Encoding", () => {
     test("should decode base64-encoded PAYMENT-SIGNATURE header", async () => {
-      const { extractPaymentPayload } = await import("../x402_server.js");
+      const { extractPaymentPayload } = await import("@fretchen/x402-server");
 
       const paymentPayload = {
         scheme: "exact",
@@ -1842,7 +1842,7 @@ describe("genimg_x402_token.js - x402 v2 Token Payment Tests", () => {
     });
 
     test("should handle malformed base64 gracefully", async () => {
-      const { extractPaymentPayload } = await import("../x402_server.js");
+      const { extractPaymentPayload } = await import("@fretchen/x402-server");
 
       const headers = { "Payment-Signature": "not-valid-base64!!!" };
       const result = extractPaymentPayload(headers);
@@ -1851,7 +1851,7 @@ describe("genimg_x402_token.js - x402 v2 Token Payment Tests", () => {
     });
 
     test("should still support v1 X-PAYMENT header (plain JSON)", async () => {
-      const { extractPaymentPayload } = await import("../x402_server.js");
+      const { extractPaymentPayload } = await import("@fretchen/x402-server");
 
       const paymentPayload = { scheme: "exact", network: "eip155:11155420" };
       const headers = { "X-Payment": JSON.stringify(paymentPayload) };
@@ -1867,7 +1867,7 @@ describe("genimg_x402_token.js - x402 v2 Token Payment Tests", () => {
 
   describe("Security: Payment Requirements", () => {
     test("should create payment requirements with all supported networks", async () => {
-      const { createPaymentRequirements } = await import("../x402_server.js");
+      const { createPaymentRequirements } = await import("@fretchen/x402-server");
       const { getUSDCConfig } = await import("@fretchen/chain-utils");
 
       const requirements = createPaymentRequirements({
@@ -1896,7 +1896,7 @@ describe("genimg_x402_token.js - x402 v2 Token Payment Tests", () => {
     });
 
     test("should validate all supported networks are configured", async () => {
-      const { getSupportedNetworks } = await import("../x402_server.js");
+      const { getSupportedNetworks } = await import("@fretchen/x402-server");
       const { getUSDCConfig } = await import("@fretchen/chain-utils");
 
       const supportedNetworks = getSupportedNetworks();
@@ -1943,7 +1943,7 @@ describe("genimg_x402_token.js - x402 v2 Token Payment Tests", () => {
     });
 
     test("should include EIP-712 domain info in payment requirements extra field", async () => {
-      const { createPaymentRequirements } = await import("../x402_server.js");
+      const { createPaymentRequirements } = await import("@fretchen/x402-server");
 
       const requirements = createPaymentRequirements({
         resourceUrl: "/test",
@@ -1974,7 +1974,7 @@ describe("genimg_x402_token.js - x402 v2 Token Payment Tests", () => {
 
     describe("USDC, EURC and EURe as three parallel price lists", () => {
       test("lists EURe, then EURC, then USDC on Base, and only USDC on Optimism", async () => {
-        const { createPaymentRequirements } = await import("../x402_server.js");
+        const { createPaymentRequirements } = await import("@fretchen/x402-server");
 
         const { accepts } = createPaymentRequirements({
           resourceUrl: "/test",
@@ -2011,7 +2011,7 @@ describe("genimg_x402_token.js - x402 v2 Token Payment Tests", () => {
       });
 
       test("marks the EURe entry as Permit2 — and only that entry", async () => {
-        const { createPaymentRequirements } = await import("../x402_server.js");
+        const { createPaymentRequirements } = await import("@fretchen/x402-server");
 
         const { accepts, extensions } = createPaymentRequirements({
           resourceUrl: "/test",
@@ -2040,7 +2040,7 @@ describe("genimg_x402_token.js - x402 v2 Token Payment Tests", () => {
       });
 
       test("advertises no gas-sponsoring extension when only EIP-3009 tokens are offered", async () => {
-        const { createPaymentRequirements } = await import("../x402_server.js");
+        const { createPaymentRequirements } = await import("@fretchen/x402-server");
 
         // Optimism only: USDC — no EURe, so no extension.
         const { accepts, extensions } = createPaymentRequirements({
@@ -2057,7 +2057,7 @@ describe("genimg_x402_token.js - x402 v2 Token Payment Tests", () => {
       });
 
       test("merges caller-supplied extensions with the permit2 one without clobbering", async () => {
-        const { createPaymentRequirements } = await import("../x402_server.js");
+        const { createPaymentRequirements } = await import("@fretchen/x402-server");
 
         const { extensions } = createPaymentRequirements({
           resourceUrl: "/test",

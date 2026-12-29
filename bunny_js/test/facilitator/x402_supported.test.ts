@@ -127,7 +127,6 @@ describe("x402 /supported endpoint", () => {
 
     // `extensions` is a list of extension KEY strings, per the x402 SupportedResponse type.
     expect(Array.isArray(capabilities.extensions)).toBe(true);
-    expect(capabilities.extensions).toContain("facilitator_fee");
     expect(capabilities.extensions).toContain("facilitatorFees");
     // No objects leak into the array.
     capabilities.extensions.forEach((e) => expect(typeof e).toBe("string"));

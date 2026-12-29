@@ -22,7 +22,7 @@
 
 import { z } from "zod";
 import { advertisedModelIds, tokensToCost } from "./llm_service.js";
-import { TOKEN_DECIMALS, type PriceList } from "./stablecoin_pricing.js";
+import { TOKEN_DECIMALS, type PriceList } from "@fretchen/x402-server";
 import type { SettlementTokenSymbol } from "@fretchen/chain-utils";
 
 /**

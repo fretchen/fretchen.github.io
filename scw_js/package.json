@@ -48,6 +48,7 @@
   "dependencies": {
     "@fretchen/chain-utils": "file:../shared/chain-utils",
     "@fretchen/s3-utils": "file:../shared/s3-utils",
+    "@fretchen/x402-server": "file:../shared/x402-server",
     "@x402/core": "^2.23.0",
     "@x402/evm": "^2.23.0",
     "@x402/extensions": "~2.35.0",

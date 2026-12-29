@@ -5,14 +5,11 @@ import {
   type AuthorizerSigner,
   type BatchSettlementChannelManager,
 } from "@x402/evm/batch-settlement/server";
-import {
-  sanitizeResourceServiceMetadata,
-  type SanitizedResourceServiceMetadata,
-} from "@x402/extensions/bazaar";
+import { sanitizeResourceServiceMetadata, type SanitizedResourceServiceMetadata } from "@x402/extensions/bazaar";
 import { loadPrivateKey } from "@fretchen/chain-utils";
 import { privateKeyToAccount } from "viem/accounts";
 import { S3ChannelStorage } from "./x402_channel_storage.js";
-import { EXPOSED_X402_HEADERS } from "./utils.js";
+import { EXPOSED_X402_HEADERS } from "./headers.js";
 import { logger } from "./logger.js";
 import { offeredStablecoins, type PriceList } from "./stablecoin_pricing.js";
 
@@ -149,11 +146,7 @@ export async function getFacilitatorFeeConfig(): Promise<FacilitatorFeeConfig | 
     // rather than guessed for a token with no entry — see facilitatorFeeFor.
     const feeByAsset = new Map<string, bigint>();
     for (const asset of fees.assets ?? []) {
-      if (
-        typeof asset?.network === "string" &&
-        typeof asset.asset === "string" &&
-        typeof asset.flatFee === "string"
-      ) {
+      if (typeof asset?.network === "string" && typeof asset.asset === "string" && typeof asset.flatFee === "string") {
         try {
           const perToken = BigInt(asset.flatFee);
           if (perToken > 0n) {
@@ -266,9 +259,7 @@ export function createLLMResourceServer(receiverAddress: `0x${string}`): LLMReso
       // is looser than viem's TypedDataDefinition — the two libraries just don't share one
       // canonical typed-data type. Safe: viem validates the real EIP-712 structure at runtime
       // regardless of how loosely this bridge sees it.
-      authorizerAccount.signTypedData(
-        params as Parameters<typeof authorizerAccount.signTypedData>[0],
-      ),
+      authorizerAccount.signTypedData(params as Parameters<typeof authorizerAccount.signTypedData>[0]),
   };
 
   const makeScheme = (storage: S3ChannelStorage) =>
@@ -290,8 +281,7 @@ export function createLLMResourceServer(receiverAddress: `0x${string}`): LLMReso
     const scheme = schemes.get(network);
     if (!scheme) {
       throw new Error(
-        `No batch-settlement scheme for network ${network} ` +
-          `(supported: ${BATCH_SETTLEMENT_NETWORKS.join(", ")})`,
+        `No batch-settlement scheme for network ${network} ` + `(supported: ${BATCH_SETTLEMENT_NETWORKS.join(", ")})`,
       );
     }
     return scheme;
@@ -382,8 +372,8 @@ export async function useEnhancedRefundRequirements(
   const { withdrawDelay: _configuredDelay, ...extraWithoutDelay } = enhancedExtra;
   const refundRequirements = { ...enhanced, extra: extraWithoutDelay };
 
-  (manager as unknown as { buildPaymentRequirements: () => unknown }).buildPaymentRequirements =
-    () => refundRequirements;
+  (manager as unknown as { buildPaymentRequirements: () => unknown }).buildPaymentRequirements = () =>
+    refundRequirements;
 }
 
 export interface BatchSettlementPaymentRequirementsOptions {
@@ -451,9 +441,7 @@ export async function createBatchSettlementPaymentRequirements({
   /** Present when a Permit2 token is offered or extra extensions were passed (see `permit2Extensions`). */
   extensions?: Record<string, unknown>;
 }> {
-  const offered = networks.flatMap((network) =>
-    offeredStablecoins(network).map((coin) => ({ network, coin })),
-  );
+  const offered = networks.flatMap((network) => offeredStablecoins(network).map((coin) => ({ network, coin })));
   const accepts = await Promise.all(
     offered.map(({ network, coin }) => {
       const base: SdkPaymentRequirements = {
@@ -605,12 +593,8 @@ function mergeExtensions(
  * signs an EIP-2612 permit when the challenge advertises the extension; without it, a wallet
  * without a standing Permit2 approval cannot pay EURe at all.
  */
-function permit2Extensions(
-  coins: readonly { transferMethod: string }[],
-): Record<string, unknown> | undefined {
-  return coins.some((coin) => coin.transferMethod === "permit2")
-    ? { eip2612GasSponsoring: {} }
-    : undefined;
+function permit2Extensions(coins: readonly { transferMethod: string }[]): Record<string, unknown> | undefined {
+  return coins.some((coin) => coin.transferMethod === "permit2") ? { eip2612GasSponsoring: {} } : undefined;
 }
 
 /**
@@ -643,9 +627,7 @@ export function createPaymentRequirements({
   tags,
   iconUrl,
 }: PaymentRequirementsOptions): PaymentRequirements {
-  const offered = networks.flatMap((network) =>
-    offeredStablecoins(network).map((coin) => ({ network, coin })),
-  );
+  const offered = networks.flatMap((network) => offeredStablecoins(network).map((coin) => ({ network, coin })));
   const accepts = offered.map(({ network, coin }) => ({
     scheme: "exact",
     network,
@@ -701,9 +683,7 @@ export function create402Response(paymentRequirements: {
   };
 }
 
-export function extractPaymentPayload(
-  headers: Record<string, string>,
-): Record<string, unknown> | null {
+export function extractPaymentPayload(headers: Record<string, string>): Record<string, unknown> | null {
   const v2Header = headers["payment-signature"] ?? headers["Payment-Signature"];
   if (v2Header) {
     try {
@@ -760,9 +740,7 @@ export function formatParallelPrices(price: PriceList): string {
     .join(", ");
 }
 
-export function createSettlementHeaders(
-  settlementResult: Record<string, unknown>,
-): Record<string, string> {
+export function createSettlementHeaders(settlementResult: Record<string, unknown>): Record<string, string> {
   const paymentResponseHeader = Buffer.from(JSON.stringify(settlementResult)).toString("base64");
   return {
     "Payment-Response": paymentResponseHeader,

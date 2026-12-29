@@ -50,7 +50,8 @@ const {
   mockExactSettlePayment: vi.fn(),
 }));
 
-vi.mock("../src/x402_server.js", async () => {
+vi.mock("@fretchen/x402-server", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@fretchen/x402-server")>();
   // The real registry — which asset is offered where is part of what these tests check, so
   // the exact-alternative helpers mirror the real implementation against it.
   const { USDC_ADDRESSES } = await import("@fretchen/chain-utils");
@@ -64,6 +65,7 @@ vi.mock("../src/x402_server.js", async () => {
     extra: { name: "USD Coin", version: "2" },
   });
   return {
+    ...actual,
     createLLMResourceServer: mockCreateLLMResourceServer,
     createBatchSettlementPaymentRequirements: mockCreateBatchSettlementPaymentRequirements,
     create402Response: mockCreate402Response,

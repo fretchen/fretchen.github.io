@@ -1,19 +1,10 @@
-import type {
-  Channel,
-  ChannelStorage,
-  ChannelUpdateResult,
-} from "@x402/evm/batch-settlement/server";
+import type { Channel, ChannelStorage, ChannelUpdateResult } from "@x402/evm/batch-settlement/server";
 // `computeChannelId` is only exported from the *client* subpath (the server subpath exports
 // just BatchSettlementChannelManager / BatchSettlementEvmScheme / InMemoryChannelStorage).
 // It is a pure hashTypedData helper with no browser dependency, so importing it server-side
 // is deliberate, not a mistake.
 import { computeChannelId } from "@x402/evm/batch-settlement/client";
-import {
-  getS3ObjectWithMeta,
-  putS3ObjectConditional,
-  deleteS3Object,
-  listObjects,
-} from "@fretchen/s3-utils";
+import { getS3ObjectWithMeta, putS3ObjectConditional, deleteS3Object, listObjects } from "@fretchen/s3-utils";
 import { logger } from "./logger.js";
 
 const PREFIX = "channels/";
@@ -147,8 +138,6 @@ export class S3ChannelStorage implements ChannelStorage {
       // 412 precondition failure: another writer won the race — retry from a fresh read.
     }
 
-    throw new Error(
-      `S3ChannelStorage.updateChannel: exceeded ${MAX_CAS_ATTEMPTS} CAS attempts for ${channelId}`,
-    );
+    throw new Error(`S3ChannelStorage.updateChannel: exceeded ${MAX_CAS_ATTEMPTS} CAS attempts for ${channelId}`);
   }
 }

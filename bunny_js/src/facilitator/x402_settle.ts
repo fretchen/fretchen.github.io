@@ -25,6 +25,7 @@ import type { Address } from "viem";
 import type { z } from "zod";
 import type { FeeStatusSchema, FacilitatorFeePaidSchema, SettleResponseBody } from "./x402_schemas";
 import { isTestWalletBypassed } from "./x402_whitelist";
+import { FACILITATOR_ID } from "./x402_supported";
 import { annotateDecodedRevert } from "./revert_selectors";
 import { claimedAmountForClaims, type ClaimInput } from "./x402_claim_amount";
 import { logger } from "../logger";
@@ -296,7 +297,8 @@ async function collectAndReportFee(
         info: {
           version: "1",
           facilitatorFeePaid: feeAmount.toString(),
-          asset: `${network}/erc20:${token}`,
+          asset: token,
+          facilitatorId: FACILITATOR_ID,
           model: "flat",
           collection: {
             status: feeStatus,

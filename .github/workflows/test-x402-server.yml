@@ -1,0 +1,60 @@
+name: Test X402 Server
+
+permissions:
+    contents: read
+
+on:
+    pull_request:
+        paths:
+            - "shared/x402-server/**"
+            - "shared/chain-utils/**"
+            - "shared/s3-utils/**"
+            - ".github/workflows/test-x402-server.yml"
+    push:
+        branches:
+            - main
+        paths:
+            - "shared/x402-server/**"
+            - "shared/chain-utils/**"
+            - "shared/s3-utils/**"
+
+jobs:
+    test-x402-server:
+        runs-on: ubuntu-latest
+
+        defaults:
+            run:
+                working-directory: ./shared/x402-server
+
+        steps:
+            - name: Checkout code
+              uses: actions/checkout@v7
+
+            - name: Setup Node.js
+              uses: actions/setup-node@v7
+              with:
+                  node-version: "26"
+                  cache: "npm"
+                  cache-dependency-path: |
+                      shared/x402-server/package-lock.json
+                      shared/chain-utils/package-lock.json
+                      shared/s3-utils/package-lock.json
+
+            # Repo ordering rule (AGENTS.md -> Commands): the file: dependencies must be
+            # built before x402-server can typecheck and test against them (their dist/
+            # is gitignored, so absent on a fresh checkout).
+            - name: Install and build chain-utils
+              working-directory: ./shared/chain-utils
+              run: npm ci && npm run build
+
+            - name: Install and build s3-utils
+              working-directory: ./shared/s3-utils
+              run: npm ci && npm run build
+
+            - name: Install dependencies
+              run: npm ci
+
+            - name: Run quality checks (lint + format + test with coverage)
+              run: npm run check
+              env:
+                  CI: true

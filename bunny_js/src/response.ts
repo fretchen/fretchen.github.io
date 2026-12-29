@@ -3,7 +3,7 @@
  * helpers still speak the {statusCode, headers, body} envelope from scw_js — these convert
  * it to web-standard Responses and harden the two things the edge platform demands.
  */
-import type { HttpResponse } from "./x402_server.js";
+import type { HttpResponse } from "@fretchen/x402-server";
 
 /**
  * A web-standard Response cannot carry non-latin1 header bytes (the Headers API rejects them

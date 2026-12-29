@@ -13,7 +13,6 @@
  */
 import { logger } from "./logger.js";
 import { isTestnet } from "@fretchen/chain-utils";
-import { offeredStablecoins, resolvePaidStablecoin } from "./stablecoin_pricing.js";
 import { searchWeb, QueryError } from "./search_service.js";
 import { fetchExternalHtml, FetchUrlError, parseHttpsUrl } from "./web_fetch_service.js";
 import { standInFetch, standInSearch } from "./search_stand_in.js";
@@ -51,11 +50,13 @@ import {
   formatParallelPrices,
   formatUsdcAtomicAsDecimalUsd,
   getBatchSettlementNetworks,
+  offeredStablecoins,
   releaseLock,
+  resolvePaidStablecoin,
   withExactAlternative,
   type SdkPaymentPayload,
   type SdkPaymentRequirements,
-} from "./x402_server.js";
+} from "@fretchen/x402-server";
 
 /**
  * The batch-settlement networks, mainnet PLUS Base Sepolia — unlike the scw original, which

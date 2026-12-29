@@ -29,17 +29,21 @@ const {
 }));
 
 // Hits a real RPC otherwise. Its own behaviour is covered in x402_channel_sync.test.ts.
-vi.mock("../x402_channel_sync.js", () => ({
-  resyncChannelState: mockResyncChannelState,
-}));
-
-vi.mock("../x402_server.js", () => ({
-  createLLMResourceServer: mockCreateLLMResourceServer,
-  createFacilitatorClient: mockCreateFacilitatorClient,
-  getBatchSettlementNetworks: mockGetBatchSettlementNetworks,
-  getFacilitatorFeeConfig: mockGetFacilitatorFeeConfig,
-  useEnhancedRefundRequirements: mockUseEnhancedRefundRequirements,
-}));
+// One mock for the whole shared package: the cron now imports x402_server,
+// x402_channel_sync and fee_config all from @fretchen/x402-server. importOriginal keeps
+// facilitatorFeeFor real — it is the very logic under test in this file.
+vi.mock("@fretchen/x402-server", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@fretchen/x402-server")>();
+  return {
+    ...actual,
+    resyncChannelState: mockResyncChannelState,
+    createLLMResourceServer: mockCreateLLMResourceServer,
+    createFacilitatorClient: mockCreateFacilitatorClient,
+    getBatchSettlementNetworks: mockGetBatchSettlementNetworks,
+    getFacilitatorFeeConfig: mockGetFacilitatorFeeConfig,
+    useEnhancedRefundRequirements: mockUseEnhancedRefundRequirements,
+  };
+});
 
 // The cron's logger is module-private; mock pino so its warnings and errors are observable.
 vi.mock("pino", () => ({

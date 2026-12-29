@@ -118,6 +118,79 @@
         }
       }
     },
+    "/x402/fee-quote": {
+      "get": {
+        "operationId": "feeQuote",
+        "summary": "Get a signed fee quote for a network/asset (x402 fee disclosure draft #1016/#1015)",
+        "description": "Returns a facilitator-signed quote of the fee this facilitator charges per settlement in the given asset on the given network, so a seller can compare facilitators before routing payments. The signature is eip191 over the RFC 8785 canonical JSON of the quote fields; verify it recovers to `facilitatorAddress`. No request body.",
+        "tags": ["x402"],
+        "parameters": [
+          {
+            "name": "network",
+            "in": "query",
+            "required": true,
+            "description": "CAIP-2 network id, e.g. eip155:8453.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "asset",
+            "in": "query",
+            "required": true,
+            "description": "Fee token contract address.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "amount",
+            "in": "query",
+            "required": false,
+            "description": "Optional payment amount in atomic units. Accepted for forwards compatibility with bps-based fee models; does not change this facilitator's flat fee.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]+$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Signed fee quote.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeeQuoteResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "UNSUPPORTED_NETWORK, UNSUPPORTED_ASSET, or INVALID_AMOUNT (malformed amount).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeeQuoteError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "Method not allowed — use GET."
+          },
+          "503": {
+            "description": "FACILITATOR_NOT_CONFIGURED — no signing key, quotes unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeeQuoteError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/openapi.json": {
       "get": {
         "operationId": "openapiSpec",
@@ -279,7 +352,12 @@
                         "description": "Fee ASSESSED for this payment. Never varies with the collection outcome."
                       },
                       "asset": {
-                        "type": "string"
+                        "type": "string",
+                        "description": "Fee token contract address (plain address per draft #1015; the network is the top-level `network` field of the SettleResponse)."
+                      },
+                      "facilitatorId": {
+                        "type": "string",
+                        "description": "URL identifying the facilitator that processed the payment, e.g. https://facilitator.fretchen.eu."
                       },
                       "model": {
                         "type": "string"
@@ -299,7 +377,14 @@
                         "additionalProperties": false
                       }
                     },
-                    "required": ["version", "facilitatorFeePaid", "asset", "model", "collection"],
+                    "required": [
+                      "version",
+                      "facilitatorFeePaid",
+                      "asset",
+                      "facilitatorId",
+                      "model",
+                      "collection"
+                    ],
                     "additionalProperties": false
                   }
                 },
@@ -518,6 +603,92 @@
           }
         },
         "required": ["kinds", "extensions", "signers", "links"],
+        "additionalProperties": false
+      },
+      "FeeQuoteResponse": {
+        "type": "object",
+        "properties": {
+          "facilitatorFeeQuote": {
+            "type": "object",
+            "properties": {
+              "quoteId": {
+                "type": "string",
+                "description": "Unique identifier for this quote."
+              },
+              "facilitatorAddress": {
+                "type": "string",
+                "description": "Facilitator address that signed the quote (ecrecover target)."
+              },
+              "network": {
+                "type": "string",
+                "description": "CAIP-2 network id the quote applies to."
+              },
+              "model": {
+                "type": "string",
+                "enum": ["flat", "bps", "tiered", "hybrid"],
+                "description": "Fee model. This facilitator charges `flat`."
+              },
+              "asset": {
+                "type": "string",
+                "description": "Fee token contract address."
+              },
+              "flatFee": {
+                "description": "Flat fee in the asset's atomic units (flat model).",
+                "type": "string"
+              },
+              "bps": {
+                "description": "Basis points (bps model only).",
+                "type": "number"
+              },
+              "minFee": {
+                "type": "string"
+              },
+              "maxFee": {
+                "type": "string"
+              },
+              "expiry": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "Unix timestamp (seconds) when the quote expires; must be ≥ the payment's validBefore."
+              },
+              "signature": {
+                "type": "string",
+                "description": "eip191 personal_sign over the canonical quote JSON."
+              },
+              "signatureScheme": {
+                "type": "string",
+                "description": "\"eip191\" for EVM networks."
+              }
+            },
+            "required": [
+              "quoteId",
+              "facilitatorAddress",
+              "network",
+              "model",
+              "asset",
+              "expiry",
+              "signature",
+              "signatureScheme"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": ["facilitatorFeeQuote"],
+        "additionalProperties": false
+      },
+      "FeeQuoteError": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string",
+            "description": "UNSUPPORTED_NETWORK | UNSUPPORTED_ASSET | INVALID_AMOUNT | FACILITATOR_NOT_CONFIGURED"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": ["error", "message"],
         "additionalProperties": false
       }
     }

@@ -265,7 +265,10 @@ search/fetch call) are set in `bunny_js` now — the ported `llm_service.ts` and
   (`NFT_WALLET_PUBLIC_KEY`) needs an `approve()` for the facilitator for **every (network, token)
   pair the sellers offer**. Without it every payment or claim in that pair fails with
   `insufficient_fee_allowance`. `npm run fee-allowances` lists every offered pair and exits 1 if
-  any is below one fee; `npm run fee-allowances -- --approve` fixes the short ones (needs
+  any allowance is below `LOW_ALLOWANCE_CLAIMS` (10) settlements — the same threshold the claim
+  cron's `PaymentCronNeedsAttention` warning fires at, so one number means "healthy" everywhere —
+  or any balance below one fee (below that the fee pull reverts after settlement).
+  `npm run fee-allowances -- --approve` tops up the short allowances (needs
   `NFT_WALLET_PRIVATE_KEY` and a little gas). It runs as `predeploy`, so `npm run deploy` refuses to
   ship an offer that cannot be paid. The claim cron still warns per token when an approval runs
   low between deploys. EURe's fee approval is **1 EURe (10¹⁸)** — a `1000000` allowance, right

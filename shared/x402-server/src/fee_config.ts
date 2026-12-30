@@ -44,3 +44,22 @@ export function facilitatorFeeFor(
   }
   return decimals === 6 ? fee.flatFee : null;
 }
+
+/**
+ * Minimum fee allowance, in claims, that every consumer of this module treats as healthy:
+ * the claim cron warns (PaymentCronNeedsAttention) below it, and the sellers' predeploy /
+ * `fee-allowances -- --approve` treat below it as short. One threshold, one meaning: the
+ * wallet can still sustain this many fee pulls. The cron runs twice a day, so ten claims
+ * is roughly five days of notice — enough to re-approve before collection stalls.
+ */
+export const LOW_ALLOWANCE_CLAIMS = 10n;
+
+/**
+ * Minimum wallet balance, in fee pulls, that the fee-allowance gate still requires: below ONE
+ * fee the facilitator's pull reverts after settlement (the 2026-10-11 EURe incident), regardless
+ * of how large the approval is. Deliberately lower than LOW_ALLOWANCE_CLAIMS: the balance
+ * guards against a revert, the allowance guards the lead time the cron's warning buys — and
+ * unlike the allowance, a balance cannot be topped up by `approve`, so gating deploys on 10
+ * fees of play-money testnet balance would block ships for no failure mode.
+ */
+export const MIN_FEE_BALANCE_CLAIMS = 1n;

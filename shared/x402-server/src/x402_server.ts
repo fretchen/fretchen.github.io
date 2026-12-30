@@ -83,7 +83,7 @@ export function createFacilitatorClient(): HTTPFacilitatorClient {
  * that mock this module wholesale) — re-exported here so existing consumers keep their imports.
  */
 export type { FacilitatorFeeConfig } from "./fee_config.js";
-export { facilitatorFeeFor } from "./fee_config.js";
+export { facilitatorFeeFor, LOW_ALLOWANCE_CLAIMS, MIN_FEE_BALANCE_CLAIMS } from "./fee_config.js";
 import type { FacilitatorFeeConfig } from "./fee_config.js";
 
 /**

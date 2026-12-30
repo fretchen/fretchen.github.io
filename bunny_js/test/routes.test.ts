@@ -540,11 +540,13 @@ describe("discovery", () => {
     expect(res.headers["content-type"]).toBe("application/json");
     expect(res.headers["access-control-allow-origin"]).toBe("*");
     const record = JSON.parse(res.body);
-    expect(record.schema_version).toBe("0.8.0");
+    expect(record.schema_version).toBe("1.2.0");
+    // One pinned taxonomy: the record's schema_version and its tree annotation agree with it.
+    expect(record.annotations.taxonomy_tree).toBe("https://github.com/agntcy/oasf/tree/v1.2.0");
     expect(record.created_at).toMatch(/^\d{4}-\d{2}-\d{2}T/);
     expect(record.skills).toContainEqual({
-      name: "natural_language_processing/information_retrieval_synthesis/search",
-      id: 10306,
+      name: "research_knowledge_productivity/web_search/web_search_research",
+      id: 130201,
     });
 
     const head = await handle(discoveryRequest("HEAD", ".well-known/oasf.json"));

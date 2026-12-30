@@ -367,13 +367,13 @@ describe("sc_llm_x402", () => {
       expect(file.supportedTrust).toEqual(["reputation", "crypto-economic"]);
       expect(file.agent_type).toBe("service");
       expect(file.tags).toEqual(["llm", "chat", "x402", "base"]);
-      expect(file.categories).toEqual(["natural_language_processing"]);
+      expect(file.categories).toEqual(["language_processing", "ai_ml_engineering"]);
       const oasf = file.services.find((s: { name: string }) => s.name === "OASF");
       expect(oasf.endpoint).toBe("https://llm-agent.fretchen.eu/.well-known/oasf.json");
       expect(oasf.skills).toEqual([
-        "natural_language_processing/natural_language_generation/dialogue_generation",
-        "natural_language_processing/natural_language_generation/text_completion",
-        "natural_language_processing/information_retrieval_synthesis/question_answering",
+        "language_processing/language_generation/dialogue_generation",
+        "language_processing/language_generation/text_completion",
+        "ai_ml_engineering/retrieval_augmented_generation/document_or_database_question_answering",
       ]);
 
       const head = await handle(
@@ -395,20 +395,20 @@ describe("sc_llm_x402", () => {
       // The record per the OASF Record Guide: schema_version pins the taxonomy; skills are
       // {name, id} items with the class ids from the reference server.
       const record = JSON.parse(res.body);
-      expect(record.schema_version).toBe("0.8.0");
+      expect(record.schema_version).toBe("1.2.0");
       expect(record.created_at).toMatch(/^\d{4}-\d{2}-\d{2}T/);
       expect(record.skills).toEqual([
         {
-          name: "natural_language_processing/natural_language_generation/dialogue_generation",
-          id: 10204,
+          name: "language_processing/language_generation/dialogue_generation",
+          id: 10304,
         },
         {
-          name: "natural_language_processing/natural_language_generation/text_completion",
-          id: 10201,
+          name: "language_processing/language_generation/text_completion",
+          id: 10301,
         },
         {
-          name: "natural_language_processing/information_retrieval_synthesis/question_answering",
-          id: 10302,
+          name: "ai_ml_engineering/retrieval_augmented_generation/document_or_database_question_answering",
+          id: 70604,
         },
       ]);
       expect(record.domains).toEqual([]);

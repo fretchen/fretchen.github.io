@@ -34,54 +34,63 @@ export const AGENT_IDS: Record<AgentService, number | null> = {
 };
 
 /**
- * OASF v0.8.0 capabilities per service. Every slug is a path that exists under `schema/skills/`
- * or `schema/domains/` in agntcy/oasf at tag v0.8.0; 8004scan warns on unknown slugs, so check
- * the tree there before adding one. Each entry also carries the taxonomy class `id` the OASF
- * reference server (schema.oasf.outshift.com/0.8.0) assigns to that slug — composed as
- * category×10000 + subcategory×100 + leaf for 3-level paths, category×100 + leaf for 2-level
- * ones — which the OASF record served at `OASF_MANIFEST_PATH` needs (`{name, id}` items per
- * the OASF Record Guide, docs.agntcy.org/oasf/agent-record-guide).
+ * OASF capabilities per service, pinned to ONE taxonomy version (OASF_SCHEMA_VERSION below) —
+ * the repo never maintains two. Every slug is a path that exists under `schema/skills/` or
+ * `schema/domains/` in agntcy/oasf at the pinned tag; 8004scan warns on unknown slugs, so check
+ * the tree there before adding one. Each entry also carries the taxonomy class `id` from that
+ * tag's class files (category×10000 + subcategory×100 + leaf for 3-level paths, category×10000 +
+ * subcategory×100 for 2-level ones) — the OASF record served at `OASF_MANIFEST_PATH` needs
+ * `{name, id}` items per the OASF Record Guide (docs.agntcy.org/oasf/agent-record-guide).
  */
 export interface OasfClass {
   name: string;
   id: number;
 }
 
+/**
+ * The single OASF schema version this repo pins to (full semver, as the Record Guide requires).
+ * Drives the record's `schema_version`, the registration file's OASF service `version`, and
+ * the `taxonomy_tree` annotation — one constant, no drift. Old version lines stay served by the
+ * upstream schema server (multi-version deploy), so records pinned to them keep validating;
+ * we simply pin the current one.
+ */
+export const OASF_SCHEMA_VERSION = "1.2.0";
+
 export const OASF: Record<AgentService, { skills: OasfClass[]; domains: OasfClass[] }> = {
   genimg: {
     skills: [
-      { name: "multi_modal/image_processing/text_to_image", id: 70102 },
-      { name: "images_computer_vision/image_generation", id: 206 },
-      { name: "images_computer_vision/image_to_image", id: 210 },
+      { name: "computer_vision/image_generation/text_to_image", id: 20201 },
+      { name: "computer_vision/image_generation", id: 20200 },
+      { name: "computer_vision/image_generation/image_to_image", id: 20202 },
     ],
     domains: [
-      { name: "media_and_entertainment/content_creation", id: 1302 },
-      { name: "media_and_entertainment/digital_media", id: 1303 },
+      { name: "media_and_entertainment/content_creation", id: 130200 },
+      { name: "media_and_entertainment/digital_media", id: 130300 },
     ],
   },
   llm: {
     skills: [
       {
-        name: "natural_language_processing/natural_language_generation/dialogue_generation",
-        id: 10204,
+        name: "language_processing/language_generation/dialogue_generation",
+        id: 10304,
       },
       {
-        name: "natural_language_processing/natural_language_generation/text_completion",
-        id: 10201,
+        name: "language_processing/language_generation/text_completion",
+        id: 10301,
       },
       {
-        name: "natural_language_processing/information_retrieval_synthesis/question_answering",
-        id: 10302,
+        name: "ai_ml_engineering/retrieval_augmented_generation/document_or_database_question_answering",
+        id: 70604,
       },
     ],
     domains: [],
   },
   search: {
     skills: [
-      { name: "natural_language_processing/information_retrieval_synthesis/search", id: 10306 },
+      { name: "research_knowledge_productivity/web_search/web_search_research", id: 130201 },
       {
-        name: "natural_language_processing/information_retrieval_synthesis/document_passage_retrieval",
-        id: 10305,
+        name: "data_engineering_analytics/web_data_acquisition/web_crawling",
+        id: 81002,
       },
     ],
     domains: [],
@@ -92,7 +101,7 @@ export const OASF: Record<AgentService, { skills: OasfClass[]; domains: OasfClas
 const PAYMENT_CHAINS = [8453, 10] as const;
 
 /** The taxonomy tree the OASF slugs are pinned to (checked per slug before adding one). */
-export const OASF_SOURCE = "https://github.com/agntcy/oasf/tree/v0.8.0";
+export const OASF_SOURCE = `https://github.com/agntcy/oasf/tree/v${OASF_SCHEMA_VERSION}`;
 
 /**
  * Trust models the agents declare per EIP-8004: reputation (on-chain feedback, which both
@@ -154,11 +163,12 @@ export const OASF_MANIFEST_PATH = ".well-known/oasf.json";
  * service's OpenAPI `info.version` is neither — the record changes independently of the spec
  * (adding an OASF skill bumps this, not the spec), so it must NOT be derived from it.
  */
-const RECORD_VERSION = "1.0.0";
-const RECORD_CREATED_AT = "2026-11-03T20:19:30Z";
+const RECORD_VERSION = "1.1.0";
+const RECORD_CREATED_AT = "2026-12-15T09:00:00Z";
 const RECORD_AUTHORS = ["Fretchen"];
+// v1.x Locator message: `urls` is a repeated string (was singular `url` in v0.8).
 const RECORD_LOCATORS = [
-  { type: "source_code", url: "https://github.com/fretchen/fretchen.github.io" },
+  { type: "source_code", urls: ["https://github.com/fretchen/fretchen.github.io"] },
 ];
 
 /**
@@ -174,7 +184,7 @@ export function buildOasfRecord(spec: OpenApiSource, service: AgentService) {
     name: spec.info.title,
     description: spec.info.description,
     version: RECORD_VERSION,
-    schema_version: "0.8.0",
+    schema_version: OASF_SCHEMA_VERSION,
     authors: RECORD_AUTHORS,
     created_at: RECORD_CREATED_AT,
     skills: oasf.skills,
@@ -226,7 +236,7 @@ export function buildAgentRegistration(spec: OpenApiSource, service: AgentServic
       {
         name: "OASF",
         endpoint: `${origin}/${OASF_MANIFEST_PATH}`,
-        version: "0.8.0",
+        version: OASF_SCHEMA_VERSION,
         skills: oasf.skills.map((s) => s.name),
         ...(oasf.domains.length > 0 ? { domains: oasf.domains.map((s) => s.name) } : {}),
       },

@@ -17,6 +17,7 @@ import {
   // fee_config's math: the cron's test mocks @fretchen/x402-server with importOriginal, so
   // this stays the real implementation — it is the very logic under test.
   facilitatorFeeFor,
+  LOW_ALLOWANCE_CLAIMS,
   type FacilitatorFeeConfig,
 } from "@fretchen/x402-server";
 import type { Channel } from "@x402/evm/batch-settlement/server";
@@ -34,14 +35,6 @@ const ERC20_ALLOWANCE_ABI = [
     outputs: [{ name: "", type: "uint256" }],
   },
 ] as const;
-
-/**
- * Warn once the approval covers fewer than this many claims.
- *
- * This cron runs twice a day, so ten claims is roughly five days of notice — enough to
- * re-approve before collection actually stalls.
- */
-const LOW_ALLOWANCE_CLAIMS = 10n;
 
 function isHexAddress(addr: unknown): addr is `0x${string}` {
   return typeof addr === "string" && /^0x[a-fA-F0-9]{40}$/.test(addr);

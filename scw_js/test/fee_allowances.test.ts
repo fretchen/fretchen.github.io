@@ -16,7 +16,12 @@ vi.mock("@fretchen/s3-utils", () => ({
 }));
 
 import { assessAllowance, assessBalance, listFeePairs } from "../scripts/fee_allowances.js";
-import { facilitatorFeeFor, getFacilitatorFeeConfig } from "@fretchen/x402-server";
+import {
+  facilitatorFeeFor,
+  getFacilitatorFeeConfig,
+  LOW_ALLOWANCE_CLAIMS,
+  MIN_FEE_BALANCE_CLAIMS,
+} from "@fretchen/x402-server";
 
 const FEE = 10_000n; // 0.01 of a 6-decimal token
 
@@ -46,13 +51,21 @@ describe("listFeePairs", () => {
 });
 
 describe("assessAllowance", () => {
-  it("is short below one fee — the case that refused every EURC payment on Base", () => {
+  it("is short below LOW_ALLOWANCE_CLAIMS — the same threshold the cron's alert fires at", () => {
+    // The 2026 allowance-0 EURC case (every payment refused) is 0 < 10, covered. 8 claims left
+    // is short too: that is the state the cron pages on, and --approve must top it up.
     expect(assessAllowance(0n, FEE)).toEqual({ kind: "short", settlementsLeft: 0n });
-    expect(assessAllowance(FEE - 1n, FEE)).toEqual({ kind: "short", settlementsLeft: 0n });
+    expect(assessAllowance((LOW_ALLOWANCE_CLAIMS - 1n) * FEE, FEE)).toEqual({
+      kind: "short",
+      settlementsLeft: LOW_ALLOWANCE_CLAIMS - 1n,
+    });
   });
 
-  it("is ok from exactly one fee, and counts the settlements left", () => {
-    expect(assessAllowance(FEE, FEE)).toEqual({ kind: "ok", settlementsLeft: 1n });
+  it("is ok from exactly LOW_ALLOWANCE_CLAIMS, and counts the settlements left", () => {
+    expect(assessAllowance(LOW_ALLOWANCE_CLAIMS * FEE, FEE)).toEqual({
+      kind: "ok",
+      settlementsLeft: LOW_ALLOWANCE_CLAIMS,
+    });
     expect(assessAllowance(1_000_000n, FEE)).toEqual({ kind: "ok", settlementsLeft: 100n });
   });
 
@@ -86,11 +99,24 @@ describe("assessBalance — the predeploy guard the 2026-10-11 incident asked fo
       kind: "short",
       settlementsFunded: 0n,
     });
+    expect(assessBalance((MIN_FEE_BALANCE_CLAIMS - 1n) * EURE_FEE + 1n, EURE_FEE)).toEqual({
+      kind: "short",
+      settlementsFunded: 0n,
+    });
     expect(assessBalance(0n, EURE_FEE)).toEqual({ kind: "short", settlementsFunded: 0n });
+    // The balance floor is deliberately lower than the allowance's: 8 fees funded is fine here
+    // (the pull does not revert), while the allowance at 8 is what the cron pages on.
+    expect(assessBalance(8n * EURE_FEE, EURE_FEE)).toEqual({
+      kind: "ok",
+      settlementsFunded: 8n,
+    });
   });
 
   it("is ok from exactly one fee, and counts the settlements it funds", () => {
-    expect(assessBalance(EURE_FEE, EURE_FEE)).toEqual({ kind: "ok", settlementsFunded: 1n });
+    expect(assessBalance(MIN_FEE_BALANCE_CLAIMS * EURE_FEE, EURE_FEE)).toEqual({
+      kind: "ok",
+      settlementsFunded: MIN_FEE_BALANCE_CLAIMS,
+    });
     // 1.38 EURe — the wallet state after the operator topped it up.
     expect(assessBalance(1_380_000_000_000_000_000n, EURE_FEE)).toEqual({
       kind: "ok",

@@ -25,8 +25,9 @@
  * plus a little native gas on each network it has to fix. Configure RPC_URL_* for reliable reads.
  *
  * Usage (from scw_js/):
- *   npm run fee-allowances                  # check; exit 1 if any pair is below one fee
- *   npm run fee-allowances -- --approve     # approve 100 fees' worth where short
+ *   npm run fee-allowances                  # check; exit 1 if any allowance is below LOW_ALLOWANCE_CLAIMS
+ *                                           #   or any balance below one fee
+ *   npm run fee-allowances -- --approve     # approve 100 fees' worth where the allowance is short
  */
 import dotenv from "dotenv";
 import {
@@ -47,6 +48,8 @@ import {
   getFacilitatorFeeConfig,
   getSupportedNetworks,
   offeredStablecoins,
+  LOW_ALLOWANCE_CLAIMS,
+  MIN_FEE_BALANCE_CLAIMS,
 } from "@fretchen/x402-server";
 
 dotenv.config();
@@ -75,11 +78,14 @@ export type AllowanceStatus =
 /**
  * `null` means the allowance could not be read. That is "unknown", never "short": treating a
  * failed read as zero would block deploys on a flaky RPC and approve over allowances that exist.
+ * "Short" is below LOW_ALLOWANCE_CLAIMS — the same threshold the claim cron's
+ * PaymentCronNeedsAttention warning fires at, so this script's gate and `--approve` act on
+ * exactly the state the alert describes (the 2026 allowance-0 EURC case is 0 < 10, covered).
  */
 export function assessAllowance(allowance: bigint | null, flatFee: bigint): AllowanceStatus {
   if (allowance === null) return { kind: "unknown" };
   const settlementsLeft = allowance / flatFee;
-  return settlementsLeft >= 1n
+  return settlementsLeft >= LOW_ALLOWANCE_CLAIMS
     ? { kind: "ok", settlementsLeft }
     : { kind: "short", settlementsLeft };
 }
@@ -94,11 +100,13 @@ export type BalanceStatus =
  * fee pull needs: the seller's own balance. The 2026-10-11 incident passed the allowance check
  * with 0.98 EURe approved while the wallet held less than one 0.01 EURe fee — every EURe fee pull
  * then reverted after settlement. An unreadable balance is "unknown", never "short".
+ * The floor is MIN_FEE_BALANCE_CLAIMS (one fee): below it the fee pull reverts — the 2026-10-11
+ * incident — and a balance, unlike an allowance, cannot be topped up by approve.
  */
 export function assessBalance(balance: bigint | null, flatFee: bigint): BalanceStatus {
   if (balance === null) return { kind: "unknown" };
   const settlementsFunded = balance / flatFee;
-  return settlementsFunded >= 1n
+  return settlementsFunded >= MIN_FEE_BALANCE_CLAIMS
     ? { kind: "ok", settlementsFunded }
     : { kind: "short", settlementsFunded };
 }
@@ -268,6 +276,12 @@ async function main(): Promise<void> {
     const amount = pairFee * SETTLEMENTS_PER_APPROVAL;
     try {
       await approve(pair, fee.recipient, amount);
+      // Confirm on-chain, not just the receipt: a successful approve that somehow left
+      // the allowance short must not print as fixed.
+      const after = await readAllowance(pair, seller, fee.recipient);
+      if (after !== null) {
+        console.log(`      ↳ ${pair.network} ${pair.coin.symbol}: allowance now covers ${after / pairFee} settlements`);
+      }
     } catch (err) {
       failed++;
       console.error(

@@ -280,7 +280,9 @@ async function main(): Promise<void> {
       // the allowance short must not print as fixed.
       const after = await readAllowance(pair, seller, fee.recipient);
       if (after !== null) {
-        console.log(`      ↳ ${pair.network} ${pair.coin.symbol}: allowance now covers ${after / pairFee} settlements`);
+        console.log(
+          `      ↳ ${pair.network} ${pair.coin.symbol}: allowance now covers ${after / pairFee} settlements`,
+        );
       }
     } catch (err) {
       failed++;

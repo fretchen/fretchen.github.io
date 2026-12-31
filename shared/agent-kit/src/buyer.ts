@@ -298,6 +298,8 @@ export class SpendLedger {
   private spentAtomic = 0n;
   private last: bigint;
   paidCalls = 0;
+  /** Paid calls whose response carried a usable settlement receipt (vs the fallback delta). */
+  settledCalls = 0;
 
   constructor(
     private readonly storage: StoreChannelStorage,
@@ -350,6 +352,7 @@ export class SpendLedger {
       }
     }
     const basis = amount !== undefined ? "settlement" : "fallback";
+    if (basis === "settlement") this.settledCalls++;
     if (amount === undefined) {
       amount = cum > this.last ? cum - this.last : 0n;
     }

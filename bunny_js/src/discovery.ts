@@ -29,6 +29,8 @@ export interface RootPageInput {
   /** The no-wallet first look — usually the curl that returns the honest 402. */
   tryIt: string;
   errors: string;
+  /** On-chain reputation lines (from the cron-refreshed snapshot); omitted when empty. */
+  reputation?: string[];
 }
 
 const escapeHtml = (text: string): string =>
@@ -61,7 +63,11 @@ ${input.price.map((p) => `  <li>${escapeHtml(p)}</li>`).join("\n")}
 </ul>
 <h2>Payment</h2>
 <p>${escapeHtml(input.payment)}</p>
-<h2>Try it</h2>
+${
+  input.reputation && input.reputation.length > 0
+    ? `<h2>Reputation</h2>\n<ul>\n${input.reputation.map((r) => `  <li>${escapeHtml(r)}</li>`).join("\n")}\n</ul>\n`
+    : ""
+}<h2>Try it</h2>
 <pre>${escapeHtml(input.tryIt)}</pre>
 <h2>Errors</h2>
 <p>${escapeHtml(input.errors)}</p>

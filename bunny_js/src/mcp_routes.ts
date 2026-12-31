@@ -29,6 +29,7 @@
  */
 import { CORS_HEADERS } from "./utils.js";
 import { buildRootPage } from "./discovery.js";
+import { reputationLines } from "./reputation_page.js";
 import { faviconBase64, faviconContentType } from "./favicon.js";
 import { MCP_TOOLS } from "./mcp_tools.js";
 import {
@@ -44,7 +45,7 @@ import {
  * terms — plus this origin's own registration document and the MCP protocol curls. See
  * discovery.ts for the generated-not-restated rule.
  */
-const ROOT_PAGE = buildRootPage({
+const ROOT_PAGE_INPUT = {
   title: "Fretchen MCP Gateway — pay-per-call tools for agents",
   summary: `A stateless MCP endpoint (Streamable HTTP, JSON-RPC 2.0 over POST) relaying ${MCP_TOOLS.length} paid tools. No sessions, no server-initiated streams: initialize and tools/list are free; tools/call relays to the seller, whose x402 terms apply — an unpaid call comes back as a tool result with isError, the payment demands in structuredContent.`,
   endpoints: [
@@ -74,7 +75,15 @@ const ROOT_PAGE = buildRootPage({
   tryIt: `curl -X POST '${MCP_SERVICE.endpoint}' -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'\n# → the tools and their input schemas, free (as is initialize). tools/call carries the x402 payment.`,
   errors:
     "JSON-RPC errors: -32601 unknown method (a stateless server: initialize, tools/list, tools/call only), -32602 unknown tool. GET /mcp is 405 Allow: POST (the optional GET stream is not offered). Unpaid tools/call is NOT an error — it is a tools result with isError and the 402 demands in structuredContent.",
-});
+};
+
+/** The root page, rebuilt per request; the gateway shows BOTH relayed agents' reputation lines. */
+async function rootPage(): Promise<string> {
+  return buildRootPage({
+    ...ROOT_PAGE_INPUT,
+    reputation: await reputationLines(["llm", "search"]),
+  });
+}
 
 /** The latest protocol revision this server implements. */
 const DEFAULT_PROTOCOL_VERSION = "2025-06-18";
@@ -246,7 +255,7 @@ export async function handleMCPRequest(request: Request): Promise<Response> {
     const isHead = method === "HEAD";
     if (path === "") {
       // Unconditional on purpose: the reader is an agent, and agents send Accept: */* too.
-      return new Response(isHead ? null : ROOT_PAGE, {
+      return new Response(isHead ? null : await rootPage(), {
         status: 200,
         headers: { ...CORS_HEADERS, "Content-Type": "text/html; charset=utf-8" },
       });

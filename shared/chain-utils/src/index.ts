@@ -166,3 +166,20 @@ export {
 
 // The viem facade — see src/viem.ts. Consumers import viem through this package.
 export * from "./viem";
+
+// ═══════════════════════════════════════════════════════════════
+// ERC-8004 Reputation (registries, agent ids, feedback read/write)
+// ═══════════════════════════════════════════════════════════════
+
+export {
+  ERC8004_REGISTRIES,
+  ERC8004_AGENT_IDS,
+  ReputationRegistryABI,
+  REPUTATION_VALUE_DECIMALS,
+  REPUTATION_MAX,
+  readReputationSummary,
+  postFeedback,
+  type AgentServiceId,
+  type FeedbackParams,
+  type ReputationSummary,
+} from "./erc8004";

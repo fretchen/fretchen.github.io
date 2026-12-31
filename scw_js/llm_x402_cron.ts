@@ -5,8 +5,11 @@ import {
   getViemChain,
   getRpcUrl,
   http,
+  ERC8004_AGENT_IDS,
+  readReputationSummary,
   type SettlementTokenInfo,
 } from "@fretchen/chain-utils";
+import { putS3Object } from "@fretchen/s3-utils";
 import {
   createLLMResourceServer,
   createFacilitatorClient,
@@ -144,6 +147,36 @@ async function readFeeAllowanceClaimsLeft(
     logger.debug({ err, network }, "Could not read fee allowance — skipping the low-balance check");
     return null;
   }
+}
+
+/**
+ * The public-read reputation snapshot the sellers' root pages display: one `getSummary` per
+ * registered agent (tag bucket "x402"), written to the shared bucket as `reputation.json`.
+ * Best effort — a failure here must never fail the claim sweep, so the caller wraps it.
+ */
+const REPUTATION_SNAPSHOT_KEY = "reputation.json";
+
+async function refreshReputationSnapshot(): Promise<void> {
+  const network = "eip155:8453";
+  const publicClient = createPublicClient({
+    chain: getViemChain(network),
+    transport: http(getRpcUrl(network)),
+  });
+  const agents: Record<string, { count: number; average: number | null }> = {};
+  for (const [service, agentId] of Object.entries(ERC8004_AGENT_IDS)) {
+    try {
+      agents[service] = await readReputationSummary(publicClient, network, agentId, "x402", "");
+    } catch (err) {
+      logger.warn({ err, service }, "Could not read reputation summary — reporting empty");
+      agents[service] = { count: 0, average: null };
+    }
+  }
+  await putS3Object(
+    REPUTATION_SNAPSHOT_KEY,
+    JSON.stringify({ updatedAt: new Date().toISOString(), agents }),
+    { contentType: "application/json", acl: "public-read", cacheControl: "public, max-age=300" },
+  );
+  logger.info({ agents }, "Reputation snapshot refreshed");
 }
 
 /**
@@ -448,6 +481,14 @@ export async function handle(
       (r.stuckChannels?.length ?? 0) > 0 ||
       (r.anomalousChannels?.length ?? 0) > 0,
   );
+
+  // Side signal, never on the critical path: a snapshot failure must not turn a good sweep red.
+  try {
+    await refreshReputationSnapshot();
+  } catch (err) {
+    logger.warn({ err }, "Reputation snapshot refresh failed");
+  }
+
   return {
     statusCode: hasErrors ? 500 : 200,
     headers,

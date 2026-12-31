@@ -16,6 +16,7 @@ import { isTestnet } from "@fretchen/chain-utils";
 import { searchWeb, QueryError } from "./search_service.js";
 import { fetchExternalHtml, FetchUrlError, parseHttpsUrl } from "./web_fetch_service.js";
 import { standInFetch, standInSearch } from "./search_stand_in.js";
+import { reputationLines } from "./reputation_page.js";
 import {
   DESCRIPTION,
   FetchQuerySchema,
@@ -93,7 +94,7 @@ const SERVICE_URL = openapiSpec.servers[0].url;
  * title/summary from the committed spec, prices from its `x-payment-info` per route, links to
  * the well-known contracts. Nothing is hand-restated — see discovery.ts.
  */
-const ROOT_PAGE = buildRootPage({
+const ROOT_PAGE_INPUT = {
   title: openapiSpec.info.title,
   summary: openapiSpec.info.description,
   endpoints: [
@@ -122,7 +123,12 @@ const ROOT_PAGE = buildRootPage({
   tryIt: `curl '${SERVICE_URL}/search?q=erc-8004'\n# → HTTP 402 + Payment-Required header: the terms. No wallet needed for this first look.\n# Testnet note: a payment on Base Sepolia settles in free test tokens and the answer is a marked mock — the full flow, real results on mainnet only.`,
   errors:
     "402 = unpaid (challenge in the Payment-Required header); 404 = no such route; everything else is standard HTTP. Response schemas: openapi.json.",
-});
+};
+
+/** The root page, rebuilt per request so the cron-refreshed reputation line is current. */
+async function rootPage(): Promise<string> {
+  return buildRootPage({ ...ROOT_PAGE_INPUT, reputation: await reputationLines(["search"]) });
+}
 
 /** The favicon as raw bytes — web Response bodies are bytes, not Scaleway base64 strings. */
 const FAVICON_BYTES = Uint8Array.from(atob(faviconBase64), (c) => c.charCodeAt(0));
@@ -568,7 +574,7 @@ export async function handleRequest(request: Request): Promise<Response> {
 
   if (isGetOrHead && path === "") {
     // Unconditional on purpose: the reader is an agent, and agents send Accept: */* too.
-    return new Response(isHead ? null : ROOT_PAGE, {
+    return new Response(isHead ? null : await rootPage(), {
       status: 200,
       headers: { ...CORS_HEADERS, "Content-Type": "text/html; charset=utf-8" },
     });

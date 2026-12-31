@@ -23,7 +23,9 @@ const {
   mockReleaseLock,
   mockCallLLMAPI,
   mockSearchWeb,
+  mockGetS3Object,
 } = vi.hoisted(() => ({
+  mockGetS3Object: vi.fn().mockResolvedValue(null),
   mockVerifyPayment: vi.fn(),
   mockSettlePayment: vi.fn(),
   mockCreatePaymentRequiredResponse: vi.fn(),
@@ -41,6 +43,11 @@ const {
 // createBatchSettlementPaymentRequirements, create402Response, extractPaymentPayload,
 // createSettlementHeaders — runs REAL, so the challenge configs that flow through the
 // translation are the production ones.
+vi.mock("@fretchen/s3-utils", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@fretchen/s3-utils")>();
+  return { ...actual, getS3Object: mockGetS3Object };
+});
+
 vi.mock("@fretchen/x402-server", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@fretchen/x402-server")>();
   return {

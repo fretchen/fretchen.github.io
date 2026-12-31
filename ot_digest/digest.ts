@@ -13,11 +13,19 @@
  * silently produces nothing. Only a setup failure (no buyer key, unreadable store) throws,
  * which the handler turns into a 500 with the error logged.
  */
-import { makeLlmChat, makeWebExec, wrapSellerFetch } from "@fretchen/agent-kit";
+import {
+  feedbackFileHash,
+  makeLlmChat,
+  makeWebExec,
+  postRunFeedback,
+  publicObjectUrl,
+  wrapSellerFetch,
+} from "@fretchen/agent-kit";
+import { base, createWalletClient, getRpcUrl, http, privateKeyToAccount } from "@fretchen/chain-utils";
 import type { AgentTool, Finding as NoteFinding } from "@fretchen/notes";
 import { markListingUrls, onWrapUpFailure, runAgent, unparseableFloor } from "./agent.js";
 import { otConfig, type DigestConfig } from "./digest-config.js";
-import { createBuyer, SpendLedger, SPEND_CAP, type Buyer } from "./buyer.js";
+import { createBuyer, NETWORK, SpendLedger, SPEND_CAP, type Buyer } from "./buyer.js";
 import {
   defaultStore,
   DIGEST_MD_PUT_OPTS,
@@ -439,6 +447,42 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts, config: Dige
       digestMd: keys.digestMdKey(runAt),
     };
     await store.put(keys.latestKey, JSON.stringify(latest, null, 2) + "\n", STORE_PUT_OPTS);
+  }
+
+  // ERC-8004 feedback: one on-chain entry per seller this run paid, scored by the paid-call
+  // success ratio, evidence = this run's public digest JSON. Best effort by design — a feedback
+  // failure never fails the run; runs with an injected buyer (no key here) or zero paid calls
+  // (postRunFeedback skips) post nothing.
+  if (opts.privateKey) {
+    try {
+      const account = privateKeyToAccount(`0x${opts.privateKey.replace(/^0x/, "")}`);
+      const walletClient = createWalletClient({
+        account,
+        chain: base,
+        transport: http(getRpcUrl(NETWORK)),
+      });
+      const artifactJson = JSON.stringify(artifact, null, 2) + "\n";
+      const result = await postRunFeedback({
+        store,
+        walletClient,
+        account: account.address,
+        runId: runAt,
+        sellers: [
+          { service: "llm", endpoint: `${LLM_SELLER}/` },
+          { service: "search", endpoint: `${WEB_SELLER}/search` },
+        ],
+        paidCalls: ledger.paidCalls,
+        settledCalls: ledger.settledCalls,
+        feedbackURI: publicObjectUrl(keys.digestJsonKey(runAt)),
+        feedbackHash: feedbackFileHash(artifactJson),
+      });
+      console.log(
+        `[reputation] ${result.status}` +
+          (result.status === "posted" ? ` agents=[${result.agents.join(",")}]` : ` (${result.reason})`),
+      );
+    } catch (err) {
+      console.warn(`[reputation] feedback post failed: ${(err as Error).message}`);
+    }
   }
 
   return { artifact, store: next, added: addedTotal, updated: updatedTotal, answer };

@@ -21,12 +21,14 @@ const {
   mockEnhancePaymentRequirements,
   mockScheme,
   mockReleaseLock,
+  mockGetS3Object,
 } = vi.hoisted(() => {
   // enhancePaymentRequirements() is called for real verify/settle calls (not just the
   // 402-building path) — see sc_llm_x402.ts's paymentRequirements construction. Echo the
   // base requirements back unchanged, which is enough for the handler-logic tests here.
   const mockEnhancePaymentRequirements = vi.fn().mockImplementation(async (base: unknown) => base);
   return {
+    mockGetS3Object: vi.fn().mockResolvedValue(null),
     mockReleaseLock: vi.fn(),
     mockCallLLMAPI: vi.fn(),
     // Real formula (matches llm_service.ts's actual tokensToCost: separate
@@ -95,6 +97,11 @@ vi.mock("../src/llm_service.js", () => ({
     modelId === "mistral-large-latest" ? { provider: "mistral" } : null,
   advertisedModelIds: () => ["mistral-large-latest"],
 }));
+
+vi.mock("@fretchen/s3-utils", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@fretchen/s3-utils")>();
+  return { ...actual, getS3Object: mockGetS3Object };
+});
 
 vi.mock("@fretchen/x402-server", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@fretchen/x402-server")>();

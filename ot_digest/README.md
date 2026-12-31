@@ -45,6 +45,9 @@ the `:live` variants run against real S3. All of them spend real money.
 # 2. Buyer key: a dedicated wallet funded with >= 0.50 EURe on Base (USDC works too —
 #    the run picks EURe when funded, else USDC, else fails with a funding hint before
 #    spending anything). Never the agent wallet, never a personal key. .env is gitignored.
+#    Also keep a small ETH balance on it for gas: the per-run ERC-8004 feedback txs
+#    (2 per run, cents/month) are direct contract writes — the x402 channel payments
+#    themselves stay gasless.
 echo 'OT_DIGEST_BUYER_PRIVATE_KEY=0x…' >> .env
 
 # 3. One run against local file storage

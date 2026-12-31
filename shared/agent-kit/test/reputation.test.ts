@@ -96,6 +96,33 @@ describe("postRunFeedback", () => {
     expect(result).toEqual({ status: "skipped", reason: "no-paid-calls" });
   });
 
+  it("never throws on a corrupt state file — garbage reads as nothing-posted", async () => {
+    await store.put("reputation/feedback-state.json", "not json", { contentType: "application/json" });
+    const opts = baseOpts(store);
+    // Must neither throw nor skip: both sellers post despite the unreadable state.
+    const result = await postRunFeedback(opts);
+    expect(result).toMatchObject({ status: "posted", agents: ["search", "llm"], errors: [] });
+    expect(opts.walletClient.writeContract).toHaveBeenCalledTimes(2);
+  });
+
+  it("records the run id only when at least one post succeeded — total failure retries", async () => {
+    const writeContract = vi.fn().mockRejectedValue(new Error("insufficient funds for gas"));
+    const opts = baseOpts(store, { walletClient: { writeContract } });
+
+    const first = await postRunFeedback(opts);
+    expect(first).toMatchObject({
+      status: "posted",
+      agents: [],
+      errors: expect.arrayContaining([expect.stringContaining("insufficient funds")]),
+    });
+    expect(writeContract).toHaveBeenCalledTimes(2); // both sellers attempted
+
+    // The failed window is NOT consumed: the same run id posts again on a retry.
+    const second = await postRunFeedback(baseOpts(store, { walletClient: { writeContract } }));
+    expect(second).toMatchObject({ status: "posted", agents: [], errors: expect.any(Array) });
+    expect(writeContract).toHaveBeenCalledTimes(4);
+  });
+
   it("never throws: a failing seller post is collected, the others still post", async () => {
     const writeContract = vi.fn().mockRejectedValueOnce(new Error("rpc down")).mockResolvedValue("0xtx");
     const result = await postRunFeedback(baseOpts(store, { walletClient: { writeContract } }));

@@ -84,17 +84,30 @@ export type PostRunFeedbackResult =
   | { status: "skipped"; reason: "no-paid-calls" | "already-posted" };
 
 /**
- * Post per-seller feedback for one run. Never throws: store/chain failures are collected into
- * `errors` (or reported as a skip), because reputation is a side signal and must not break a
- * digest run.
+ * Post per-seller feedback for one run. Never throws: store/chain failures — including a
+ * corrupt state file — are collected into `errors` (or reported as a skip), because reputation
+ * is a side signal and must not break a digest run.
+ *
+ * The run id is recorded only when at least one post succeeded: a run whose every post failed
+ * (RPC outage, no ETH for gas) stays unrecorded, so the next invocation retries instead of
+ * silently burning that window's feedback. Partial success counts as consumed.
  */
 export async function postRunFeedback(opts: PostRunFeedbackOpts): Promise<PostRunFeedbackResult> {
   const network = opts.network ?? "eip155:8453";
 
   if (opts.paidCalls <= 0) return { status: "skipped", reason: "no-paid-calls" };
 
+  // Parse-safe on purpose: a corrupt state file reads as "nothing posted yet" (worst case one
+  // extra feedback entry — same class as the state-write failure below), never a throw.
   const stateRaw = await opts.store.get(FEEDBACK_STATE_KEY);
-  const state: FeedbackState = stateRaw ? (JSON.parse(stateRaw) as FeedbackState) : { lastRunId: null };
+  let state: FeedbackState = { lastRunId: null };
+  if (stateRaw) {
+    try {
+      state = JSON.parse(stateRaw) as FeedbackState;
+    } catch {
+      state = { lastRunId: null };
+    }
+  }
   if (state.lastRunId === opts.runId) return { status: "skipped", reason: "already-posted" };
 
   // 0–100 reference scale: the run's paid-call success ratio.
@@ -124,13 +137,16 @@ export async function postRunFeedback(opts: PostRunFeedbackOpts): Promise<PostRu
     }
   }
 
-  try {
-    await opts.store.put(FEEDBACK_STATE_KEY, JSON.stringify({ lastRunId: opts.runId } satisfies FeedbackState), {
-      contentType: "application/json",
-    });
-  } catch (err) {
-    // Not fatal: worst case the next run re-posts one extra feedback entry.
-    errors.push(`state: ${(err as Error).message}`);
+  // Record the run id only when at least one post succeeded — see the doc comment above.
+  if (posted.length > 0) {
+    try {
+      await opts.store.put(FEEDBACK_STATE_KEY, JSON.stringify({ lastRunId: opts.runId } satisfies FeedbackState), {
+        contentType: "application/json",
+      });
+    } catch (err) {
+      // Not fatal: worst case the next run re-posts one extra feedback entry.
+      errors.push(`state: ${(err as Error).message}`);
+    }
   }
 
   console.warn(

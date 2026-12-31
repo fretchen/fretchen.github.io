@@ -538,15 +538,15 @@ describe("genimg_x402_token.js - x402 v2 Token Payment Tests", () => {
       expect(get.headers["Content-Type"]).toBe("application/json");
       expect(get.headers["Access-Control-Allow-Origin"]).toBe("*");
       const record = JSON.parse(get.body);
-      expect(record.schema_version).toBe("0.8.0");
+      expect(record.schema_version).toBe("1.2.0");
       expect(record.created_at).toMatch(/^\d{4}-\d{2}-\d{2}T/);
       expect(record.skills).toContainEqual({
-        name: "multi_modal/image_processing/text_to_image",
-        id: 70102,
+        name: "computer_vision/image_generation/text_to_image",
+        id: 20201,
       });
       expect(record.domains).toContainEqual({
         name: "media_and_entertainment/content_creation",
-        id: 1302,
+        id: 130200,
       });
 
       const head = await handle(

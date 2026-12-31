@@ -14,6 +14,7 @@ const {
   mockUseEnhancedRefundRequirements,
   mockRefundIdleChannels,
   mockUpdateChannel,
+  mockPutS3Object,
 } = vi.hoisted(() => ({
   mockCreateLLMResourceServer: vi.fn(),
   mockCreateFacilitatorClient: vi.fn(),
@@ -26,6 +27,7 @@ const {
   mockUseEnhancedRefundRequirements: vi.fn(),
   mockRefundIdleChannels: vi.fn(),
   mockUpdateChannel: vi.fn(),
+  mockPutS3Object: vi.fn().mockResolvedValue(undefined),
 }));
 
 // Hits a real RPC otherwise. Its own behaviour is covered in x402_channel_sync.test.ts.
@@ -61,6 +63,13 @@ vi.mock("viem", async () => {
     ...actual,
     createPublicClient: vi.fn(() => ({ readContract: mockReadContract })),
   };
+});
+
+// putS3Object must not hit the network in tests; the rest of s3-utils stays real (x402-server's
+// channel storage imports it too, via importOriginal above).
+vi.mock("@fretchen/s3-utils", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@fretchen/s3-utils")>();
+  return { ...actual, putS3Object: mockPutS3Object };
 });
 
 // ===== Import after mocks =====
@@ -203,8 +212,10 @@ describe("llm_x402_cron", () => {
     // Healthy by default on every token: 1 USDC/EURC-worth (100 claims at 0.01) and 1 EURe
     // (100 claims at the per-token fee). Per-token because the fee's atomic size differs.
     mockReadContract.mockImplementation(
-      ({ address }: { address: `0x${string}` }) =>
-        isEure(address) ? 1_000_000_000_000_000_000n : 1_000_000n, // 1 EURe : 1 USDC/EURC
+      ({ address, functionName }: { address: `0x${string}`; functionName: string }) => {
+        if (functionName === "getSummary") return [3n, 255n, 0]; // 3 reviews, avg 85
+        return isEure(address) ? 1_000_000_000_000_000_000n : 1_000_000n; // 1 EURe : 1 USDC/EURC
+      },
     );
   });
 
@@ -824,8 +835,43 @@ describe("llm_x402_cron", () => {
 
     const res = await handle(makeEvent() as never, {});
 
-    expect(mockReadContract).not.toHaveBeenCalled();
+    // No ALLOWANCE read (the snapshot's getSummary reads are a different functionName).
+    expect(
+      mockReadContract.mock.calls.filter(([{ functionName }]) => functionName === "allowance"),
+    ).toHaveLength(0);
     expect(res.statusCode).toBe(200);
     expect(mockClaimAndSettle).toHaveBeenCalledTimes(RUNS.length);
+  });
+});
+
+describe("reputation snapshot", () => {
+  it("writes a public-read reputation.json with one getSummary per registered agent", async () => {
+    const res = await handle(makeEvent() as never, {});
+    expect(res.statusCode).toBe(200);
+    expect(mockPutS3Object).toHaveBeenCalledTimes(1);
+    const [key, body, opts] = mockPutS3Object.mock.calls[0] as [
+      string,
+      string,
+      Record<string, unknown>,
+    ];
+    expect(key).toBe("reputation.json");
+    expect(opts).toMatchObject({ contentType: "application/json", acl: "public-read" });
+    const parsed = JSON.parse(body);
+    expect(typeof parsed.updatedAt).toBe("string");
+    expect(parsed.agents).toEqual({
+      genimg: { count: 3, average: 85 },
+      llm: { count: 3, average: 85 },
+      search: { count: 3, average: 85 },
+    });
+  });
+
+  it("never fails the sweep when the snapshot write fails", async () => {
+    mockPutS3Object.mockRejectedValueOnce(new Error("s3 down"));
+    const res = await handle(makeEvent() as never, {});
+    expect(res.statusCode).toBe(200);
+    expect(mockLoggerWarn).toHaveBeenCalledWith(
+      expect.objectContaining({ err: expect.any(Error) }),
+      "Reputation snapshot refresh failed",
+    );
   });
 });

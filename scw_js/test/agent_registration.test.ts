@@ -13,6 +13,7 @@ import {
   AGENT_IDS,
   OASF,
   OASF_MANIFEST_PATH,
+  OASF_SCHEMA_VERSION,
   OASF_SOURCE,
   REGISTRY,
   SUPPORTED_TRUST,
@@ -108,11 +109,11 @@ describe("agent registration file (EIP-8004)", () => {
     const oasf = buildAgentRegistration(spec, service).services.find((s) => s.name === "OASF") as
       { endpoint: string; version: string; skills: string[]; domains?: string[] } | undefined;
 
-    it("declares an OASF v0.8.0 service with skills from the pinned map", () => {
+    it("declares an OASF service at the pinned taxonomy version, with skills from the pinned map", () => {
       // The endpoint resolves to this origin's machine-readable OASF record, not the taxonomy
       // repo's human page (the EIP shows the OASF endpoint as a resolvable artifact).
       expect(oasf?.endpoint).toBe(`${origin}/${OASF_MANIFEST_PATH}`);
-      expect(oasf?.version).toBe("0.8.0");
+      expect(oasf?.version).toBe(OASF_SCHEMA_VERSION);
       expect(oasf?.skills).toEqual(OASF[service].skills.map((s) => s.name));
       expect(oasf?.skills.length).toBeGreaterThan(0);
     });
@@ -124,20 +125,31 @@ describe("agent registration file (EIP-8004)", () => {
     });
   });
 
-  it("pins the OASF capabilities per service (slugs and ids checked against agntcy/oasf v0.8.0)", () => {
+  it("pins the OASF capabilities per service (slugs and ids checked against agntcy/oasf v1.2.0)", () => {
     expect(OASF).toEqual({
       genimg: {
         skills: [
-          { name: "multi_modal/image_processing/text_to_image", id: 70102 },
-          { name: "images_computer_vision/image_generation", id: 206 },
-          { name: "images_computer_vision/image_to_image", id: 210 },
+          { name: "computer_vision/image_generation/text_to_image", id: 20201 },
+          { name: "computer_vision/image_generation", id: 20200 },
+          { name: "computer_vision/image_generation/image_to_image", id: 20202 },
         ],
         domains: [
-          { name: "media_and_entertainment/content_creation", id: 1302 },
-          { name: "media_and_entertainment/digital_media", id: 1303 },
+          { name: "media_and_entertainment/content_creation", id: 130200 },
+          { name: "media_and_entertainment/digital_media", id: 130300 },
         ],
       },
     });
+  });
+
+  it("keeps one taxonomy: record schema_version, OASF service version and tree tag all agree", () => {
+    const record = buildOasfRecord(genimgSpec, "genimg");
+    const oasf = buildAgentRegistration(genimgSpec, "genimg").services.find(
+      (s) => s.name === "OASF",
+    ) as { version: string };
+    expect(record.schema_version).toBe(OASF_SCHEMA_VERSION);
+    expect(oasf.version).toBe(OASF_SCHEMA_VERSION);
+    expect(OASF_SOURCE).toBe(`https://github.com/agntcy/oasf/tree/v${OASF_SCHEMA_VERSION}`);
+    expect(record.annotations).toEqual({ taxonomy_tree: OASF_SOURCE });
   });
 
   it("serves a schema-valid OASF record at the OASF entry's endpoint", () => {
@@ -147,27 +159,22 @@ describe("agent registration file (EIP-8004)", () => {
     expect(record.description).toBe(genimgSpec.info.description);
     // The record's own version — its document lifecycle, distinct from both the OASF
     // schema_version and the spec's info.version.
-    expect(record.version).toBe("1.0.0");
-    expect(record.schema_version).toBe("0.8.0");
+    expect(record.version).toBe("1.1.0");
+    expect(record.schema_version).toBe(OASF_SCHEMA_VERSION);
     expect(record.authors.length).toBeGreaterThan(0);
     expect(record.created_at).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/);
     // skills/domains items are {name, id} pairs with the taxonomy class ids.
     expect(record.skills).toEqual(OASF.genimg.skills);
     expect(record.domains).toEqual(OASF.genimg.domains);
     expect(record.locators).toEqual([
-      { type: "source_code", url: "https://github.com/fretchen/fretchen.github.io" },
+      { type: "source_code", urls: ["https://github.com/fretchen/fretchen.github.io"] },
     ]);
-    expect(record.annotations).toEqual({ taxonomy_tree: OASF_SOURCE });
     expect(OASF_MANIFEST_PATH).toBe(".well-known/oasf.json");
   });
 
   it("derives categories from the OASF taxonomy roots and tags from the pinned map", () => {
-    // Roots of domains first, then skills: genimg spans three OASF category families.
-    expect(oasfCategories("genimg")).toEqual([
-      "media_and_entertainment",
-      "multi_modal",
-      "images_computer_vision",
-    ]);
+    // Roots of domains first, then skills: genimg spans two OASF category families.
+    expect(oasfCategories("genimg")).toEqual(["media_and_entertainment", "computer_vision"]);
     expect(TAGS.genimg).toEqual(["image-generation", "text-to-image", "nft", "x402", "base"]);
     expect(SUPPORTED_TRUST).toEqual(["reputation", "crypto-economic"]);
   });

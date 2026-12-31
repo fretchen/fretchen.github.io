@@ -33,6 +33,7 @@ const {
   mockCreateResourceServer,
   mockExactVerifyPayment,
   mockExactSettlePayment,
+  mockGetS3Object,
 } = vi.hoisted(() => ({
   mockCreateLLMResourceServer: vi.fn(),
   mockCreateBatchSettlementPaymentRequirements: vi.fn(),
@@ -48,7 +49,14 @@ const {
   mockCreateResourceServer: vi.fn(),
   mockExactVerifyPayment: vi.fn(),
   mockExactSettlePayment: vi.fn(),
+  // The root page reads the cron-refreshed reputation snapshot from S3 — never the network.
+  mockGetS3Object: vi.fn().mockResolvedValue(null),
 }));
+
+vi.mock("@fretchen/s3-utils", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@fretchen/s3-utils")>();
+  return { ...actual, getS3Object: mockGetS3Object };
+});
 
 vi.mock("@fretchen/x402-server", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@fretchen/x402-server")>();
@@ -540,11 +548,13 @@ describe("discovery", () => {
     expect(res.headers["content-type"]).toBe("application/json");
     expect(res.headers["access-control-allow-origin"]).toBe("*");
     const record = JSON.parse(res.body);
-    expect(record.schema_version).toBe("0.8.0");
+    expect(record.schema_version).toBe("1.2.0");
+    // One pinned taxonomy: the record's schema_version and its tree annotation agree with it.
+    expect(record.annotations.taxonomy_tree).toBe("https://github.com/agntcy/oasf/tree/v1.2.0");
     expect(record.created_at).toMatch(/^\d{4}-\d{2}-\d{2}T/);
     expect(record.skills).toContainEqual({
-      name: "natural_language_processing/information_retrieval_synthesis/search",
-      id: 10306,
+      name: "research_knowledge_productivity/web_search/web_search_research",
+      id: 130201,
     });
 
     const head = await handle(discoveryRequest("HEAD", ".well-known/oasf.json"));
@@ -1142,5 +1152,36 @@ describe("the testnet stand-in", () => {
     expect(res.statusCode).toBe(200);
     expect(fetch).toHaveBeenCalledTimes(1); // the paid Brave call did run
     expect(JSON.stringify(res.body)).not.toContain(TESTNET_MOCK_MARKER);
+  });
+});
+
+describe("the root page's reputation line", () => {
+  test("shows the snapshot's line when reputation.json exists", async () => {
+    mockGetS3Object.mockResolvedValueOnce(
+      JSON.stringify({
+        updatedAt: "2026-12-15T00:00:00Z",
+        agents: { search: { count: 3, average: 85 } },
+      }),
+    );
+    const res = await handleRequest(discoveryRequest("GET", ""));
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html).toContain("<h2>Reputation</h2>");
+    expect(html).toContain("web-agent");
+    expect(html).toContain("3 reviews, avg 85/100");
+    expect(html).toContain("unvetted");
+  });
+
+  test("omits the section entirely when the snapshot is absent", async () => {
+    mockGetS3Object.mockResolvedValueOnce(null);
+    const res = await handleRequest(discoveryRequest("GET", ""));
+    expect(await res.text()).not.toContain("Reputation");
+  });
+
+  test("omits the section when the snapshot is unreadable (S3 error never fails the page)", async () => {
+    mockGetS3Object.mockRejectedValueOnce(new Error("s3 down"));
+    const res = await handleRequest(discoveryRequest("GET", ""));
+    expect(res.status).toBe(200);
+    expect(await res.text()).not.toContain("<h2>Reputation</h2>");
   });
 });

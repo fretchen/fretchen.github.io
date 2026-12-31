@@ -4,6 +4,17 @@
  * unit tests cannot see: the chat retry, the spend ledger, the merge, and the three artifacts.
  */
 import { describe, it, expect, vi } from "vitest";
+
+const { mockPostRunFeedback } = vi.hoisted(() => ({
+  mockPostRunFeedback: vi.fn().mockResolvedValue({ status: "posted", agents: ["llm", "search"], errors: [] }),
+}));
+
+// Spy on the reputation post only; the rest of the kit stays real.
+vi.mock("@fretchen/agent-kit", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@fretchen/agent-kit")>();
+  return { ...actual, postRunFeedback: mockPostRunFeedback };
+});
+
 import { isFlooredRun, makeFindingValidator, renderMarkdown, runDigest } from "../digest.js";
 import { fiConfig, otConfig, OT_TOP10, type FiFinding } from "../digest-config.js";
 import { StoreChannelStorage, type Buyer } from "../buyer.js";
@@ -938,5 +949,37 @@ describe("the retired summary field (atlas verdict-first handover)", () => {
     expect("summary" in latest).toBe(false);
     expect(latest.advisoryLevel).toBe("elevated");
     expect(latest.advisoryReason).toBe("identity flaws recur");
+  });
+});
+
+describe("runDigest ERC-8004 feedback", () => {
+  const PRIVKEY = `0x${"11".repeat(32)}`;
+
+  it("posts one feedback per paid seller when a private key is given (injected buyer, no network)", async () => {
+    mockPostRunFeedback.mockClear();
+    const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
+    const buyer = makeBuyer(store, [reportCall(), finalMsg]);
+    const prev: OtStore = { updatedAt: "", findings: [] };
+    const { artifact } = await runDigest(prev, { buyer, privateKey: PRIVKEY, store, now }, otConfig);
+
+    expect(mockPostRunFeedback).toHaveBeenCalledTimes(1);
+    const arg = mockPostRunFeedback.mock.calls[0][0] as Record<string, unknown>;
+    expect(arg.runId).toBe(now.toISOString());
+    expect(arg.paidCalls).toBe(artifact.paidCalls);
+    // The fake buyer's responses carry no settlement receipt, so every paid call takes the
+    // fallback (delta) basis and settledCalls stays 0 — the ratio is exercised in agent-kit's tests.
+    expect(arg.settledCalls).toBe(0);
+    expect(arg.paidCalls).toBeGreaterThan(0);
+    expect((arg.sellers as { service: string }[]).map((s) => s.service)).toEqual(["llm", "search"]);
+    expect(String(arg.feedbackURI)).toContain(digestJsonKey(now.toISOString()));
+    expect(String(arg.feedbackHash)).toMatch(/^0x[0-9a-f]{64}$/);
+  });
+
+  it("posts nothing when the buyer was injected without a key (dev/test runs)", async () => {
+    mockPostRunFeedback.mockClear();
+    const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
+    const buyer = makeBuyer(store, [reportCall(), finalMsg]);
+    await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now }, otConfig);
+    expect(mockPostRunFeedback).not.toHaveBeenCalled();
   });
 });

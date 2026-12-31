@@ -38,6 +38,7 @@ import {
 } from "./llm_schemas.js";
 import { isTestnet, type SettlementTokenInfo } from "@fretchen/chain-utils";
 import { logger } from "./logger.js";
+import { reputationLines } from "./reputation_page.js";
 import {
   offeredStablecoins,
   resolvePaidStablecoin,
@@ -88,7 +89,7 @@ const FAVICON_BYTES = Uint8Array.from(atob(faviconBase64), (c) => c.charCodeAt(0
  * overridden at serve time — the page must show the real one), links to the well-known
  * contracts. Nothing is hand-restated — see discovery.ts.
  */
-const ROOT_PAGE = buildRootPage({
+const ROOT_PAGE_INPUT = {
   title: openapiSpec.info.title,
   summary: openapiSpec.info.description,
   endpoints: [
@@ -116,7 +117,12 @@ const ROOT_PAGE = buildRootPage({
   tryIt: `curl -X POST '${openapiSpec.servers[0].url}/' -H 'Content-Type: application/json' -d '{"model":"${advertisedModelIds()[0]}","messages":[{"role":"user","content":"ping"}]}'\n# → HTTP 402 + Payment-Required header: the terms. No wallet needed for this first look.\n# Testnet note: on Base Sepolia the payment settles and the completion is a mocked answer — a free end-to-end test.`,
   errors:
     "402 = unpaid or invalid payment (challenge in the Payment-Required header); 400 = invalid request (OpenAI-shaped error body); 404 = unknown model. Response schemas: openapi.json.",
-});
+};
+
+/** The root page, rebuilt per request so the cron-refreshed reputation line is current. */
+async function rootPage(): Promise<string> {
+  return buildRootPage({ ...ROOT_PAGE_INPUT, reputation: await reputationLines(["llm"]) });
+}
 
 function jsonError(statusCode: number, error: string): Response {
   return new Response(JSON.stringify({ error }), { status: statusCode, headers: CORS_HEADERS });
@@ -205,7 +211,7 @@ export async function handleLLMRequest(request: Request): Promise<Response> {
 
   if (isGetOrHead && path === "") {
     // Unconditional on purpose: the reader is an agent, and agents send Accept: */* too.
-    return new Response(isHead ? null : ROOT_PAGE, {
+    return new Response(isHead ? null : await rootPage(), {
       status: 200,
       headers: { ...CORS_HEADERS, "Content-Type": "text/html; charset=utf-8" },
     });

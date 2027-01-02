@@ -26,22 +26,36 @@ export function loadPrivateKey(envVarName: string): `0x${string}` {
 }
 
 /**
- * Optional per-network RPC endpoint, read from `RPC_URL_<NETWORK>` — e.g.
+ * Per-network RPC endpoint, read from `RPC_URL_<NETWORK>` — e.g.
  * `RPC_URL_EIP155_8453` for Base mainnet, `RPC_URL_EIP155_84532` for Base Sepolia.
- * Returns `undefined` when unset or empty, which makes viem's `http()` fall back to
- * the chain's default public endpoint.
+ * When the env is unset, degrades to that network's publicnode endpoint (verified
+ * live), NEVER to viem's official public defaults — Base's `https://mainnet.base.org`
+ * is aggressively rate-limited and drops whole methods ("rejected due to request
+ * filter settings"), which surfaced as the digest feedback txs silently failing with
+ * a 401 (2027-01-01 run). The same throttling made a single batch-settlement deposit
+ * come back `over rate limit` (surfaced as the generic `..._deposit_transaction_failed`
+ * even though nothing was ever submitted on-chain). Note that write paths in this
+ * repo sign locally and broadcast `eth_sendRawTransaction`, so the only thing an RPC
+ * must accept is standard reads + raw broadcasts — `eth_sendTransaction` is never
+ * sent (see postFeedback's wire-policy test).
  *
- * **Configure this for any network carrying real traffic.** The public defaults
- * (e.g. `https://mainnet.base.org`) are aggressively rate-limited: a single
- * batch-settlement deposit issues a Multicall3 batch of channel-state reads and comes
- * back `over rate limit`, which the SDK surfaces as the generic
- * `..._deposit_transaction_failed` even though nothing was ever submitted on-chain.
- * The same throttling shows up as multi-second latency on otherwise trivial reads.
+ * **Configure `RPC_URL_<NETWORK>` with a professional provider (e.g. Alchemy) for any
+ * network carrying real traffic** — the fallback is a safety net, not the intended path.
+ * Node-only: the website frontend never reads this (isomorphic imports only), so the
+ * browser keeps its own public wagmi endpoints.
  *
  * @param network - CAIP-2 network identifier, e.g. `"eip155:8453"`.
- * @returns The configured RPC URL, or `undefined` to accept viem's public default.
+ * @returns The configured RPC URL, or the network's publicnode fallback, or undefined for
+ *          an unknown network.
  */
+const RPC_FALLBACKS: Record<string, string> = {
+  "eip155:8453": "https://base-rpc.publicnode.com",
+  "eip155:10": "https://optimism-rpc.publicnode.com",
+  "eip155:84532": "https://base-sepolia-rpc.publicnode.com",
+  "eip155:11155420": "https://optimism-sepolia-rpc.publicnode.com",
+};
+
 export function getRpcUrl(network: string): string | undefined {
   const key = `RPC_URL_${network.replace(/[:-]/g, "_").toUpperCase()}`;
-  return process?.env[key] || undefined;
+  return process?.env[key] || RPC_FALLBACKS[network];
 }

@@ -63,6 +63,13 @@ export const ReputationRegistryABI = [
     outputs: [],
   },
   {
+    name: "getClients",
+    type: "function",
+    stateMutability: "view",
+    inputs: [{ name: "agentId", type: "uint256" }],
+    outputs: [{ name: "", type: "address[]" }],
+  },
+  {
     name: "getSummary",
     type: "function",
     stateMutability: "view",
@@ -105,30 +112,42 @@ export interface ReputationSummary {
 }
 
 /**
- * Read the on-chain summary for one agent. `clientAddresses` empty = all clients (the repo never
- * filters by reviewer — the data is too noisy to trust any filter yet, see the plan's rationale).
- * `tag1`/`tag2` empty string = untagged bucket.
+ * Read the on-chain summary for one agent. **Clients-first, by contract necessity**: the
+ * deployed registry REVERTS on an empty `clientAddresses` list ("clientAddresses required",
+ * verified against Base mainnet), so the read resolves the agent's feedback authors via
+ * `getClients` and passes them to `getSummary` — an agent with no feedback short-circuits to
+ * `{count: 0, average: null}` without the reverting call at all. `tag1`/`tag2` empty string =
+ * untagged bucket.
  */
 export async function readReputationSummary(
   publicClient: {
     readContract: (args: {
       address: Address;
       abi: typeof ReputationRegistryABI;
-      functionName: "getSummary";
-      args: readonly [bigint, readonly Address[], string, string];
-    }) => Promise<readonly [bigint | number, bigint, number]>;
+      functionName: "getClients" | "getSummary";
+      args: readonly [bigint] | readonly [bigint, readonly Address[], string, string];
+    }) => Promise<readonly Address[] | readonly [bigint | number, bigint, number]>;
   },
   network: keyof typeof ERC8004_REGISTRIES,
   agentId: number,
   tag1 = "",
   tag2 = ""
 ): Promise<ReputationSummary> {
-  const [count, summaryValue, summaryValueDecimals] = await publicClient.readContract({
-    address: ERC8004_REGISTRIES[network].reputation,
+  const registry = ERC8004_REGISTRIES[network].reputation;
+  const clients = (await publicClient.readContract({
+    address: registry,
+    abi: ReputationRegistryABI,
+    functionName: "getClients",
+    args: [BigInt(agentId)],
+  })) as readonly Address[];
+  if (clients.length === 0) return { count: 0, average: null };
+
+  const [count, summaryValue, summaryValueDecimals] = (await publicClient.readContract({
+    address: registry,
     abi: ReputationRegistryABI,
     functionName: "getSummary",
-    args: [BigInt(agentId), [], tag1, tag2],
-  });
+    args: [BigInt(agentId), clients, tag1, tag2],
+  })) as readonly [bigint | number, bigint, number];
   const countNum = Number(count);
   if (countNum === 0) return { count: 0, average: null };
   // Average on the reference scale (summaryValue / 10^decimals / count), rounded to 0.1.
@@ -137,8 +156,16 @@ export async function readReputationSummary(
 }
 
 /**
- * Post one feedback entry. The signer (walletClient) must not be the agent's owner — the contract
- * reverts for it. Callers are expected to isolate failures (see agent-kit's postRunFeedback).
+ * Post one feedback entry. The walletClient must be created with a LOCAL account
+ * (`privateKeyToAccount`) and the target chain: viem then signs the transaction
+ * client-side and broadcasts it via `eth_sendRawTransaction`, which every RPC
+ * accepts. Passing an `account:` address override here (or wiring a JSON-RPC
+ * account) would demote the write to `eth_sendTransaction` — node-held signing
+ * that third-party RPCs reject outright ("Unsupported method: eth_sendTransaction"
+ * on Alchemy, request-filtered on mainnet.base.org). That exact regression shipped
+ * once; the wire-policy test in test/erc8004.test.ts pins the raw-broadcast path.
+ * The signer must not be the agent's owner — the contract reverts for it. Callers
+ * are expected to isolate failures (see agent-kit's postRunFeedback).
  */
 export async function postFeedback(
   walletClient: {
@@ -147,12 +174,10 @@ export async function postFeedback(
       abi: typeof ReputationRegistryABI;
       functionName: "giveFeedback";
       args: readonly [bigint, bigint, number, string, string, string, string, Hex];
-      account: Address;
     }) => Promise<Hex>;
   },
   network: keyof typeof ERC8004_REGISTRIES,
-  params: FeedbackParams,
-  account: Address
+  params: FeedbackParams
 ): Promise<Hex> {
   const value = BigInt(Math.round(params.value));
   if (value < 0n || value > BigInt(REPUTATION_MAX)) {
@@ -174,6 +199,5 @@ export async function postFeedback(
       params.feedbackURI,
       params.feedbackHash,
     ],
-    account,
   });
 }

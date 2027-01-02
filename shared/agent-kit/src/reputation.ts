@@ -18,7 +18,7 @@
  * guard never trips. See shared/chain-utils/src/erc8004.ts for the registry/ABI.
  */
 
-import type { Address, Hex } from "viem";
+import type { Hex } from "viem";
 import { keccak256, toHex } from "viem";
 import {
   ERC8004_AGENT_IDS,
@@ -63,9 +63,12 @@ export interface SellerHit {
 
 export interface PostRunFeedbackOpts {
   store: KeyValueStore;
-  /** The buyer wallet's wallet client (Base) — the feedback signer. */
+  /** The buyer wallet's wallet client (Base) — the feedback signer. Must carry the
+   * LOCAL buyer account (`privateKeyToAccount`): postFeedback signs client-side and
+   * broadcasts `eth_sendRawTransaction`, which every RPC accepts. When a run posts
+   * several entries back-to-back, wire viem's shared `nonceManager` on the account —
+   * re-querying the pending nonce races the just-broadcast first tx (see ot_digest). */
   walletClient: Parameters<typeof postFeedback>[0];
-  account: Address;
   /** Stable id of this run (digest window/asOf) — re-running it never double-posts. */
   runId: string;
   /** Sellers the run actually paid, with the endpoint used. */
@@ -117,20 +120,15 @@ export async function postRunFeedback(opts: PostRunFeedbackOpts): Promise<PostRu
   const errors: string[] = [];
   for (const seller of opts.sellers) {
     try {
-      await postFeedback(
-        opts.walletClient,
-        network,
-        {
-          agentId: ERC8004_AGENT_IDS[seller.service],
-          value,
-          tag1: "x402",
-          tag2: "batch-settlement",
-          endpoint: seller.endpoint,
-          feedbackURI: opts.feedbackURI,
-          feedbackHash: opts.feedbackHash,
-        },
-        opts.account,
-      );
+      await postFeedback(opts.walletClient, network, {
+        agentId: ERC8004_AGENT_IDS[seller.service],
+        value,
+        tag1: "x402",
+        tag2: "batch-settlement",
+        endpoint: seller.endpoint,
+        feedbackURI: opts.feedbackURI,
+        feedbackHash: opts.feedbackHash,
+      });
       posted.push(seller.service);
     } catch (err) {
       errors.push(`${seller.service}: ${(err as Error).message}`);

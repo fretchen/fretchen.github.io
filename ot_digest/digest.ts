@@ -21,7 +21,7 @@ import {
   publicObjectUrl,
   wrapSellerFetch,
 } from "@fretchen/agent-kit";
-import { base, createWalletClient, getRpcUrl, http, privateKeyToAccount } from "@fretchen/chain-utils";
+import { base, createWalletClient, getRpcUrl, http, nonceManager, privateKeyToAccount } from "@fretchen/chain-utils";
 import type { AgentTool, Finding as NoteFinding } from "@fretchen/notes";
 import { markListingUrls, onWrapUpFailure, runAgent, unparseableFloor } from "./agent.js";
 import { otConfig, type DigestConfig } from "./digest-config.js";
@@ -455,7 +455,14 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts, config: Dige
   // (postRunFeedback skips) post nothing.
   if (opts.privateKey) {
     try {
-      const account = privateKeyToAccount(`0x${opts.privateKey.replace(/^0x/, "")}`);
+      // The account carries viem's shared nonceManager (the facilitator's proven pattern): a
+      // run posts one giveFeedback per seller back-to-back, and re-querying the pending nonce
+      // raced the first broadcast — Alchemy's view lagged, the second tx reused nonce 0 and
+      // was refused ("nonce too low: next nonce 1, tx nonce 0", 2027-01-02 run). The manager
+      // hands out consecutive nonces in-process and never one it has already given out.
+      const account = privateKeyToAccount(`0x${opts.privateKey.replace(/^0x/, "")}`, {
+        nonceManager,
+      });
       const walletClient = createWalletClient({
         account,
         chain: base,
@@ -465,7 +472,6 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts, config: Dige
       const result = await postRunFeedback({
         store,
         walletClient,
-        account: account.address,
         runId: runAt,
         sellers: [
           { service: "llm", endpoint: `${LLM_SELLER}/` },

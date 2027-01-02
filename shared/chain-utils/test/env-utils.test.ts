@@ -121,18 +121,34 @@ describe("getRpcUrl", () => {
     });
   });
 
-  test("returns undefined when unset, so viem falls back to the public endpoint", () => {
+  test("degrades to the network's publicnode fallback when unset — never viem's public default", () => {
+    // mainnet.base.org rate-limits reads AND filters eth_sendTransaction ("rejected due
+    // to request filter settings", 2027-01-01); publicnode accepts both. Unset env must
+    // land on the latter, so a forgotten config can never silently pick the former.
     withRpcEnv("RPC_URL_EIP155_10", undefined, () => {
-      expect(getRpcUrl("eip155:10")).toBeUndefined();
+      expect(getRpcUrl("eip155:10")).toBe("https://optimism-rpc.publicnode.com");
+    });
+    withRpcEnv("RPC_URL_EIP155_8453", undefined, () => {
+      expect(getRpcUrl("eip155:8453")).toBe("https://base-rpc.publicnode.com");
+    });
+    withRpcEnv("RPC_URL_EIP155_84532", undefined, () => {
+      expect(getRpcUrl("eip155:84532")).toBe("https://base-sepolia-rpc.publicnode.com");
+    });
+    withRpcEnv("RPC_URL_EIP155_11155420", undefined, () => {
+      expect(getRpcUrl("eip155:11155420")).toBe("https://optimism-sepolia-rpc.publicnode.com");
     });
   });
 
-  // Must be undefined, not "" — viem treats an empty string as an invalid URL
-  // rather than as "use the default".
-  test("returns undefined for an empty env var", () => {
+  // An empty env var is treated as unset (viem would treat a "" as an invalid URL),
+  // so it too lands on the publicnode fallback.
+  test("treats an empty env var as unset and falls back", () => {
     withRpcEnv("RPC_URL_EIP155_8453", "", () => {
-      expect(getRpcUrl("eip155:8453")).toBeUndefined();
+      expect(getRpcUrl("eip155:8453")).toBe("https://base-rpc.publicnode.com");
     });
+  });
+
+  test("unknown networks stay undefined (no invented endpoint)", () => {
+    expect(getRpcUrl("eip155:999")).toBeUndefined();
   });
 
   test("uppercases and replaces separators (testnet ids keep their digits)", () => {
@@ -141,9 +157,10 @@ describe("getRpcUrl", () => {
     });
   });
 
-  test("does not leak one network's endpoint to another", () => {
+  test("does not leak one network's configured endpoint to another", () => {
     withRpcEnv("RPC_URL_EIP155_8453", "https://base-only.example", () => {
-      expect(getRpcUrl("eip155:84532")).toBeUndefined();
+      // Falls back to its own network's publicnode, never the configured Base mainnet URL.
+      expect(getRpcUrl("eip155:84532")).toBe("https://base-sepolia-rpc.publicnode.com");
     });
   });
 });

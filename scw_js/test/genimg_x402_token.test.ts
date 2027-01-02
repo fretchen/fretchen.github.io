@@ -1432,9 +1432,9 @@ describe("genimg_x402_token.js - x402 v2 Token Payment Tests", () => {
       const response = await handle(event, {});
       expect(response.statusCode).toBe(200);
 
-      // Unset RPC_URL_* => getRpcUrl returns undefined => viem's http() falls back
-      // to the chain's public default, same as before this change.
-      expect(mockViemFunctions.http).toHaveBeenCalledWith(undefined);
+      // Unset RPC_URL_* => getRpcUrl degrades to the network's publicnode fallback —
+      // never viem's official default (rate-limited, filters eth_sendTransaction).
+      expect(mockViemFunctions.http).toHaveBeenCalledWith("https://optimism-rpc.publicnode.com");
     });
 
     test("should reject unsupported network (production only accepts Optimism/Base)", async () => {

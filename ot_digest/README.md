@@ -49,6 +49,10 @@ the `:live` variants run against real S3. All of them spend real money.
 #    (2 per run, cents/month) are direct contract writes — the x402 channel payments
 #    themselves stay gasless.
 echo 'OT_DIGEST_BUYER_PRIVATE_KEY=0x…' >> .env
+#    Base RPC: set a professional endpoint (e.g. https://base-mainnet.g.alchemy.com/v2/<KEY>)
+#    as RPC_URL_EIP155_8453 — the digest posts its feedback txs through it. Unset, the code
+#    degrades to publicnode, but Alchemy is the intended path for the deployed functions.
+echo 'RPC_URL_EIP155_8453=https://base-mainnet.g.alchemy.com/v2/<KEY>' >> .env
 
 # 3. One run against local file storage
 npm ci

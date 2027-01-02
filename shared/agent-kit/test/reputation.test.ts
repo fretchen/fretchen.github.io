@@ -18,8 +18,6 @@ import {
 } from "../src/index.js";
 import { ERC8004_AGENT_IDS, ERC8004_REGISTRIES } from "@fretchen/chain-utils";
 
-const ACCOUNT = "0x000000000000000000000000000000000000dEaD" as const;
-
 async function makeStore() {
   const dir = await mkdtemp(path.join(tmpdir(), "agent-kit-reputation-"));
   return { store: new FileStore(dir), dir };
@@ -28,7 +26,6 @@ async function makeStore() {
 const baseOpts = (store: FileStore, overrides: Record<string, unknown> = {}) => ({
   store,
   walletClient: { writeContract: vi.fn().mockResolvedValue("0xtx") },
-  account: ACCOUNT,
   runId: "ot/2026-12-15",
   sellers: [
     { service: "search" as const, endpoint: "https://web-agent.fretchen.eu/search" },
@@ -67,7 +64,6 @@ describe("postRunFeedback", () => {
         expect.objectContaining({
           address: ERC8004_REGISTRIES["eip155:8453"].reputation,
           functionName: "giveFeedback",
-          account: ACCOUNT,
           args: [
             BigInt(ERC8004_AGENT_IDS[service]),
             75n,

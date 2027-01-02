@@ -1,5 +1,5 @@
 import { describe, test, expect } from "vitest";
-import { loadPrivateKey, getRpcUrl } from "../src/env-utils";
+import { loadPrivateKey, getRpcUrl, redactRpcUrl } from "../src/env-utils";
 
 const VALID_HEX = "a".repeat(64);
 const KEY = "TEST_PRIVATE_KEY";
@@ -102,19 +102,19 @@ describe("loadPrivateKey", () => {
   });
 });
 
-describe("getRpcUrl", () => {
-  function withRpcEnv(key: string, value: string | undefined, fn: () => void) {
-    const old = process.env[key];
-    if (value === undefined) delete process.env[key];
-    else process.env[key] = value;
-    try {
-      fn();
-    } finally {
-      if (old === undefined) delete process.env[key];
-      else process.env[key] = old;
-    }
+function withRpcEnv(key: string, value: string | undefined, fn: () => void) {
+  const old = process.env[key];
+  if (value === undefined) delete process.env[key];
+  else process.env[key] = value;
+  try {
+    fn();
+  } finally {
+    if (old === undefined) delete process.env[key];
+    else process.env[key] = old;
   }
+}
 
+describe("getRpcUrl", () => {
   test("maps a CAIP-2 network to RPC_URL_<NETWORK>", () => {
     withRpcEnv("RPC_URL_EIP155_8453", "https://base-mainnet.example/v2/key", () => {
       expect(getRpcUrl("eip155:8453")).toBe("https://base-mainnet.example/v2/key");
@@ -161,6 +161,41 @@ describe("getRpcUrl", () => {
     withRpcEnv("RPC_URL_EIP155_8453", "https://base-only.example", () => {
       // Falls back to its own network's publicnode, never the configured Base mainnet URL.
       expect(getRpcUrl("eip155:84532")).toBe("https://base-sepolia-rpc.publicnode.com");
+    });
+  });
+});
+
+describe("redactRpcUrl", () => {
+  // The 2027-01-02 feedback failure printed viem's full error — URL with the live
+  // Alchemy key included — into the logs (CWE-532). The redaction is the pin.
+  const viemShapedError = (url: string) =>
+    `HTTP request failed.\n\nRequest body: {"method":"eth_sendRawTransaction"}\n\nURL: ${url}\nVersion: viem@2.58.14`;
+
+  test("strips the CONFIGURED endpoint (and its embedded credential) from a log-bound message", () => {
+    withRpcEnv("RPC_URL_EIP155_8453", "https://base-mainnet.g.alchemy.com/v2/HYPEMc-SECRET", () => {
+      const redacted = redactRpcUrl(
+        viemShapedError("https://base-mainnet.g.alchemy.com/v2/HYPEMc-SECRET"),
+        "eip155:8453"
+      );
+      expect(redacted).not.toContain("HYPEMc-SECRET");
+      expect(redacted).toContain("URL: [rpc-url]");
+    });
+  });
+
+  test("strips the FALLBACK endpoint too (publicnode carries no credential, but stays consistent)", () => {
+    const redacted = redactRpcUrl(
+      viemShapedError("https://base-rpc.publicnode.com"),
+      "eip155:8453"
+    );
+    expect(redacted).toContain("URL: [rpc-url]");
+  });
+
+  test("replaces every occurrence, and leaves unknown networks' text untouched", () => {
+    withRpcEnv("RPC_URL_EIP155_8453", "https://base.example", () => {
+      expect(redactRpcUrl("a https://base.example b https://base.example c", "eip155:8453")).toBe(
+        "a [rpc-url] b [rpc-url] c"
+      );
+      expect(redactRpcUrl("https://other.example", "eip155:999")).toBe("https://other.example");
     });
   });
 });

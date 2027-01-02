@@ -59,3 +59,18 @@ export function getRpcUrl(network: string): string | undefined {
   const key = `RPC_URL_${network.replace(/[:-]/g, "_").toUpperCase()}`;
   return process?.env[key] || RPC_FALLBACKS[network];
 }
+
+/**
+ * Redacts this network's RPC endpoint — and any credential embedded in it (the Alchemy
+ * API key sits in the URL path) — from a log-bound string. viem's RPC error messages
+ * embed the full URL ("URL: https://base-mainnet.g.alchemy.com/v2/<KEY>"), and logging
+ * those verbatim leaks the key into Cockpit/Loki (CWE-532: it happened on the 2027-01-02
+ * feedback failure, whose printed message contained the live key). Log the return value,
+ * never the raw message, wherever a chain error reaches a console/logger call.
+ */
+export function redactRpcUrl(text: string, network: string): string {
+  const url = getRpcUrl(network);
+  // split/join, not replaceAll: this package's tsc target predates ES2021, and the
+  // replacement must be literal (the URL is plain data, never a regex).
+  return url ? text.split(url).join("[rpc-url]") : text;
+}

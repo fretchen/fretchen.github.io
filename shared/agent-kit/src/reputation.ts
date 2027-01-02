@@ -24,6 +24,7 @@ import {
   ERC8004_AGENT_IDS,
   REPUTATION_MAX,
   postFeedback,
+  redactRpcUrl,
   type AgentServiceId,
   type ReputationSummary,
 } from "@fretchen/chain-utils";
@@ -131,7 +132,9 @@ export async function postRunFeedback(opts: PostRunFeedbackOpts): Promise<PostRu
       });
       posted.push(seller.service);
     } catch (err) {
-      errors.push(`${seller.service}: ${(err as Error).message}`);
+      // Redacted, never raw: viem chain errors embed the full RPC URL — credential
+      // included (CWE-532; see chain-utils' redactRpcUrl) — and these strings go to logs.
+      errors.push(`${seller.service}: ${redactRpcUrl(String((err as Error).message), network)}`);
     }
   }
 

@@ -149,7 +149,7 @@ export * from "./abi";
 // Environment Utilities (Node-only — read process.env, see env-utils.ts)
 // ═══════════════════════════════════════════════════════════════
 
-export { loadPrivateKey, getRpcUrl } from "./env-utils";
+export { loadPrivateKey, getRpcUrl, redactRpcUrl } from "./env-utils";
 
 // ═══════════════════════════════════════════════════════════════
 // Auth Protocol (isomorphic — shared by scw_js and website)

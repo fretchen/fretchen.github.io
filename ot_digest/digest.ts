@@ -21,7 +21,15 @@ import {
   publicObjectUrl,
   wrapSellerFetch,
 } from "@fretchen/agent-kit";
-import { base, createWalletClient, getRpcUrl, http, nonceManager, privateKeyToAccount } from "@fretchen/chain-utils";
+import {
+  base,
+  createWalletClient,
+  getRpcUrl,
+  http,
+  nonceManager,
+  privateKeyToAccount,
+  redactRpcUrl,
+} from "@fretchen/chain-utils";
 import type { AgentTool, Finding as NoteFinding } from "@fretchen/notes";
 import { markListingUrls, onWrapUpFailure, runAgent, unparseableFloor } from "./agent.js";
 import { otConfig, type DigestConfig } from "./digest-config.js";
@@ -506,7 +514,9 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts, config: Dige
           (result.status === "posted" ? ` agents=[${result.agents.join(",")}]` : ` (${result.reason})`),
       );
     } catch (err) {
-      console.warn(`[reputation] feedback post failed: ${(err as Error).message}`);
+      // Redacted, never raw — viem chain errors embed the full RPC URL with the Alchemy
+      // key in the path, and this line goes straight into Cockpit/Loki (CWE-532).
+      console.warn(`[reputation] feedback post failed: ${redactRpcUrl(String((err as Error).message), NETWORK)}`);
     }
   }
 

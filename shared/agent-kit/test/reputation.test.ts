@@ -119,6 +119,23 @@ describe("postRunFeedback", () => {
     expect(writeContract).toHaveBeenCalledTimes(4);
   });
 
+  it("redacts the RPC URL (credential embedded) from collected error strings — CWE-532", async () => {
+    // viem chain errors carry the full endpoint URL — with the Alchemy key in the path —
+    // and these strings go straight into Cockpit/Loki logs (the 2027-01-02 leak).
+    const url = "https://base-mainnet.g.alchemy.com/v2/HYPEMc-SECRET";
+    process.env.RPC_URL_EIP155_8453 = url;
+    try {
+      const writeContract = vi
+        .fn()
+        .mockRejectedValue(new Error(`HTTP request failed.\n\nURL: ${url}\nVersion: viem@2.58.14`));
+      const { errors } = await postRunFeedback(baseOpts(store, { walletClient: { writeContract } }));
+      expect(errors.join(" ")).not.toContain("HYPEMc-SECRET");
+      expect(errors.join(" ")).toContain("[rpc-url]");
+    } finally {
+      delete process.env.RPC_URL_EIP155_8453;
+    }
+  });
+
   it("never throws: a failing seller post is collected, the others still post", async () => {
     const writeContract = vi.fn().mockRejectedValueOnce(new Error("rpc down")).mockResolvedValue("0xtx");
     const result = await postRunFeedback(baseOpts(store, { walletClient: { writeContract } }));

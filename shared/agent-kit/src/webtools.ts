@@ -84,7 +84,11 @@ export function makeWebExec(opts: WebExecOpts): (call: ToolCall) => Promise<stri
     } else {
       return JSON.stringify({ error: `unknown tool ${tc.function.name}` });
     }
-    opts.ledger?.record(kind, res);
+    // Only a landed answer charged anything — a failed 402/5xx settles nothing and must
+    // not touch the ledger (see sellers.ts for the cross-run attribution trap).
+    if (res.ok) {
+      opts.ledger?.record(kind, res);
+    }
     if (!res.ok) {
       return JSON.stringify({ error: `HTTP ${res.status}: ${(await res.text()).slice(0, 300)}` });
     }

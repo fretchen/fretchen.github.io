@@ -94,6 +94,11 @@ if (arg === "renarrate") {
       privateKey,
       store: defaultStore,
       narrateOnly: { notes: latestRun.notes, findings: latestRun.findings },
+      // Re-present the source run's window, not today's: the notes/findings above ARE
+      // that window's research, and stamping them with the current date published
+      // December content as current (the mislabeled 2027-01-02 FI artifact).
+      asOf: latestRun.asOf,
+      windowDays: latestRun.windowDays,
     },
     config,
   );

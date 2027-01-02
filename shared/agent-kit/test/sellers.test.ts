@@ -88,6 +88,48 @@ describe("wrapSellerFetch", () => {
     expect(hydrateSpy).toHaveBeenCalledTimes(1);
   });
 
+  it("resyncs the channel context ONCE on a cumulative_amount_mismatch, then retries", async () => {
+    // The 2027-01-01 OT/FI collision: the second buyer's in-memory context lagged the
+    // shared record. The resync re-reads the authoritative store (no reset — the record
+    // is healthy) and the retry goes through.
+    const hydrateSpy = vi.fn();
+    let calls = 0;
+    const buyer = fakeBuyer(async () => {
+      calls++;
+      if (calls === 1) {
+        return new Response(JSON.stringify({ error: "invalid_batch_settlement_evm_cumulative_amount_mismatch" }), {
+          status: 402,
+        });
+      }
+      return json({ ok: true });
+    });
+    buyer.storage.hydrate = hydrateSpy;
+    const res = await wrapSellerFetch(buyer)("https://llm-agent.fretchen.eu");
+    expect(res.status).toBe(200);
+    expect(calls).toBe(2);
+    expect(hydrateSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("a mismatch that survives the resync passes through — bounded, no second resync", async () => {
+    const hydrateSpy = vi.fn();
+    const buyer = fakeBuyer(
+      (async () =>
+        new Response(JSON.stringify({ error: "invalid_batch_settlement_evm_cumulative_amount_mismatch" }), {
+          status: 402,
+        })) as unknown as () => Promise<Response>,
+    );
+    buyer.storage.hydrate = hydrateSpy;
+    const fetchWithPayment = wrapSellerFetch(buyer);
+    // first call: resync + retry -> still the mismatch -> returned as-is for the caller to floor
+    const res = await fetchWithPayment("https://llm-agent.fretchen.eu");
+    expect(res.status).toBe(402);
+    expect(hydrateSpy).toHaveBeenCalledTimes(1);
+    // second call: the bounded flag holds — no more resyncs, no reset, just the 402
+    const res2 = await fetchWithPayment("https://llm-agent.fretchen.eu");
+    expect(res2.status).toBe(402);
+    expect(hydrateSpy).toHaveBeenCalledTimes(1);
+  });
+
   it("a persistent stale cumulative 402 (after the one reset) surfaces", async () => {
     const buyer = fakeBuyer(
       (async () =>
@@ -132,6 +174,30 @@ describe("makeLlmChat", () => {
     const chat = makeLlmChat({ sellerUrl: "https://llm-agent.fretchen.eu", model: "m", fetchWithPayment, ledger });
     await chat(chatMessage, undefined);
     expect(calls[0]).not.toHaveProperty("tools");
+  });
+
+  it("never touches the ledger for failed hops (a 402/5xx settled nothing)", async () => {
+    // The 2027-01-01 accounting bug: record ran before the ok check, so a failed 402
+    // incremented paidCalls and its fallback delta could attribute another process's
+    // charges to this run (both digests share one channel record).
+    const ledgerFailed = { record: vi.fn() };
+    const fetchWithPayment = vi.fn(async () => new Response("upstream 520", { status: 502 })) as never;
+    const chat = makeLlmChat({ sellerUrl: "https://s", model: "m", fetchWithPayment, ledger: ledgerFailed });
+    await expect(chat(chatMessage, undefined)).rejects.toThrow(/HTTP 502/);
+    expect(ledgerFailed.record).not.toHaveBeenCalled();
+
+    const ledger402 = { record: vi.fn() };
+    const fetchWithPayment402 = vi.fn(
+      async () => new Response(JSON.stringify({ error: "invalid_batch_settlement_evm_channel_busy" }), { status: 402 }),
+    ) as never;
+    const chat402 = makeLlmChat({
+      sellerUrl: "https://s",
+      model: "m",
+      fetchWithPayment: fetchWithPayment402,
+      ledger: ledger402,
+    });
+    await expect(chat402(chatMessage, undefined)).rejects.toThrow(/channel_busy persists/);
+    expect(ledger402.record).not.toHaveBeenCalled();
   });
 
   it("retries a 5xx once (free), then succeeds", async () => {

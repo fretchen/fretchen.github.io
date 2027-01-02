@@ -400,6 +400,28 @@ describe("runDigest (fake buyer)", () => {
     expect(store.objects.has(STORE_KEY)).toBe(true); // the run ended in an artifact, not a crash
   });
 
+  it("a floored run where NO paid call landed says the research failed too (2027-01-01 FI run)", async () => {
+    // Every seller call fails with the cumulative-amount mismatch — the floor must not read
+    // like only the wrap-up broke, and with honest accounting nothing was charged.
+    const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
+    const mismatch = () =>
+      new Response(
+        JSON.stringify({
+          error:
+            "Settlement failed: invalid_batch_settlement_evm_cumulative_amount_mismatch: Charged amount does not match the verified watermark",
+        }),
+        { status: 402 },
+      );
+    const buyer = makeBuyer(store, [mismatch(), mismatch()]);
+    const { artifact } = await runDigest({ updatedAt: "", findings: [] }, { buyer, store, now }, otConfig);
+    expect(artifact.status).toBe("incomplete");
+    expect(artifact.stoppedAt).toBe("wrap-up-failed");
+    expect(artifact.narrative).toContain("No paid call succeeded");
+    expect(artifact.narrative).toContain("research phase failed");
+    expect(artifact.paidCalls).toBe(0); // the failed 402s never touched the ledger
+    expect(artifact.spend).toBe(0);
+  });
+
   it("the flush commits findings the model deferred during research", async () => {
     const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
     // the observed failure case: the model researched, never called report_finding, and the
@@ -479,6 +501,27 @@ describe("runDigest (fake buyer)", () => {
     expect(artifact.findings).toHaveLength(1); // the stored finding rides along
     expect(added).toBe(0); // nothing NEW committed — the run-end merge puts the stored finding into the catalog
     expect((await loadStore(store)).findings).toHaveLength(1);
+  });
+
+  it("narrateOnly: a renarrate keeps the source run's asOf/windowDays, not the current date", async () => {
+    // The 2027-01-02 FI publication bug: dev.ts passed only notes/findings, the fresh
+    // formulation was stamped with TODAY'S date while presenting the old window's research.
+    const store = new MemoryStore({ [channelKey(USDC.address, CHANNEL_ID)]: { chargedCumulativeAmount: "0" } });
+    const buyer = makeBuyer(store, [finalMsg]);
+    const { artifact } = await runDigest(
+      { updatedAt: "", findings: [] },
+      {
+        buyer,
+        store,
+        now, // "today" — must NOT end up on the artifact
+        narrateOnly: { notes: [{ claim: "a claim" }], findings: [] },
+        asOf: "2026-12-18", // the source run's window
+        windowDays: 7, // ...and its length, deliberately different from the config's 14
+      },
+      otConfig,
+    );
+    expect(artifact.asOf).toBe("2026-12-18");
+    expect(artifact.windowDays).toBe(7);
   });
 
   it("floors a non-JSON final answer into an incomplete artifact, keeping the notes", async () => {

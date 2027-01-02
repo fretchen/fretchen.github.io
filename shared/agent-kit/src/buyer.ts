@@ -39,7 +39,7 @@ import { createPublicClient, http } from "viem";
 import { base } from "viem/chains";
 import { privateKeyToAccount } from "viem/accounts";
 import { Agent, setGlobalDispatcher } from "undici";
-import { getSettlementTokens, type SettlementTokenInfo } from "@fretchen/chain-utils";
+import { getRpcUrl, getSettlementTokens, type SettlementTokenInfo } from "@fretchen/chain-utils";
 import { channelKey, PRIVATE_PUT_OPTS, type KeyValueStore } from "./store.js";
 
 /**
@@ -214,7 +214,10 @@ function preferAsset(token: SettlementTokenInfo) {
 
 export async function createBuyer(opts: BuyerOpts): Promise<Buyer> {
   const account = privateKeyToAccount(`0x${opts.privateKey.replace(/^0x/, "")}`);
-  const rpcUrl = opts.rpcUrl ?? "https://base-rpc.publicnode.com";
+  // Uniform backend RPC: caller override, then the configured/professional endpoint
+  // (RPC_URL_EIP155_8453, e.g. Alchemy), then the publicnode default — never viem's
+  // rate-limited, send-filtering public default.
+  const rpcUrl = opts.rpcUrl ?? getRpcUrl(NETWORK) ?? "https://base-rpc.publicnode.com";
   const depositFloor = opts.depositFloor ?? DEPOSIT_FLOOR;
   const channelPrefix = opts.channelPrefix ?? DEFAULT_CHANNEL_PREFIX;
   // No type annotation: `base` carries formatters, and viem's `PublicClient` default generic

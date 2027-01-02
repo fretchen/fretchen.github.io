@@ -213,6 +213,9 @@ describe("llm_x402_cron", () => {
     // (100 claims at the per-token fee). Per-token because the fee's atomic size differs.
     mockReadContract.mockImplementation(
       ({ address, functionName }: { address: `0x${string}`; functionName: string }) => {
+        // Clients-first (chain-utils readReputationSummary): one feedback author, then the
+        // summary over that list — the deployed registry reverts on an empty one.
+        if (functionName === "getClients") return ["0xC794D9F8159fd667De2d530D2c512Fd46eb67fA7"];
         if (functionName === "getSummary") return [3n, 255n, 0]; // 3 reviews, avg 85
         return isEure(address) ? 1_000_000_000_000_000_000n : 1_000_000n; // 1 EURe : 1 USDC/EURC
       },

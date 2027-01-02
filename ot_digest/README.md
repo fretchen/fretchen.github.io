@@ -49,6 +49,10 @@ the `:live` variants run against real S3. All of them spend real money.
 #    (2 per run, cents/month) are direct contract writes — the x402 channel payments
 #    themselves stay gasless.
 echo 'OT_DIGEST_BUYER_PRIVATE_KEY=0x…' >> .env
+#    Base RPC: set a professional endpoint (e.g. https://base-mainnet.g.alchemy.com/v2/<KEY>)
+#    as RPC_URL_EIP155_8453 — the digest posts its feedback txs through it. Unset, the code
+#    degrades to publicnode, but Alchemy is the intended path for the deployed functions.
+echo 'RPC_URL_EIP155_8453=https://base-mainnet.g.alchemy.com/v2/<KEY>' >> .env
 
 # 3. One run against local file storage
 npm ci
@@ -93,8 +97,11 @@ SL-C `level`/`levelReason`. The full rules
 
 - **OT digest** — 1st and 15th of the month, 08:00 UTC. Window: 14 days. (Two literal cron
   events — Scaleway's validator rejects `1,15` step syntax.)
-- **FI digest** — 1st and 15th of the month, 08:00 UTC, same wallet and channel as the OT
-  run (the channel_busy backoff absorbs the same-minute contention). Window: 14 days.
+- **FI digest** — 1st and 15th of the month, 09:00 UTC — one hour behind the OT run on
+  purpose: both share ONE wallet and channel, and same-minute concurrency broke them on
+  2027-01-01 (cumulative-amount mismatch on the FI run's first paid call — the
+  channel_busy backoff only covers the seller-side claim lock, not watermark divergence).
+  Window: 14 days.
 
 Findings already in the store stay even if a run is missed.
 

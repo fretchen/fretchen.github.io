@@ -14,6 +14,10 @@ provider:
     # preferred / USDC fallback). A dedicated wallet funded with >= 0.50 of either (escrow)
     # — never the agent wallet.
     OT_DIGEST_BUYER_PRIVATE_KEY: ${env:OT_DIGEST_BUYER_PRIVATE_KEY}
+    # Professional Base RPC (the key sits in the URL, so it authenticates → secret).
+    # The digest reads balances and posts ERC-8004 giveFeedback txs here; unset, the
+    # code falls back to publicnode (never viem's filtered mainnet.base.org).
+    RPC_URL_EIP155_8453: ${env:RPC_URL_EIP155_8453}
 
 plugins:
   - serverless-scaleway-functions
@@ -52,10 +56,12 @@ functions:
 
   # The bi-weekly FI digest — same engine, same shared buyer wallet, same sellers;
   # writes fi/findings.json plus fi/digests/<runAt>.{json,md} as public-read objects.
-  # Same two literal events as otdigest (1st and 15th, 08:00 UTC): same frequency, and
-  # same-minute concurrency — a different function; the two buyers share one channel,
-  # runs are sequential minutes and the channel_busy backoff (sellers.ts) absorbs the
-  # contention.
+  # Same frequency as otdigest but a full hour later (1st and 15th, 09:00 UTC) — the
+  # two buyers share ONE wallet and channel, and same-minute concurrency broke them on
+  # 2027-01-01: the runs' in-memory channel contexts diverged and the FI run's first paid
+  # call was refused (invalid_batch_settlement_evm_cumulative_amount_mismatch). The
+  # channel_busy backoff (sellers.ts) only covers the seller-side claim lock — it cannot
+  # fix a cumulative-watermark mismatch, so the crons must not overlap.
   fidigest:
     handler: dist/fi.handle
     # Same wall-clock contract as otdigest: 8 min research deadline + wrap-up tail.
@@ -63,6 +69,6 @@ functions:
     description: "Bi-weekly agentic DFI client FI security digest: x402 buyer (llm + web sellers) -> S3 (fi/findings.json + fi/digests/)"
     events:
       - schedule:
-          rate: "0 8 1 * *"
+          rate: "0 9 1 * *"
       - schedule:
-          rate: "0 8 15 * *"
+          rate: "0 9 15 * *"

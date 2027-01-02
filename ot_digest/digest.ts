@@ -21,7 +21,15 @@ import {
   publicObjectUrl,
   wrapSellerFetch,
 } from "@fretchen/agent-kit";
-import { base, createWalletClient, getRpcUrl, http, privateKeyToAccount } from "@fretchen/chain-utils";
+import {
+  base,
+  createWalletClient,
+  getRpcUrl,
+  http,
+  nonceManager,
+  privateKeyToAccount,
+  redactRpcUrl,
+} from "@fretchen/chain-utils";
 import type { AgentTool, Finding as NoteFinding } from "@fretchen/notes";
 import { markListingUrls, onWrapUpFailure, runAgent, unparseableFloor } from "./agent.js";
 import { otConfig, type DigestConfig } from "./digest-config.js";
@@ -116,8 +124,15 @@ export interface RunDigestOpts {
   /** Restrict the known-catalog prompt context to one vendor (deep-dives). */
   knownVendor?: string;
   /** Narrative-only rerun (`npm run renarrate`): skip the research phase entirely and
-   *  formulate from a stored run's notes + committed findings (the kit's skipResearch). */
+   *  formulate from a stored run's notes + committed findings (the kit's skipResearch).
+   *  A renarrate re-presents a PAST window's research — the caller must pass that run's
+   *  asOf/windowDays too (dev.ts does), or the fresh formulation gets stamped with the
+   *  current date while presenting old findings (shipped as the mislabeled 2027-01-02
+   *  FI publication). */
   narrateOnly?: { notes: NoteFinding[]; findings: DigestFinding[] };
+  /** The reporting window's length in days. Default: the config's. A renarrate passes the
+   *  source run's value so the re-publication keeps the window it actually covers. */
+  windowDays?: number;
 }
 
 /** The memory wiring a run gets: the free tool plus its commit and its rendered prompt text. */
@@ -249,6 +264,7 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts, config: Dige
   const now = opts.now ?? new Date();
   const runAt = now.toISOString();
   const asOf = opts.asOf ?? runAt.slice(0, 10);
+  const windowDays = opts.windowDays ?? config.windowDays;
   const keys = opts.keys ?? storeKeys(config.id);
   const store = opts.store ?? defaultStore;
   if (!opts.buyer && !opts.privateKey) {
@@ -319,7 +335,7 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts, config: Dige
     freeTools: memory ? [memory.tool] : undefined,
     taskMessage:
       config.taskMessage?.(asOf, { candidates: opts.candidates }) ??
-      `Produce the digest for the last ${config.windowDays} days ending ${asOf}. Use search_web and fetch_url for the research.`,
+      `Produce the digest for the last ${windowDays} days ending ${asOf}. Use search_web and fetch_url for the research.`,
     systemPrompt: config.fillPrompt(asOf, knownCatalog(prev, asOf, opts.knownVendor), memory?.rendered),
     findingTool: config.findingTool,
     validateFindingCall,
@@ -335,6 +351,17 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts, config: Dige
   if (typeof answer.narrative !== "string") {
     throw new Error("final JSON has wrong shape: " + JSON.stringify(answer).slice(0, 300));
   }
+  // A floored run with an EMPTY paid ledger died on the seller side during research too, and
+  // the floor's "final wrap-up call failed" text alone misleads: the 2027-01-01 FI run had
+  // every paid call refused (cumulative-amount mismatch) yet read like only the wrap-up
+  // broke. Keep the stop reason (the floor taxonomy is load-bearing for the readers);
+  // make the narrative say what actually happened. (paidCalls counts only LANDED calls —
+  // failed 402/5xx never touch the ledger.)
+  const narrative =
+    isFlooredRun(run.stoppedAt) && ledger.paidCalls === 0
+      ? answer.narrative +
+        " No paid call succeeded in this run — the research phase failed on the seller side as well (a payment/channel problem, not a content problem); nothing was charged."
+      : answer.narrative;
   // Sector advisory level + its reason (risky-bits-atlas DATA-CONTRACT.md): the model's editorial
   // judgement for the region header's verdict banner, validated against the bounded enum —
   // absent or invalid is omitted, never a run failure; the UI hides the chip when the field is
@@ -408,13 +435,13 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts, config: Dige
   const artifact: DigestArtifact = {
     runAt,
     asOf,
-    windowDays: config.windowDays,
+    windowDays,
     status: run.status,
     stoppedAt: run.stoppedAt,
     spend: ledger.runSpend(),
     token: buyer.token.symbol,
     paidCalls: ledger.paidCalls,
-    narrative: answer.narrative,
+    narrative,
     findings,
     notes: run.notes,
   };
@@ -455,7 +482,14 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts, config: Dige
   // (postRunFeedback skips) post nothing.
   if (opts.privateKey) {
     try {
-      const account = privateKeyToAccount(`0x${opts.privateKey.replace(/^0x/, "")}`);
+      // The account carries viem's shared nonceManager (the facilitator's proven pattern): a
+      // run posts one giveFeedback per seller back-to-back, and re-querying the pending nonce
+      // raced the first broadcast — Alchemy's view lagged, the second tx reused nonce 0 and
+      // was refused ("nonce too low: next nonce 1, tx nonce 0", 2027-01-02 run). The manager
+      // hands out consecutive nonces in-process and never one it has already given out.
+      const account = privateKeyToAccount(`0x${opts.privateKey.replace(/^0x/, "")}`, {
+        nonceManager,
+      });
       const walletClient = createWalletClient({
         account,
         chain: base,
@@ -465,7 +499,6 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts, config: Dige
       const result = await postRunFeedback({
         store,
         walletClient,
-        account: account.address,
         runId: runAt,
         sellers: [
           { service: "llm", endpoint: `${LLM_SELLER}/` },
@@ -481,7 +514,9 @@ export async function runDigest(prev: OtStore, opts: RunDigestOpts, config: Dige
           (result.status === "posted" ? ` agents=[${result.agents.join(",")}]` : ` (${result.reason})`),
       );
     } catch (err) {
-      console.warn(`[reputation] feedback post failed: ${(err as Error).message}`);
+      // Redacted, never raw — viem chain errors embed the full RPC URL with the Alchemy
+      // key in the path, and this line goes straight into Cockpit/Loki (CWE-532).
+      console.warn(`[reputation] feedback post failed: ${redactRpcUrl(String((err as Error).message), NETWORK)}`);
     }
   }
 

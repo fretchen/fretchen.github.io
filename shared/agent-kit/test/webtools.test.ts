@@ -45,6 +45,24 @@ describe("makeWebExec", () => {
     expect((await short(call("fetch_url", { url: "https://example.org" }))).length).toBe(10);
   });
 
+  it("never touches the ledger for failed calls (a 402/5xx settled nothing)", async () => {
+    // The 2027-01-01 accounting bug: record ran before the ok check (see sellers.test.ts).
+    const ledger = { record: vi.fn() };
+    const exec = makeWebExec({
+      fetchWithPayment: vi.fn<Parameters<PaidFetch>, ReturnType<PaidFetch>>(
+        async () =>
+          new Response(JSON.stringify({ error: "invalid_batch_settlement_evm_cumulative_amount_mismatch" }), {
+            status: 402,
+          }),
+      ),
+      sellerUrl: "https://web-agent.example",
+      ledger,
+    });
+    const out = await exec(call("search_web", { q: "x" }));
+    expect(JSON.parse(out).error).toContain("HTTP 402");
+    expect(ledger.record).not.toHaveBeenCalled();
+  });
+
   it("answers a non-ok seller response as an error tool result, never throws", async () => {
     const fetchWithPayment = vi.fn<Parameters<PaidFetch>, ReturnType<PaidFetch>>(
       async () => new Response("boom", { status: 500 }),
@@ -53,7 +71,7 @@ describe("makeWebExec", () => {
     const exec = makeWebExec({ fetchWithPayment, sellerUrl: "https://web-agent.example", ledger });
     const out = await exec(call("search_web", { q: "x" }));
     expect(JSON.parse(out).error).toContain("HTTP 500");
-    expect(ledger.record).toHaveBeenCalledTimes(1); // the charge is still recorded
+    expect(ledger.record).not.toHaveBeenCalled(); // a 500 settles nothing — no charge to record
   });
 
   it("answers malformed arguments and unknown tools as tool results, never throws", async () => {
